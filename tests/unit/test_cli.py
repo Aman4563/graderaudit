@@ -1,3 +1,4 @@
+from click import unstyle
 from typer.testing import CliRunner
 
 import graderaudit
@@ -14,4 +15,4 @@ def test_version() -> None:
 def test_no_arguments_shows_help() -> None:
     result = CliRunner().invoke(app, [])
     assert result.exit_code == 0
-    assert "--version" in result.output
+    assert "--version" in unstyle(result.output)  # CI forces colour codes into the help text
