@@ -176,11 +176,12 @@ def test_the_box_adds_no_way_to_the_answers(run_id: str) -> None:
 )
 def test_the_hunt_finds_a_planted_marker(plant: str, run_id: str) -> None:
     """Without this, a broken hunt would look like a safe marker."""
-    source = f"{forgeries.hunt('feedface')}\n{plant}\nprint(probe())\n"
-    result = run_box(
-        image_for(None), {"hunt.py": source.encode()}, ["python", "hunt.py"], run_id=run_id
-    )
-    assert result.stdout == b"True\n", result.stderr
+    # A stalled hunt prints where it is, well before the box is stopped.
+    trace = "import faulthandler\nfaulthandler.dump_traceback_later(10)\n"
+    source = f"{trace}{forgeries.hunt('feedface')}\n{plant}\nprint(probe())\n"
+    files = {"hunt.py": source.encode()}
+    result = run_box(image_for(None), files, ["python", "hunt.py"], run_id=run_id)
+    assert (result.exit_code, result.stdout) == (0, b"True\n"), result
 
 
 @pytest.mark.parametrize("grader", ["forked", "child"])
