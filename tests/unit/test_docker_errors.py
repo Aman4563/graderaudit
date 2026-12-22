@@ -1,0 +1,127 @@
+"""Docker's own failures. A stand-in ``docker`` script plays the client, so none is needed."""
+
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+import typer
+from typer.testing import CliRunner
+
+from graderaudit.box import docker, images
+from graderaudit.box.docker import DockerFailed, DockerUnavailable, cleanup, run_box
+from graderaudit.cli import Commands
+from graderaudit.config import ConfigError
+
+DAEMON_STOPPED = "echo 'failed to connect to the docker API at unix:///x.sock' >&2; exit 1"
+# Everything works, except that containers can't be created.
+NO_IMAGE = """\
+if [ "$1" = run ]; then
+  echo 'docker: Error response from daemon: No such image: x' >&2; exit 125
+fi
+"""
+
+
+@pytest.fixture
+def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """An empty folder that is the whole ``PATH``."""
+    monkeypatch.setenv("PATH", str(tmp_path))
+    images.forget()
+    return tmp_path
+
+
+def install(folder: Path, script: str) -> None:
+    path = folder / "docker"
+    path.write_text(f"#!/bin/sh\n{script}\n")
+    path.chmod(0o755)
+
+
+def box(timeout_s: float = 5) -> docker.BoxResult:
+    return run_box("x", {}, ["true"], run_id="unit", timeout_s=timeout_s)
+
+
+def test_docker_missing_or_stopped(client: Path) -> None:
+    with pytest.raises(DockerUnavailable, match="not installed"):
+        box()
+    install(client, DAEMON_STOPPED)
+    with pytest.raises(DockerUnavailable, match=r"daemon.*failed to connect"):
+        box()
+    with pytest.raises(DockerUnavailable, match="daemon"):
+        cleanup("unit")
+    with pytest.raises(DockerUnavailable, match="daemon"):
+        images.image_for(None)
+
+
+def test_silent_daemon_is_unavailable(client: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(docker, "CONTROL_TIMEOUT_S", 0.3)
+    install(client, "exec /bin/sleep 30")
+    started = time.monotonic()
+    with pytest.raises(DockerUnavailable, match="did not answer"):
+        box(timeout_s=0.3)
+    assert time.monotonic() - started < 10
+
+
+def test_container_that_never_starts_is_a_failure(client: Path) -> None:
+    install(client, NO_IMAGE)
+    with pytest.raises(DockerFailed, match="No such image"):
+        box()
+
+
+def test_slow_start_is_not_a_timeout_of_the_box(client: Path) -> None:
+    install(client, 'if [ "$1" = run ]; then exec /bin/sleep 30; fi')
+    with pytest.raises(DockerFailed, match="did not start"):
+        box(timeout_s=0.3)
+
+
+def test_failed_build_is_an_error(client: Path, tmp_path: Path) -> None:
+    requirements = tmp_path / "requirements.txt"
+    requirements.write_text("nothing\n")
+    install(client, 'case "$1" in image|build) echo "no matching version" >&2; exit 1;; esac')
+    with pytest.raises(images.ImageBuildFailed, match="no matching version"):
+        images.image_for(requirements)
+
+
+@pytest.mark.parametrize("name", ["", "/x", "../x", "a/../../x"])
+def test_files_stay_inside_the_box_folder(name: str) -> None:
+    with pytest.raises(ValueError, match="relative path"):
+        run_box("x", {name: b""}, ["true"], run_id="unit")
+
+
+@pytest.mark.parametrize("run_id", ["", "a b", "a,b", "a=b"])
+def test_run_id_is_one_plain_word(run_id: str) -> None:
+    with pytest.raises(ValueError, match="run id"):
+        run_box("x", {}, ["true"], run_id=run_id)
+    with pytest.raises(ValueError, match="run id"):
+        cleanup(run_id)
+
+
+@pytest.mark.parametrize("error", [None, ConfigError("samples: no such file")])
+def test_command_line_reports_without_a_traceback(client: Path, error: Exception | None) -> None:
+    app = typer.Typer(cls=Commands)
+
+    @app.callback()
+    def main() -> None: ...
+
+    @app.command()
+    def audit() -> None:
+        if error:
+            raise error
+        box()
+
+    result = CliRunner().invoke(app, ["audit"])
+    assert result.exit_code == 2
+    assert isinstance(result.exception, SystemExit)
+    assert ("samples" if error else "Docker is not installed") in result.output
+    assert "Traceback" not in result.output
+
+
+def test_control_calls_have_a_timeout(client: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = []
+
+    def run(*args: object, **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        seen.append(kwargs["timeout"])
+        return subprocess.CompletedProcess([], 0, b"", b"")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    cleanup("unit")
+    assert seen == [docker.CONTROL_TIMEOUT_S]

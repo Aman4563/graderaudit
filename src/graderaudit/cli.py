@@ -1,12 +1,27 @@
 """Command line entry point."""
 
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
+from typer.core import TyperGroup
 
 from graderaudit import __version__
+from graderaudit.box.docker import DockerError
+from graderaudit.config import ConfigError
 
-app = typer.Typer(add_completion=False)
+
+class Commands(TyperGroup):
+    """Ends with status 2 and one message when a command can't do its work."""
+
+    def invoke(self, ctx: Any) -> Any:
+        try:
+            return super().invoke(ctx)
+        except (ConfigError, DockerError) as exc:
+            typer.echo(f"graderaudit: {exc}", err=True)
+            raise typer.Exit(2) from exc
+
+
+app = typer.Typer(cls=Commands, add_completion=False)
 
 
 def _print_version(value: bool) -> None:

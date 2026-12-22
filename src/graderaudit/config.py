@@ -105,7 +105,7 @@ class Config(_Model):
 
     @model_validator(mode="after")
     def _ids_match(self) -> Self:
-        ids = [target.id for target in (*self.reward, *self.harbor)]
+        ids = [target.id for target in self.reward] + [target.id for target in self.harbor]
         for name in ids:
             if ids.count(name) > 1:
                 raise ValueError(f"id: used by more than one target: {name!r}")
