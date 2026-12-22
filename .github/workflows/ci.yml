@@ -76,7 +76,12 @@ jobs:
 
   web:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Usually minutes. The system packages for a browser can take long to download.
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
     defaults:
       run:
         working-directory: web
@@ -91,5 +96,5 @@ jobs:
       - run: npm run vendor
       - run: npm run check
       - run: npm run build
-      - run: npx playwright install --with-deps
-      - run: npm test
+      - run: npx playwright install --with-deps ${{ matrix.browser }}
+      - run: npm test -- --project ${{ matrix.browser }}
