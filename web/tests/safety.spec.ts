@@ -343,4 +343,7 @@ test("licence notices are published", async ({ request }) => {
   ]) {
     expect(notices).toContain(line);
   }
+  // Their licence texts appear in other entries too, so look for the headings.
+  expect(notices).toContain("Pyodide 314.0.8\nLicence: MPL-2.0");
+  expect(notices).toMatch(/@fontsource-variable\/atkinson-hyperlegible-next \S+\nLicence: OFL-1\.1/);
 });

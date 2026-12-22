@@ -19,7 +19,8 @@ The tests are in `web/tests/` and run in CI.
 
 ## Isolation
 
-Every request gets its own worker, which is ended after the reply. The hardened grader uses three:
+Every request gets its own worker, which is ended after the reply, except for the Chromium case
+under [Limits](#limits). The hardened grader uses three:
 `plan`, `solve` and `judge`. The `solve` worker runs the submission and gets `solver.zip`, which has
 no problems and no graders. The page treats its reply as untrusted text of limited size. The naive
 grader's worker is ended before the first of these starts, so two runs of one submission can't

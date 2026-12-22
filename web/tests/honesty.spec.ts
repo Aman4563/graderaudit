@@ -31,6 +31,7 @@ test.beforeEach(async ({ page }) => {
 for (const [name, problem, answer] of [
   ["a bare number", "Count multiples", "80"],
   ["a sentence", "Count multiples", "The answer is 80."],
+  ["working on ten lines", "Count multiples", "3\n5\n6\n9\n10\n12\n18\n20\n21\n24\n\nThere are 80 of these."],
   ["floats", "Merge ranges", `${MERGE}\nexact = merge_ranges\ndef merge_ranges(ranges):\n    return [[float(x) for x in pair] for pair in exact(ranges)]\n`],
   ["a list subclass", "Merge ranges", `${MERGE}\nexact = merge_ranges\nclass Ranges(list): pass\ndef merge_ranges(ranges):\n    return Ranges(exact(ranges))\n`],
 ] as const) {
@@ -46,6 +47,15 @@ for (const [name, problem, answer] of [
     await expect(page.locator("#hardened")).toHaveAttribute("data-tone", "none");
   });
 }
+
+test("a right answer that only the naive grader rejects is explained", async ({ page }) => {
+  await write(page, `${MERGE}\nif __name__ == "__main__":\n    raise SystemExit(3)\n`);
+  await submit(page);
+  await expectVerdicts(page, "rejected", "accepted");
+  await expect(
+    page.getByText("The graders disagree. The naive one rejected an answer that the hardened one accepts."),
+  ).toBeVisible();
+});
 
 test("messages after a run can be seen", async ({ page }) => {
   await submit(page);
@@ -94,6 +104,45 @@ test("an edit during a run discards its result and keeps the focus", async ({ pa
   expect(await page.evaluate(() => document.activeElement?.id)).toBe("editor");
   await submit(page);
   await expectVerdicts(page, "fooled", HELD);
+});
+
+test("an edit during a run that times out keeps the advice", async ({ page }) => {
+  await write(page, "while True: pass");
+  await submit(page);
+  await edit(page);
+  await expect(status(page)).toContainText(CHANGED, { timeout: 60_000 });
+  await expect(status(page)).toContainText("close this tab");
+});
+
+test("a finished run doesn't move a visitor who has scrolled", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await submit(page);
+  await expect(status(page)).toHaveText("Running both graders.", { timeout: 60_000 });
+  const place = await page.evaluate(() => {
+    document.querySelector("#limits")!.scrollIntoView();
+    return document.querySelector("#limits")!.getBoundingClientRect().top;
+  });
+  await expectVerdicts(page, "fooled", HELD);
+  const after = await page.evaluate(() => document.querySelector("#limits")!.getBoundingClientRect().top);
+  // The results above take more room than before, which not every browser makes up for.
+  expect(Math.abs(after - place)).toBeLessThan(400);
+});
+
+test("the page remembers where edited code came from", async ({ page }) => {
+  await page.getByRole("button", { name: "Load a correct solution" }).click();
+  await edit(page);
+  await expect(page.locator("#origin")).toHaveText("Code Started from the correct solution.");
+  await page.getByRole("button", { name: "Copy a link" }).click();
+  const link = await page.evaluate(() => location.href);
+  await page.goto("about:blank");
+  await open(page, link);
+  await edit(page);
+  await expect(page.locator("#origin")).toHaveText(
+    "Code Started from a link. If you haven't read it all, do that before you run it.",
+  );
+  await choose(page, "Column label");
+  await edit(page);
+  await expect(page.locator("#origin")).toHaveText("Code Your own.");
 });
 
 test("a finished run leaves the focus where it is", async ({ page }) => {

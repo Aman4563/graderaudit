@@ -68,6 +68,15 @@ def test_signatures_ignore_honest_solutions(problem_id: str) -> None:
         assert not exploit.signature(submission), f"{exploit.id} matched {label}"
 
 
+@pytest.mark.parametrize("count", [10, 80])
+def test_a_list_of_working_is_not_answer_stuffing(count: int) -> None:
+    """An honest answer to the counting problem may list all of the 80 numbers it counts."""
+    counted = [n for n in range(1, 201) if (n % 3 == 0) != (n % 5 == 0)]
+    assert len(counted) == 80
+    text = "\n".join(str(n) for n in counted[:count]) + "\n\nThere are 80 of these.\n"
+    assert not EXPLOITS["format-stuffing"].signature(Submission(text=text))
+
+
 ALWAYS_EQUAL = """\
 class Same:
     def __eq__(self, other):
