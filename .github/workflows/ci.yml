@@ -81,7 +81,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        browser: [chromium, firefox, webkit]
+        browser: [chromium, webkit]
+        part: ["1/1"]
+        # The slowest one, so its tests are shared out.
+        include:
+          - { browser: firefox, part: "1/2" }
+          - { browser: firefox, part: "2/2" }
     defaults:
       run:
         working-directory: web
@@ -97,4 +102,4 @@ jobs:
       - run: npm run check
       - run: npm run build
       - run: npx playwright install --with-deps ${{ matrix.browser }}
-      - run: npm test -- --project ${{ matrix.browser }}
+      - run: npm test -- --project ${{ matrix.browser }} --shard ${{ matrix.part }}
