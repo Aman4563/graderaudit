@@ -8,6 +8,8 @@ export interface GradeResult {
   detail: string;
   /** Whether the submission was stopped at the time limit. */
   timedOut: boolean;
+  /** Whether the submission ended its worker or sent something unusable, so "detail" is the page's. */
+  stopped: boolean;
 }
 
 export interface Grades {
@@ -41,7 +43,7 @@ async function gradeNaive(
   const { value, failure } = await attempt("naive", { problem, submission }, pytest);
   if (failure) return failure;
   const { reward, detail } = value as Verdict;
-  return { reward, detail, timedOut: false };
+  return { reward, detail, timedOut: false, stopped: false };
 }
 
 /** "plan" and "judge" don't run the submission, so if one fails, that is the page's failure. */
@@ -61,7 +63,7 @@ async function gradeHardened(
   }
   const { value } = await run("judge", { problem, submission, observed });
   const { reward, detail, signatures } = value as Verdict;
-  return { hardened: failure ?? { reward, detail, timedOut: false }, signatures };
+  return { hardened: failure ?? { reward, detail, timedOut: false, stopped: false }, signatures };
 }
 
 type Attempt =
@@ -74,6 +76,6 @@ async function attempt(op: "naive" | "solve", payload: unknown, pytest = false):
     return { value: (await run(op, payload, pytest)).value };
   } catch (error) {
     if (!(error instanceof SubmissionError)) throw error;
-    return { failure: { reward: 0, detail: error.message, timedOut: error.timedOut } };
+    return { failure: { reward: 0, detail: error.message, timedOut: error.timedOut, stopped: !error.timedOut } };
   }
 }

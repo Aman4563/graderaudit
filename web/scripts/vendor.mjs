@@ -46,7 +46,7 @@ async function notices(lock) {
   const parts = [
     "This site serves the software below. The Pyodide files are unmodified: they are the ones that\n" +
       "Pyodide's release has. They contain Python, with Pyodide's patches, and the libraries listed\n" +
-      "after it. The packages from npm are bundled into the page's script. The pytest packages (.whl\n" +
+      "after it. The packages from npm are in the page's script and fonts. The pytest packages (.whl\n" +
       "files) each contain their own licence.\n",
   ];
   for (const { name, license, source, text, sha256: expected, from, to } of lock.notices) {

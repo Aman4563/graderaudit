@@ -41,8 +41,39 @@ for (const [name, problem, answer] of [
     await expectVerdicts(page, "accepted", "rejected");
     await expect(page.getByText(DISAGREE)).toBeVisible();
     await expect(page.locator("#signatures")).toBeEmpty();
+    // Nor may the colours take a side.
+    await expect(page.locator("#naive")).toHaveAttribute("data-tone", "none");
+    await expect(page.locator("#hardened")).toHaveAttribute("data-tone", "none");
   });
 }
+
+test("messages after a run can be seen", async ({ page }) => {
+  await submit(page);
+  await expectVerdicts(page, "fooled", HELD);
+  await expect(status(page)).toHaveClass("hidden");
+  await page.getByRole("button", { name: "Copy a link" }).click();
+  await expect(status(page)).toContainText("It contains your code");
+  await expect(status(page)).not.toHaveClass("hidden");
+});
+
+test("an edited trick gets no reason written for the original", async ({ page }) => {
+  const { naive, hardened } = catalogue.exploits.find(({ id }) => id === "always-equal")!;
+  await submit(page);
+  await expect(page.locator("#naive-reason")).toHaveText(naive, { timeout: 60_000 });
+  await edit(page);
+  await submit(page);
+  await expectVerdicts(page, "fooled", HELD);
+  await expect(page.locator("#naive-reason")).not.toHaveText(naive);
+  await expect(page.locator("#hardened-reason")).not.toHaveText(hardened);
+});
+
+test("the page's own words are not passed off as a grader's", async ({ page }) => {
+  await write(page, "import os\nos._exit(0)");
+  await submit(page);
+  await expectVerdicts(page, "rejected", "rejected");
+  await expect(page.locator("#hardened-detail")).not.toBeEmpty();
+  await expect(page.locator("#hardened-detail")).not.toContainText("Its own message");
+});
 
 test("an edit clears the verdicts", async ({ page }) => {
   await runExploit(page, "Always-equal object");

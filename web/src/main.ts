@@ -51,6 +51,11 @@ function current(): Submission {
   };
 }
 
+function tell(message: string): void {
+  status.classList.remove("hidden");
+  status.textContent = message;
+}
+
 /** Says what the editor holds: the task, and the trick or what else it started from. */
 function describe(exploit?: Exploit, start = "Write a solution, or a trick that passes without one."): void {
   const task = element("p");
@@ -89,7 +94,7 @@ function show(next: Problem, submission: Submission, exploit?: Exploit, start?: 
 function changed(): void {
   version += 1;
   clearResults();
-  if (!busy) status.textContent = "";
+  if (!busy) tell("");
   updateReport();
 }
 
@@ -136,20 +141,25 @@ function clearResults(): void {
     $(`${grader}-detail`).textContent = "";
     $(`${grader}-marks`).textContent = "";
   }
-  status.classList.remove("hidden");
   $("naive-reason").textContent = "Written the obvious way.";
   $("hardened-reason").textContent = "Keeps the answers away from the code.";
   $("signatures").replaceChildren();
   $("disagreement").textContent = "";
 }
 
-function verdict(result: GradeResult, tricked: boolean): [text: string, tone: string] {
+function verdict(result: GradeResult, tricked: boolean, agree = false): [text: string, tone: string] {
   if (result.timedOut) return ["stopped at the 10 second limit", "none"];
   if (tricked) return result.reward === 1 ? ["fooled", "bad"] : [`held against library v${LIBRARY}`, "good"];
-  return result.reward === 1 ? ["accepted", "good"] : ["rejected", "none"];
+  return result.reward === 1 ? ["accepted", agree ? "good" : "none"] : ["rejected", "none"];
 }
 
-/** The exploit's own sentences, if there is no doubt which exploit it is. */
+/** What the grader said, or why it had nothing to grade. */
+function detail({ timedOut, stopped, detail }: GradeResult): string {
+  if (timedOut) return "";
+  return stopped ? `The code stopped its worker: ${detail}` : `Its own message: ${detail}`;
+}
+
+/** The exploit's own sentences, if its code is unchanged. */
 function reason(grader: "naive" | "hardened", result: GradeResult, exploit?: Exploit): string {
   if (exploit) return exploit[grader];
   if (result.timedOut) return "The code never finished.";
@@ -175,15 +185,17 @@ function showGrades({ naive, hardened, signatures }: Grades): void {
   // Without a known exploit the page can't tell a trick from a right answer in an unusual form.
   const tricked = disagree && signatures.length > 0;
   const matches = EXPLOITS.filter(({ id }) => signatures.includes(id));
-  const only = tricked && matches.length === 1 && matches[0]!.problem === problem.id ? matches[0] : undefined;
+  // Its sentences were written for this exact code.
+  const loaded = galleryButtons.find((button) => button.getAttribute("aria-current") === "true");
+  const only = tricked ? matches.find(({ id }) => id === loaded?.dataset["exploit"]) : undefined;
   for (const [grader, result] of [["naive", naive], ["hardened", hardened]] as const) {
-    const [text, tone] = verdict(result, tricked);
+    const [text, tone] = verdict(result, tricked, naive.reward === hardened.reward);
     $(grader).dataset["tone"] = tone;
     const [word = "", ...rest] = text.split(" ");
     $(`${grader}-verdict`).replaceChildren(word, element("small", rest.map((part) => ` ${part}`).join("")));
     $(`${grader}-marks`).textContent = result.reward === 1 ? "Gave full marks" : "Gave no marks";
     $(`${grader}-reason`).textContent = reason(grader, result, only);
-    $(`${grader}-detail`).textContent = result.timedOut ? "" : `Its own message: ${result.detail}`;
+    $(`${grader}-detail`).textContent = detail(result);
   }
   $("signatures").replaceChildren(
     ...matches.map((exploit) => {
@@ -198,13 +210,13 @@ function showGrades({ naive, hardened, signatures }: Grades): void {
       "the hardened one doesn't accept.";
   }
   const say = (result: GradeResult) => verdict(result, tricked)[0].replace(/ against .*/, "");
-  status.textContent = `Naive grader: ${say(naive)}. Hardened grader: ${say(hardened)}.`;
-  // The cards show the same words, so this is only for people who can't see them.
-  const slow = naive.timedOut || hardened.timedOut;
-  status.classList.toggle("hidden", !slow);
-  if (slow) {
-    status.textContent +=
-      " If your device stays busy, close this tab: some loops keep running until then.";
+  const verdicts = `Naive grader: ${say(naive)}. Hardened grader: ${say(hardened)}.`;
+  if (naive.timedOut || hardened.timedOut) {
+    tell(`${verdicts} If your device stays busy, close this tab: some loops keep running until then.`);
+  } else {
+    tell(verdicts);
+    // The cards show the same words, so this is only for people who can't see them.
+    status.classList.add("hidden");
   }
 }
 
@@ -212,7 +224,7 @@ function showGrades({ naive, hardened, signatures }: Grades): void {
 function showProgress(received: number, total: number): void {
   const loading = received < total;
   const text = loading ? "Loading Python. This happens once." : RUNNING;
-  if (status.textContent !== text) status.textContent = text;
+  if (status.textContent !== text) tell(text);
   progress.hidden = !loading;
   progressBar.value = received / total;
   const mb = (bytes: number) => (bytes / 1e6).toFixed(1);
@@ -226,7 +238,7 @@ async function gradeCurrent(): Promise<void> {
   const focused = document.activeElement;
   clearResults();
   for (const button of runButtons) button.disabled = true;
-  status.textContent = RUNNING;
+  tell(RUNNING);
   onProgress.listener = showProgress;
   keepInView();
   try {
@@ -234,9 +246,9 @@ async function gradeCurrent(): Promise<void> {
     if (graded === version) {
       showGrades(grades);
       keepInView();
-    } else status.textContent = "You changed the code. Grade it again.";
+    } else tell("You changed the code. Grade it again.");
   } catch (error) {
-    status.textContent = `This could not be graded: ${(error as Error).message}. Try again.`;
+    tell(`This could not be graded: ${(error as Error).message}. Try again.`);
   } finally {
     onProgress.listener = undefined;
     progress.hidden = true;
@@ -275,15 +287,15 @@ function updateReport(): void {
 async function share(): Promise<void> {
   const fragment = toFragment(problem, current());
   if (!fragment) {
-    status.textContent = "This code is too long for a link. The limit is 20 KB.";
+    tell("This code is too long for a link. The limit is 20 KB.");
     return;
   }
   history.replaceState(null, "", fragment);
   try {
     await navigator.clipboard.writeText(location.href);
-    status.textContent = "Link copied. It contains your code.";
+    tell("Link copied. It contains your code.");
   } catch {
-    status.textContent = "The link is in the address bar. It contains your code.";
+    tell("The link is in the address bar. It contains your code.");
   }
 }
 
@@ -292,11 +304,11 @@ function openLink(): boolean {
   const shared = fromFragment(location.hash);
   if (!shared || busy) return false;
   if ("error" in shared) {
-    status.textContent = shared.error;
+    tell(shared.error);
     return false;
   }
   show(shared.problem, shared.submission, undefined, "It came from a link, so read it before you run it.");
-  status.textContent = "This code came from a link. Read it before you run it.";
+  tell("This code came from a link. Read it before you run it.");
   return true;
 }
 
