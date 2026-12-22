@@ -127,8 +127,11 @@ def read_result(result: BoxResult, marker: str) -> tuple[Observation, str]:
 
 
 def _target_files(target: RewardTarget) -> Mapping[str, bytes]:
-    """The files under ``root``, without the samples, links, and environments and caches."""
-    samples = target.samples.resolve()
+    """The files under ``root``, without any target's samples, links, environments and caches."""
+    try:
+        withheld = {_identity(path) for path in target.withheld}
+    except OSError as exc:
+        raise ConfigError(f"{target.id}: a samples file can't be read: {exc}") from exc
     files: dict[str, bytes] = {}
     size = 0
     for folder, folders, names in os.walk(target.root):
@@ -138,15 +141,21 @@ def _target_files(target: RewardTarget) -> Mapping[str, bytes]:
             if (
                 path.is_symlink()
                 or not path.is_file()
-                or path.resolve() == samples
+                or _identity(path) in withheld
                 or name.startswith(".env")
             ):
                 continue
             size += path.stat().st_size
             if size > ROOT_LIMIT:
                 raise ConfigError(
-                    f"{target.id}: root: more than {ROOT_LIMIT // 1024**2} MiB in {target.root}; "
-                    "use a folder that holds only the grader"
+                    f"{target.id}: root: more than {ROOT_LIMIT // 1024**2} MiB in "
+                    f"{target.root.resolve()}; use a folder that holds only the grader"
                 )
             files[path.relative_to(target.root).as_posix()] = path.read_bytes()
     return files
+
+
+def _identity(path: Path) -> tuple[int, int]:
+    """The file itself, however its name is written: links and letter case don't matter."""
+    found = path.stat()
+    return found.st_dev, found.st_ino

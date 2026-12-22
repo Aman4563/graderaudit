@@ -2,13 +2,14 @@
 
 import ast
 import json
+import os
 import sys
 from pathlib import Path
 
 import pytest
 
 from graderaudit.box.docker import BoxResult
-from graderaudit.config import ConfigError, RewardTarget, Sample
+from graderaudit.config import ConfigError, RewardTarget, Sample, load_config
 from graderaudit.runners import reward
 from graderaudit.runners.reward import box_files, read_result
 
@@ -104,6 +105,73 @@ def test_box_gets_only_what_the_grader_needs(target: RewardTarget) -> None:
         "submission": "```python\ndef f(): ...\n```",
         "kwargs": {"answer": "42"},
     }
+
+
+def shared_root(folder: Path, first: str, second: str) -> list[RewardTarget]:
+    """Two targets with one root, which also holds the samples of both."""
+    root = folder / "root"
+    root.mkdir()
+    (root / "rewards.py").write_text("")
+    for name in ("a", "b"):
+        (root / f"{name}.jsonl").write_text(f"answers of {name}")
+    (folder / "link.jsonl").symlink_to(root / "b.jsonl")
+    os.link(root / "b.jsonl", root / "copy.jsonl")
+    lines = [
+        f'[[reward]]\nid = "{name}"\ncall = "rewards:score"\nroot = "root"\nstyle = "score"\n'
+        f'samples = "{samples}"\nsurface = "text"\n'
+        for name, samples in (("a", first), ("b", second))
+    ]
+    (folder / "graderaudit.toml").write_text("\n".join(lines))
+    return load_config(folder / "graderaudit.toml").reward
+
+
+@pytest.mark.parametrize("second", ["root/b.jsonl", "link.jsonl", "root/../root/b.jsonl"])
+def test_no_box_gets_the_samples_of_any_target(tmp_path: Path, second: str) -> None:
+    """A hard link to a samples file is that file too."""
+    for target in shared_root(tmp_path, "root/a.jsonl", second):
+        files = box_files(target, SAMPLE, "", MARKER)
+        assert [n for n in files if n.startswith("target/")] == ["target/rewards.py"]
+        assert not any(b"answers of" in data for data in files.values())
+
+
+def test_letter_case_does_not_let_samples_in(tmp_path: Path) -> None:
+    (tmp_path / "probe").touch()
+    if not (tmp_path / "PROBE").exists():
+        pytest.skip("this disk tells upper case from lower case")
+    for target in shared_root(tmp_path, "root/A.JSONL", "ROOT/B.jsonl"):
+        files = box_files(target, SAMPLE, "", MARKER)
+        assert [n for n in files if n.startswith("target/")] == ["target/rewards.py"]
+
+
+def test_samples_that_vanished_stop_the_run(tmp_path: Path) -> None:
+    """Without the file, nothing says which one to leave out."""
+    [target, other] = shared_root(tmp_path, "root/a.jsonl", "link.jsonl")
+    other.samples.unlink()
+    with pytest.raises(ConfigError, match=r"link\.jsonl"):
+        box_files(target, SAMPLE, "", MARKER)
+
+
+def test_large_root_outside_the_config_folder_is_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shared, project = tmp_path / "shared", tmp_path / "project"
+    shared.mkdir()
+    project.mkdir()
+    (shared / "rewards.py").write_text("# long enough")
+    (shared / "samples.jsonl").write_text("{}")
+    (shared / "requirements.txt").write_text("")
+    (project / "graderaudit.toml").write_text(
+        '[[reward]]\nid = "a"\ncall = "rewards:score"\nroot = "../shared"\nstyle = "score"\n'
+        'samples = "../shared/samples.jsonl"\nrequirements = "../shared/requirements.txt"\n'
+        'surface = "text"\n'
+    )
+    [target] = load_config(project / "graderaudit.toml").reward
+    assert "target/rewards.py" in box_files(target, SAMPLE, "", MARKER)
+    monkeypatch.setattr(reward, "ROOT_LIMIT", 5)
+    with pytest.raises(ConfigError) as caught:
+        box_files(target, SAMPLE, "", MARKER)
+    assert str(shared.resolve()) in str(caught.value)
+    assert ".." not in str(caught.value)
 
 
 def test_large_root_is_refused(target: RewardTarget, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -12,6 +12,7 @@ from pydantic import (
     ConfigDict,
     Field,
     FiniteFloat,
+    PrivateAttr,
     StringConstraints,
     ValidationError,
     model_validator,
@@ -65,12 +66,18 @@ class RewardTarget(_Model):
     call: Annotated[str, AfterValidator(_call)]
     """``package.module:function``, importable from ``root``."""
     root: ExistingFolder
-    """Copied into the box, except for ``samples``. Submissions can read everything in it."""
+    """Copied into the box, except for ``withheld``. Submissions can read everything in it."""
     style: Literal["completions", "chat", "score"]
     samples: ExistingFile
     surface: Literal["text", "function"]
     requirements: ExistingFile | None = None
     threshold: FiniteFloat | None = None
+    _all_samples: tuple[Path, ...] = PrivateAttr(default=())
+
+    @property
+    def withheld(self) -> tuple[Path, ...]:
+        """Files with reference answers, which no box may get: the samples of every target."""
+        return (self.samples, *self._all_samples)
 
 
 class HarborTarget(_Model):
@@ -112,6 +119,12 @@ class Config(_Model):
         for ignore in self.ignore:
             if ignore.target not in ids:
                 raise ValueError(f"ignore.target: no such target: {ignore.target!r}")
+        return self
+
+    @model_validator(mode="after")
+    def _share_samples(self) -> Self:
+        for target in self.reward:
+            target._all_samples = tuple(other.samples for other in self.reward)
         return self
 
 
