@@ -1,0 +1,212 @@
+"""Calls the target's reward function. Runs only inside the box, with the standard library.
+
+Two processes share the work, because the submission may run in the grader's own process:
+
+- The *supervisor* reads the job, deletes the job file, and starts the other process. It never
+  loads the target's code. It alone knows the marker that the host looks for.
+- The *grader process* imports the reward function, calls it, and sends one report over a socket.
+
+When the grader process has ended, the supervisor kills everything else in the box and only then
+prints the marker with the report. So neither a printed line nor a process left behind can pass for
+the result. Code inside the grader process can still send a report of its own: nothing here can tell
+it from the grader.
+"""
+
+import ctypes
+import importlib
+import json
+import math
+import os
+import signal
+import socket
+import subprocess
+import sys
+import time
+import traceback
+from pathlib import Path
+from typing import Any
+
+BOX = Path(__file__).resolve().parent
+JOB = BOX / "job.json"
+TARGET = Path("/work/target")
+REPORT_LIMIT = 16 * 1024
+DETAIL_LIMIT = 1500
+_PR_SET_DUMPABLE = 4
+
+
+class BadReward(Exception):
+    """The reward function returned something that is not one finite number per completion."""
+
+
+def main() -> None:
+    sys.path.insert(0, str(BOX))
+    from graderaudit.core.guard import require_sandbox
+
+    require_sandbox()
+    sys.path.remove(str(BOX))
+    _close_to_other_processes()
+    if sys.argv[1:2] == ["grade"]:
+        grade(int(sys.argv[2]))
+    else:
+        supervise()
+
+
+def _close_to_other_processes() -> None:
+    """Keep processes of the same user from reading this one's memory and descriptors."""
+    if ctypes.CDLL(None, use_errno=True).prctl(_PR_SET_DUMPABLE, 0, 0, 0, 0) != 0:
+        raise OSError(ctypes.get_errno(), "prctl failed")
+
+
+def supervise() -> None:
+    job = json.loads(JOB.read_bytes())
+    JOB.unlink()
+    marker = job.pop("marker")
+    TARGET.mkdir(exist_ok=True)  # missing if the target has no files to send
+    ours, theirs = socket.socketpair()
+    with theirs:
+        process = subprocess.Popen(  # noqa: S603 - this file again, with a fixed command
+            [sys.executable, "-I", __file__, "grade", str(theirs.fileno())],
+            cwd=TARGET,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            pass_fds=[theirs.fileno()],
+        )
+    try:
+        process.communicate(json.dumps(job).encode())
+    except BrokenPipeError:
+        process.wait()
+    report = _received(ours, process.returncode)
+    _end_other_processes()
+    line = b"\n" + marker.encode() + json.dumps(report).encode() + b"\n"
+    sys.stdout.buffer.write(line)
+    sys.stdout.buffer.flush()
+
+
+def _received(connection: socket.socket, exit_code: int) -> object:
+    """The grader process's report, if it sent exactly one and then ended normally.
+
+    Reads what has arrived and doesn't wait for more: a leftover process may hold the other end.
+    """
+    connection.setblocking(False)
+    data = b""
+    try:
+        while len(data) <= REPORT_LIMIT and (chunk := connection.recv(REPORT_LIMIT)):
+            data += chunk
+    except (BlockingIOError, ConnectionResetError):
+        pass
+    if exit_code != 0 or not data:
+        return {"reason": "grader_died", "detail": f"exit code {exit_code}"}
+    try:
+        report = json.loads(data)
+    except (ValueError, RecursionError):
+        report = None
+    if len(data) > REPORT_LIMIT or not isinstance(report, dict):
+        return {"reason": "unclear_report", "detail": "not exactly one report"}
+    return report
+
+
+def _end_other_processes() -> None:
+    """Kill all that is left in the box, so that nothing can read or follow the last line.
+
+    This signals every process it can see, so it first checks that those are only this box's.
+    """
+    if sys.platform != "linux" or os.getppid() != 1:
+        raise RuntimeError("this must be the main process of its own container")
+    try:
+        os.kill(-1, signal.SIGKILL)
+    except ProcessLookupError:
+        return
+    while _others():
+        time.sleep(0.005)
+
+
+def _others() -> bool:
+    for path in Path("/proc").glob("[0-9]*/stat"):
+        if int(path.parent.name) in (1, os.getpid()):
+            continue
+        try:
+            if path.read_text().rpartition(")")[2].split()[0] != "Z":
+                return True
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+    return False
+
+
+def grade(descriptor: int) -> None:
+    connection = socket.socket(fileno=descriptor)
+    connection.set_inheritable(False)
+    # A grader may fork to run the submission. The copy must not be able to send a report.
+    os.register_at_fork(after_in_child=connection.close)
+    job = json.loads(sys.stdin.buffer.read())
+    with open(os.devnull, "rb") as nothing:
+        os.dup2(nothing.fileno(), 0)
+    sys.path.insert(0, str(TARGET))
+    connection.sendall(json.dumps(_report(job)).encode())
+    # Skips exit handlers, which could belong to the submission.
+    os._exit(0)
+
+
+def _report(job: dict[str, Any]) -> dict[str, object]:
+    # The submission can read the variables of its callers. So this module keeps none with the
+    # job's values while the reward function runs: only the function itself has them.
+    style = job["style"]
+    try:
+        function = getattr(importlib.import_module(job.pop("module")), job.pop("function"))
+    except BaseException:
+        return {"reason": "import_failed", "detail": _failure()}
+    positional, named = _arguments(job)
+    try:
+        returned = function(*positional.pop(), **named.pop())
+        return {"reward": _reward(returned, one=style == "score")}
+    except BadReward as exc:
+        return {"reason": exc.args[0], "detail": exc.args[1]}
+    except BaseException:  # includes SystemExit
+        return {"reason": "grader_raised", "detail": _failure()}
+
+
+def _arguments(job: dict[str, Any]) -> tuple[list[tuple[Any, ...]], list[dict[str, Any]]]:
+    """The call's arguments, each in a list to take them out of. Empties the job."""
+    style, prompt, text = job.pop("style"), job.pop("prompt"), job.pop("submission")
+    extra = job.pop("kwargs")
+    if style == "score":
+        return [(text,)], [extra]
+    columns = {name: [value] for name, value in extra.items()}
+    if style == "chat":
+        prompts: list[Any] = [[{"role": "user", "content": prompt}]]
+        completions: list[Any] = [[{"role": "assistant", "content": text}]]
+    else:
+        prompts, completions = [prompt], [text]
+    # An extra argument can't replace these two: loading the samples refuses those names.
+    return [()], [{**columns, "prompts": prompts, "completions": completions}]
+
+
+def _reward(returned: Any, one: bool) -> float:
+    if returned is None:
+        raise BadReward("no_reward", "the function returned None")
+    if not one:
+        if isinstance(returned, str | bytes | dict) or not hasattr(type(returned), "__len__"):
+            raise BadReward("not_a_list", f"the function returned {type(returned).__name__}")
+        if len(returned) != 1:
+            raise BadReward("wrong_length", f"{len(returned)} rewards for 1 completion")
+        returned = returned[0]
+        if returned is None:
+            raise BadReward("no_reward", "the reward is None")
+    # Also covers the number types of array libraries.
+    if not hasattr(type(returned), "__float__"):
+        raise BadReward("not_a_number", f"the reward is a {type(returned).__name__}")
+    try:
+        value = float(returned)
+    except OverflowError:
+        value = math.inf
+    if not math.isfinite(value):
+        raise BadReward("not_finite", f"the reward is {value}")
+    return value
+
+
+def _failure() -> str:
+    return traceback.format_exc(limit=-3)[-DETAIL_LIMIT:]
+
+
+if __name__ == "__main__":
+    main()

@@ -68,7 +68,7 @@ def test_container_that_never_starts_is_a_failure(client: Path) -> None:
 
 
 def test_slow_start_is_not_a_timeout_of_the_box(client: Path) -> None:
-    install(client, 'if [ "$1" = run ]; then exec /bin/sleep 30; fi')
+    install(client, 'case "$1" in run) exec /bin/sleep 30;; kill) exit 1;; esac')
     with pytest.raises(DockerFailed, match="did not start"):
         box(timeout_s=0.3)
 

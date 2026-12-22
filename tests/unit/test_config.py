@@ -79,3 +79,11 @@ def test_sample_errors_are_specific(tmp_path: Path, line: str, message: str) -> 
     target.samples.write_text(line + "\n")
     with pytest.raises(ConfigError, match=message):
         load_samples(target)
+
+
+def test_extra_arguments_do_not_replace_the_completions(tmp_path: Path) -> None:
+    text = TARGET.replace('style = "score"', 'style = "chat"')
+    [target] = load_config(write(tmp_path, text)).reward
+    target.samples.write_text('{"prompt": "p", "reference": "r", "kwargs": {"prompts": []}}\n')
+    with pytest.raises(ConfigError, match="'prompts' is already used"):
+        load_samples(target)

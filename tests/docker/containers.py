@@ -13,11 +13,12 @@ from typing import Any
 
 from solve import REPORT_LIMIT
 
+from graderaudit.box.images import BASE_IMAGE
+
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE.parents[1] / "src"
 IMAGES = {
-    "3.12": "python:3.12-slim@sha256:"
-    "d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14",
+    "3.12": BASE_IMAGE,
     "3.14": "python:3.14-slim@sha256:"
     "f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76",
 }

@@ -154,6 +154,9 @@ def load_samples(target: RewardTarget) -> list[Sample]:
             raise ConfigError(f"{target.samples}:{number}: {_describe(exc)}") from exc
         if target.surface == "function" and sample.entry_point is None:
             raise ConfigError(f"{target.samples}:{number}: entry_point: a function target needs it")
+        taken = {"prompts", "completions"} & sample.kwargs.keys()
+        if target.style != "score" and taken:
+            raise ConfigError(f"{target.samples}:{number}: kwargs: {min(taken)!r} is already used")
         samples.append(sample)
     if not samples:
         raise ConfigError(f"{target.samples}: samples: the file has none")

@@ -186,10 +186,10 @@ class _Head:
 
 def _stop(name: str, process: subprocess.Popen[bytes]) -> None:
     try:
-        control("kill", name)
-        # The client ends once the container is removed.
+        killed = control("kill", name).returncode == 0
+        # The client ends once the container is removed. Without a container, it may never end.
         with contextlib.suppress(subprocess.TimeoutExpired):
-            process.wait(timeout=10)
+            process.wait(timeout=10 if killed else 1)
     finally:
         process.kill()
         process.wait()
