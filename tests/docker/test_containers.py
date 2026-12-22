@@ -1,12 +1,13 @@
 """How a solver's report is read. No submission and no container runs here."""
 
+import json
 import os
 import sys
 import time
 from pathlib import Path
 
 import pytest
-from containers import read_limited
+from containers import REQUIREMENTS, SOURCE, read_limited
 from solve import REPORT_LIMIT, read_report
 
 
@@ -54,3 +55,9 @@ def test_slow_command_is_stopped() -> None:
 def test_docker_failure_is_not_a_zero_score() -> None:
     with pytest.raises(AssertionError, match="could not start"):
         read_limited(python("raise SystemExit(125)"), b"", 10, 30)
+
+
+def test_browser_runtime_has_the_same_pytest() -> None:
+    lock = json.loads((SOURCE.parent / "web" / "pyodide.lock.json").read_text())
+    wheels = [entry["file"].split("-")[:2] for entry in lock["files"] if "-py3-" in entry["file"]]
+    assert sorted("==".join(wheel) for wheel in wheels) == sorted(REQUIREMENTS.split())

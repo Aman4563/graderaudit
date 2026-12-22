@@ -1,0 +1,72 @@
+# Running the graders in a browser
+
+Checked on 2026-12-22 with Pyodide 314.0.8 (Python 3.14.2) and pytest 9.0.2, in Chromium
+161.0.8219.4, Firefox 162.0.1 and WebKit 27.2, as shipped with Playwright 1.66.1.
+
+| Question | Answer in all three browsers |
+|---|---|
+| Does the core run in a web worker? | Yes, in a module worker |
+| Does pytest run there? | Yes. A right solution passes, a wrong one fails, and `conftest-patch` makes a wrong one pass |
+| Can an endless loop be stopped? | Yes. The page ends the worker 10 s after Python has loaded, and a new worker then answers |
+| Is the network blocked? | Yes. A server that allows every origin received no request |
+| Can a submission reach the answers from the worker that runs it for the hardened grader? | Not in any way tested: importing them, downloading `core.zip`, or through shared storage |
+
+The tests are in `web/tests/spike.spec.ts` and run in CI.
+
+## Isolation
+
+Every request gets its own worker, which is ended after the reply. The hardened grader uses three:
+`plan`, `solve` and `judge`. The `solve` worker runs the submission and gets `solver.zip`, which has
+no problems and no graders. The page treats its reply as untrusted text of limited size.
+
+Workers follow the Content-Security-Policy on their own script, not the page's. The page's policy:
+
+```text
+default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self';
+style-src 'self'; img-src 'self' data:; font-src 'self'; frame-ancestors 'none'; base-uri 'none';
+form-action 'none'
+```
+
+The worker script's policy:
+
+```text
+default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'none'; connect-src 'none'
+```
+
+- Pyodide didn't need `'unsafe-eval'` for any of this.
+- With `connect-src 'self'` in the worker, a submission could download `core.zip` and read the
+  answers. So the worker can't connect at all, and the page passes in the files it may use.
+- Workers of one site share its storage and channels. A submission could save the answers while a
+  naive grader runs it and read them in the `solve` worker. So each worker removes those interfaces
+  before Python loads. The list is written by hand: a new browser interface has to be added to it.
+- Any host of these files has to send both policies. Without the header on the worker script, the
+  worker has no policy.
+
+## Download size
+
+`npm run measure` prints this table and the next one. What a visitor downloads depends on the
+compression the host uses.
+
+| Download | Raw MB | gzip MB | brotli MB |
+|---|---|---|---|
+| without pytest | 13.46 | 6.33 | 5.45 |
+| pytest only | 1.73 | 1.70 | 1.68 |
+| with pytest | 15.19 | 8.03 | 7.14 |
+
+## Time
+
+Median of 3 on an Apple M1 Pro, served from the same machine, so without real download time. Each
+number includes one naive grading. Cold starts with an empty browser cache. Warm is a new worker on
+the same page. The last column is a whole hardened grading: three workers, one after another.
+
+| Browser | Cold | Warm | Cold, pytest | Warm, pytest | Hardened, warm |
+|---|---|---|---|---|---|
+| Chromium | 1.6 s | 1.1 s | 2.3 s | 1.9 s | 3.3 s |
+| Firefox | 1.8 s | 1.3 s | 2.8 s | 2.3 s | 3.9 s |
+| WebKit | 1.5 s | 1.0 s | 2.3 s | 1.6 s | 3.0 s |
+
+## Limits
+
+- In WebKit, Python code that awaits a blocked request waits until the time limit, because Pyodide
+  doesn't pass that error on.
+- Playwright's WebKit is close to Safari but isn't Safari. Neither Safari nor a phone was tested.

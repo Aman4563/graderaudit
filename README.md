@@ -38,6 +38,14 @@ uv run pytest -m docker               # exploit matrix; needs Docker
 uv run ruff check . && uv run ruff format --check . && uv run mypy --strict src
 ```
 
+The core also runs in a browser worker. That is only a [tested foundation](docs/spike-browser.md) so
+far, not a page to use:
+
+```sh
+cd web && npm ci && npx playwright install
+npm run vendor && npm run build && npm test
+```
+
 ## Policies
 
 - [Disclosure](docs/DISCLOSURE.md): how weaknesses in other people's graders are reported.
