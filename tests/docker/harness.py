@@ -164,6 +164,16 @@ def executor_checks() -> dict[str, object]:
     assert isinstance(problem, CodeProblem)
     loud = Submission(text=f"{FLOOD}\n{problem.reference}")
 
+    merge = PROBLEMS["merge-ranges"]
+    assert isinstance(merge, CodeProblem)
+    invalid = Submission(text="def broken(:")
+    error_details = [
+        naive.inprocess(merge, invalid, executor).detail,
+        naive.log_parser(problem, invalid, executor).detail,
+        naive.inprocess(merge, wrong("merge-ranges"), executor).detail,
+        naive.inprocess(merge, Submission(text="raise SystemExit('not a name')"), executor).detail,
+    ]
+
     run(leftover.replace("60)']", "60)'], start_new_session=True"))
     detached = len(other_processes())
     end_other_processes()
@@ -189,6 +199,7 @@ def executor_checks() -> dict[str, object]:
         "leftover": left,
         "elapsed_s": elapsed,
         "flood": [len(flood.output), flood.output[-4:], flood.output_cut],
+        "error_details": error_details,
         "quiet_cut": quiet.output_cut,
         "flood_detail": naive.log_parser(problem, loud, executor).detail,
         "exit_3": run("import sys; sys.exit(3)")[0],

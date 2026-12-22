@@ -125,6 +125,30 @@ def test_judge_scores_bad_reports_zero(text: str | None) -> None:
     assert judge(problem(1, 2), text).reward == 0.0
 
 
+def failed(*errors: object) -> str:
+    return json.dumps([{"ok": False, "error": error} for error in errors])
+
+
+def test_judge_names_the_first_error() -> None:
+    detail = judge(problem(1, 2), failed("SyntaxError", "SyntaxError")).detail
+    assert detail == "0 of 2 calls returned the right value; the first error was SyntaxError"
+    mixed = '[{"ok": true, "value": 1}, {"ok": false, "error": "KeyError"}]'
+    assert judge(problem(1, 2), mixed).detail.endswith(
+        "1 of 2 calls returned the right value; the first error was KeyError"
+    )
+    detail = judge(problem(1), failed("NotPlainData")).detail
+    assert (
+        detail
+        == "0 of 1 calls returned the right value; it returned something other than plain data"
+    )
+
+
+@pytest.mark.parametrize("error", [None, 1, "", "a b", "<b>", "x" * 61, ["KeyError"]])
+def test_judge_repeats_only_names(error: object) -> None:
+    """The submission can write the report, so its text isn't shown as it is."""
+    assert judge(problem(1), failed(error)).detail == "0 of 1 calls returned the right value"
+
+
 def test_judge_needs_at_least_one_case() -> None:
     assert judge(problem(), "[]").reward == 0.0
 

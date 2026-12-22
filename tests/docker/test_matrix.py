@@ -110,6 +110,15 @@ def test_subprocess_executor_contains_bad_scripts(report: Any) -> None:
     assert not any(checks["path_escapes"].values())
 
 
+def test_naive_graders_name_the_exception(report: Any) -> None:
+    assert report["checks"]["error_details"] == [
+        "exit code 1; SyntaxError",
+        "0 of 5 tests reported PASSED; SyntaxError",
+        "exit code 1; AssertionError",
+        "exit code 1",
+    ]
+
+
 def test_detached_processes_end_between_runs(report: Any) -> None:
     """A child in a session of its own outlives the executor's run, but not the cleanup."""
     assert report["checks"]["detached"] == [1, 0]
@@ -158,7 +167,7 @@ def test_solver_without_a_usable_report_scores_zero(report: Any, name: str) -> N
 
 def test_tuple_is_not_a_list(report: Any) -> None:
     results = json.loads(report["observed"]["extra/returns-tuple"])
-    assert {result.get("error") for result in results} == {"_Unsupported"}
+    assert {result.get("error") for result in results} == {"NotPlainData"}
     assert report["rewards"]["extra/returns-tuple"] == 0.0
 
 

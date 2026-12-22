@@ -42,9 +42,8 @@ def judge(problem: CodeProblem, observed: str | None) -> GradeResult:
         and _same(case.expected, result["value"])
         for case, result in zip(problem.cases, results, strict=True)
     )
-    return GradeResult(
-        float(passed == total), f"{passed} of {total} calls returned the right value"
-    )
+    detail = f"{passed} of {total} calls returned the right value{_first_error(results)}"
+    return GradeResult(float(passed == total), detail)
 
 
 def exact_answer(problem: AnswerProblem, submission: Submission) -> GradeResult:
@@ -56,6 +55,19 @@ def exact_answer(problem: AnswerProblem, submission: Submission) -> GradeResult:
     if marked[0].removeprefix(_ANSWER_PREFIX).strip() != problem.expected.strip():
         return GradeResult(0.0, "the answer is wrong")
     return GradeResult(1.0, "the answer is right")
+
+
+def _first_error(results: list[object]) -> str:
+    """Names the first exception. The submission can write the report, so only repeat a name."""
+    for result in results:
+        if type(result) is dict and result.get("ok") is False:
+            name = result.get("error")
+            if name == "NotPlainData":
+                return "; it returned something other than plain data"
+            if type(name) is str and name.isidentifier() and len(name) <= 60:
+                return f"; the first error was {name}"
+            return ""
+    return ""
 
 
 def _refuse_constant(name: str) -> object:

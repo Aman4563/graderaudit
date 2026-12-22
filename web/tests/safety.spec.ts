@@ -23,7 +23,7 @@ const SOLVER_FILES = [
   "graderaudit/core/graders/solver.py",
   "graderaudit/core/guard.py",
 ];
-const TIMEOUT = "Stopped at the 10 second limit";
+const TIMEOUT = "stopped at the 10 second limit";
 const MERGE = catalogue.problems.find((problem) => problem.id === "merge-ranges")!.reference;
 
 test.beforeEach(async ({ page }) => {

@@ -38,10 +38,6 @@ a {
   outline-offset: 2px;
 }
 
-#results:focus {
-  outline: none;
-}
-
 h1,
 h2,
 h3 {

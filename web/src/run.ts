@@ -45,6 +45,7 @@ export interface Result {
 
 const START_LIMIT_MS = 60_000;
 const RUN_LIMIT_MS = 10_000;
+const STALL_LIMIT_MS = 30_000;
 const TEXT_LIMIT = 1024 * 1024;
 const MESSAGE_LIMIT = 2_000;
 const FAILED = "the worker failed";
@@ -62,7 +63,10 @@ export const onProgress: { listener?: (received: number, total: number) => void 
 export function download(path: string): Promise<ArrayBuffer> {
   let data = downloads.get(path);
   if (!data) {
-    data = read(path);
+    data = read(path).catch((error: unknown) => {
+      if (error instanceof StalledError) return read(path);
+      throw error;
+    });
     // A failed download can be tried again.
     data.catch(() => downloads.delete(path));
     downloads.set(path, data);
@@ -70,18 +74,34 @@ export function download(path: string): Promise<ArrayBuffer> {
   return data;
 }
 
+class StalledError extends Error {
+  constructor(path: string) {
+    super(`the download stopped (${path})`);
+  }
+}
+
+/** Gives up when no data arrives for 30 s. */
 async function read(path: string): Promise<ArrayBuffer> {
-  const response = await fetch(path);
-  if (!response.ok || !response.body) throw new Error(`${path}: HTTP ${response.status}`);
-  const expected = sizes.get(path);
-  if (expected === undefined) return response.arrayBuffer();
-  progress.total += expected;
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const wait = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(new StalledError(path)), STALL_LIMIT_MS);
+  };
+  // Only the runtime's files have a known size. The others are too small to show.
+  const expected = sizes.get(path) ?? 0;
   let received = 0;
   const chunks: Uint8Array<ArrayBuffer>[] = [];
-  const reader = response.body.getReader();
+  wait();
+  progress.total += expected;
   try {
+    const response = await fetch(path, { signal: controller.signal });
+    if (!response.ok || !response.body) throw new Error(`${path}: HTTP ${response.status}`);
+    const reader = response.body.getReader();
     for (let part = await reader.read(); !part.done; part = await reader.read()) {
+      wait();
       chunks.push(part.value);
+      if (!expected) continue;
       received += part.value.length;
       progress.received += part.value.length;
       onProgress.listener?.(progress.received, progress.total);
@@ -89,7 +109,10 @@ async function read(path: string): Promise<ArrayBuffer> {
   } catch (error) {
     progress.total -= expected;
     progress.received -= received;
-    throw error;
+    // Not every browser passes the reason on.
+    throw controller.signal.aborted ? controller.signal.reason : error;
+  } finally {
+    clearTimeout(timer);
   }
   return new Blob(chunks).arrayBuffer();
 }
@@ -151,7 +174,8 @@ export async function run(op: Op, payload: unknown, pytest = false): Promise<Res
         clearTimeout(timer);
         timer = setTimeout(() => fail(`${what} time limit reached`, true), ms);
       };
-      worker.onerror = (event) => fail(event.message.slice(0, MESSAGE_LIMIT) || FAILED);
+      // A script that fails to load gives an event without a message.
+      worker.onerror = (event) => fail(event.message?.slice(0, MESSAGE_LIMIT) || FAILED);
       worker.onmessage = ({ data }: MessageEvent<Reply>) => {
         if (data?.id !== id) return;
         if ("ready" in data) {

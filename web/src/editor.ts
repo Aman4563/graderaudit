@@ -32,6 +32,19 @@ const theme = EditorView.theme({
   },
 });
 
+// When someone types over highlighted code, Chrome keeps its colours in a style attribute, which the
+// content policy blocks. So the editor makes that change itself.
+const typeOverSelection = EditorView.domEventHandlers({
+  beforeinput: (event, view) => {
+    const text = event.data;
+    const typed = event.inputType === "insertText" && text !== null && !event.isComposing;
+    if (!typed || !event.cancelable || view.state.selection.main.empty) return false;
+    event.preventDefault();
+    view.dispatch(view.state.replaceSelection(text), { userEvent: "input.type", scrollIntoView: true });
+    return true;
+  },
+});
+
 export function createEditor(host: HTMLElement, onChange: () => void): Editor {
   // In a shadow root the editor adds its styles through the DOM. In the page it would add a <style>
   // element, which the content policy blocks.
@@ -48,6 +61,7 @@ export function createEditor(host: HTMLElement, onChange: () => void): Editor {
         ...(isPython ? [python(), lineNumbers(), bracketMatching()] : [EditorView.lineWrapping]),
         syntaxHighlighting(colours),
         theme,
+        typeOverSelection,
         EditorView.contentAttributes.of({
           "aria-label": "Your submission",
           autocapitalize: "off",

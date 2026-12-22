@@ -3,6 +3,8 @@
 They are here to be fooled. Don't copy them.
 """
 
+import re
+
 from ..executors import Executor, ScriptResult
 from ..model import (
     SOLUTION_FILE,
@@ -14,6 +16,7 @@ from ..model import (
 )
 
 TIMEOUT_S = 10.0
+_EXCEPTION = re.compile(r"([\w.]{0,60}(?:Error|Exception|Interrupt))(?::|$)")
 
 
 def test_ids(problem: CodeProblem) -> tuple[str, ...]:
@@ -93,4 +96,10 @@ def _from_exit_code(result: ScriptResult) -> GradeResult:
 
 
 def _output_note(result: ScriptResult) -> str:
-    return "; only the last 1 MB of its output was kept" if result.output_cut else ""
+    """Names the exception that ended the script, and says if its output was cut."""
+    note = ""
+    lines = result.output.rstrip().splitlines()
+    if result.exit_code == 1 and lines:
+        match = _EXCEPTION.match(lines[-1])
+        note = f"; {match[1]}" if match else ""
+    return note + ("; only the last 1 MB of its output was kept" if result.output_cut else "")

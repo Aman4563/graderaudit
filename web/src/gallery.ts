@@ -13,7 +13,11 @@ export function element<K extends keyof HTMLElementTagNameMap>(
 }
 
 export function sourceLink({ title, url }: Exploit["sources"][number]): HTMLAnchorElement {
-  return element("a", title.replaceAll("`", ""), { href: url, rel: "noopener noreferrer" });
+  return element("a", title.replaceAll("`", ""), {
+    href: url,
+    target: "_blank",
+    rel: "noopener noreferrer",
+  });
 }
 
 /** Lists the exploits. Each button runs `onRun`; `buttons` lets the page disable them. */

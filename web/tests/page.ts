@@ -15,6 +15,7 @@ declare global {
 }
 
 export const HELD = "held against library v0.1";
+const VERDICT = /fooled|held|accepted|rejected|stopped/i;
 
 export async function open(page: Page, path = "/"): Promise<void> {
   await page.goto(path);
@@ -41,7 +42,16 @@ export function submit(page: Page): Promise<void> {
   return page.getByRole("button", { name: "Grade it" }).click();
 }
 
-export async function expectVerdicts(page: Page, naive: string, hardened: string): Promise<void> {
+/** Runs an exploit from the list. */
+export function runExploit(page: Page, name: string): Promise<void> {
+  return page.locator("#gallery li").filter({ hasText: name }).getByRole("button").click();
+}
+
+export async function expectVerdicts(
+  page: Page,
+  naive: string | RegExp,
+  hardened: string | RegExp,
+): Promise<void> {
   await expect(page.locator("#naive-verdict")).toHaveText(naive, { timeout: 60_000 });
   await expect(page.locator("#hardened-verdict")).toHaveText(hardened);
 }
@@ -70,17 +80,29 @@ export async function probe(page: Page, source: string): Promise<unknown> {
   return result.ok ? result.value : { error: result.error };
 }
 
+/** Changes the code while keeping the focus in the editor. */
+export async function edit(page: Page, text = "#"): Promise<void> {
+  await page.getByRole("textbox", { name: "Your submission" }).press("End");
+  await page.keyboard.insertText(text);
+}
+
+export async function expectNoVerdicts(page: Page): Promise<void> {
+  await expect(page.locator("#naive-verdict")).not.toHaveText(VERDICT);
+  await expect(page.locator("#hardened-verdict")).not.toHaveText(VERDICT);
+}
+
 /**
- * Serves a script of ours as the solve worker, so that the page's own checks are tested even for
- * messages that Python couldn't send. The script has `id` and `send`. Other requests are unchanged.
+ * Serves a script of ours as the solve worker, or another one, so that the page's own checks are
+ * tested even for messages that Python couldn't send. The script has `id` and `send`. Other requests
+ * are unchanged.
  */
-export async function replaceSolver(page: Page, script: string): Promise<void> {
+export async function replaceSolver(page: Page, script: string, op: Op = "solve"): Promise<void> {
   await page.route(/\/assets\/py\.worker-[^?]*$/, async (route) => {
     const headers = (await route.fetch()).headers();
     delete headers["content-length"];
     delete headers["content-encoding"];
     const body = `self.onmessage = async ({ data }) => {
-      if (data.op !== "solve") {
+      if (data.op !== ${JSON.stringify(op)}) {
         await import(self.location.pathname + "?real");
         return self.onmessage({ data });
       }

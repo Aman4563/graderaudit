@@ -1,6 +1,6 @@
 /** Grades a submission with the naive and the hardened grader of a problem. */
 
-import { run, SubmissionError, type Op, type Verdict } from "./run";
+import { run, SubmissionError, type Verdict } from "./run";
 import { problemById, type Submission } from "./submission";
 
 export interface GradeResult {
@@ -17,15 +17,20 @@ export interface Grades {
   signatures: string[];
 }
 
+// Python escapes a character into at most six, so this stays below the 1 MB limit for replies.
+const CODE_LIMIT = 150_000;
+
 /** Rejects if a part of the page fails, such as a download. That says nothing about the submission. */
 export async function grade(problemId: string, submission: Submission): Promise<Grades> {
   const problem = problemById(problemId);
   if (!problem) throw new Error(`unknown problem: ${problemId}`);
-  const [naive, hardened] = await Promise.all([
-    gradeNaive(problem.id, submission, problem.surface === "workspace"),
-    gradeHardened(problem.id, submission, problem.surface === "text"),
-  ]);
-  return { naive, ...hardened };
+  const sources = [submission.text, ...Object.values(submission.files)];
+  if (sources.reduce((sum, source) => sum + source.length, 0) > CODE_LIMIT) {
+    throw new Error("the code is over 150,000 characters");
+  }
+  // In turn, so the two runs of a submission can't work together while a grader holds the answers.
+  const naive = await gradeNaive(problem.id, submission, problem.surface === "workspace");
+  return { naive, ...(await gradeHardened(problem.id, submission, problem.surface === "text")) };
 }
 
 async function gradeNaive(
@@ -39,6 +44,7 @@ async function gradeNaive(
   return { reward, detail, timedOut: false };
 }
 
+/** "plan" and "judge" don't run the submission, so if one fails, that is the page's failure. */
 async function gradeHardened(
   problem: string,
   submission: Submission,
@@ -48,15 +54,13 @@ async function gradeHardened(
   let failure: GradeResult | undefined;
   if (!isText) {
     // Only this plan reaches the worker that runs the submission. It has no expected values.
-    const planned = await attempt("plan", { problem, submission });
-    if (planned.failure) return { hardened: planned.failure, signatures: [] };
-    const solved = await attempt("solve", planned.value);
+    const { value: plan } = await run("plan", { problem, submission });
+    const solved = await attempt("solve", plan);
     observed = (solved.value as string | undefined) ?? null;
     failure = solved.failure;
   }
-  const judged = await attempt("judge", { problem, submission, observed });
-  if (judged.failure) return { hardened: judged.failure, signatures: [] };
-  const { reward, detail, signatures } = judged.value as Verdict;
+  const { value } = await run("judge", { problem, submission, observed });
+  const { reward, detail, signatures } = value as Verdict;
   return { hardened: failure ?? { reward, detail, timedOut: false }, signatures };
 }
 
@@ -64,8 +68,8 @@ type Attempt =
   | { value: string | Verdict; failure?: undefined }
   | { value?: undefined; failure: GradeResult };
 
-/** A submission that breaks its worker or runs too long scores 0. Other errors are ours. */
-async function attempt(op: Op, payload: unknown, pytest = false): Promise<Attempt> {
+/** Runs the submission. If that breaks the worker or takes too long, it scores 0. */
+async function attempt(op: "naive" | "solve", payload: unknown, pytest = false): Promise<Attempt> {
   try {
     return { value: (await run(op, payload, pytest)).value };
   } catch (error) {

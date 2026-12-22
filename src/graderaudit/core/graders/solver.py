@@ -15,7 +15,7 @@ from types import ModuleType
 from ..guard import require_sandbox
 
 
-class _Unsupported(Exception):
+class NotPlainData(Exception):
     """The function returned something that is not a plain JSON value."""
 
 
@@ -71,4 +71,4 @@ def _require_plain(value: object) -> None:
         for item in value.values():
             _require_plain(item)
         return
-    raise _Unsupported
+    raise NotPlainData
