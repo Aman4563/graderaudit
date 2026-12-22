@@ -107,7 +107,10 @@ def read_result(result: BoxResult, marker: str) -> tuple[Observation, str]:
     if result.capped:
         return failed("output_cap", "the box printed too much")
     if result.timed_out:
-        return failed("timeout", f"stopped after {result.duration_s:.0f} s")
+        spent = f"stopped after {result.duration_s:.0f} s"
+        return failed(
+            "timeout", f"{spent}, starting the container and importing the module included"
+        )
     prefix = marker.encode()
     lines = [line for line in result.stdout.split(b"\n") if line.startswith(prefix)]
     if result.exit_code != 0 or len(lines) != 1:

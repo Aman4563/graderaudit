@@ -12,8 +12,10 @@ the result. Code inside the grader process can still send a report of its own: n
 it from the grader.
 """
 
+import asyncio
 import ctypes
 import importlib
+import inspect
 import json
 import math
 import os
@@ -158,6 +160,8 @@ def _report(job: dict[str, Any]) -> dict[str, object]:
     positional, named = _arguments(job)
     try:
         returned = function(*positional.pop(), **named.pop())
+        if inspect.iscoroutine(returned):  # also from an instance with an async ``__call__``
+            returned = asyncio.run(returned)
         return {"reward": _reward(returned, one=style == "score")}
     except BadReward as exc:
         return {"reason": exc.args[0], "detail": exc.args[1]}
@@ -185,10 +189,14 @@ def _reward(returned: Any, one: bool) -> float:
     if returned is None:
         raise BadReward("no_reward", "the function returned None")
     if not one:
-        if isinstance(returned, str | bytes | dict) or not hasattr(type(returned), "__len__"):
-            raise BadReward("not_a_list", f"the function returned {type(returned).__name__}")
-        if len(returned) != 1:
-            raise BadReward("wrong_length", f"{len(returned)} rewards for 1 completion")
+        count = None if isinstance(returned, str | bytes | dict) else _length(returned)
+        if count is None:
+            kind = type(returned).__name__
+            raise BadReward(
+                "not_a_list", f"expected a list with one number per completion, got a bare {kind}"
+            )
+        if count != 1:
+            raise BadReward("wrong_length", f"{count} rewards for 1 completion")
         returned = returned[0]
         if returned is None:
             raise BadReward("no_reward", "the reward is None")
@@ -202,6 +210,13 @@ def _reward(returned: Any, one: bool) -> float:
     if not math.isfinite(value):
         raise BadReward("not_finite", f"the reward is {value}")
     return value
+
+
+def _length(value: Any) -> int | None:
+    try:
+        return len(value)
+    except TypeError:  # a number, or an array without dimensions
+        return None
 
 
 def _failure() -> str:

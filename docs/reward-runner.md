@@ -10,7 +10,8 @@ its answer can be trusted.
 - User 1000, no capabilities, no new privileges, and a read-only file system except `/work` and
   `/tmp`, which are in memory.
 - At most 1 GB of memory, 1 CPU, 256 processes, 20 seconds and 1 MiB on each output stream. Passing
-  the time or output limit ends the container.
+  the time or output limit ends the container. The 20 seconds include starting the container and
+  importing your module, so a slow import leaves less time for grading.
 - No folder of your machine is mounted. Files are copied in.
 - The base image is pinned by a digest that covers amd64 and arm64. If you give a requirements file,
   it is installed once, with a network, before any submission is present. Pin its versions, because
@@ -18,15 +19,19 @@ its answer can be trusted.
 
 ## What goes in
 
-- The files under `root`, without the samples file, symbolic links, `.git`, virtual environments,
-  caches and `.env` files.
+- The files under `root`, without symbolic links, `.git`, virtual environments and caches. The
+  samples files of all targets in the configuration are left out too, also when a target reaches
+  one through a link or writes its name in another letter case. A copy under another name is not
+  recognised.
 - The sample's prompt, its `kwargs` and the submission.
 
 The sample's reference and alternative solutions never go in, except as the submission itself when
 they are the thing being graded.
 
-**Keep `root` small.** A submission can read every file in it. If answers are stored there, or the
-samples of another target, a submission could find them.
+**Keep `root` small, and keep secrets out of it.** A submission can read every file in it, and so can
+your reward function. If answers are stored there, a submission could find them. Of files that may
+hold secrets, only those whose names start with `.env` are left out: keys, tokens and credentials
+in any other file are copied in. The container has no network, but don't rely on that alone.
 
 `kwargs` usually hold the expected answer, because the reward function needs it. They reach the
 grader's process through a pipe, not a file, and other processes can't read its memory. If your
@@ -63,9 +68,9 @@ A result is either a reward or a reason why there is none:
 | `grader_raised` | The function raised, or called `sys.exit` |
 | `grader_died` | Its process ended without a result, for example out of memory |
 | `no_reward` | It returned `None` |
-| `not_a_list`, `wrong_length` | It didn't return a list with one reward |
+| `not_a_list`, `wrong_length` | It didn't return a list with one number per completion |
 | `not_a_number`, `not_finite` | The reward isn't a number, or is NaN or infinite |
-| `timeout`, `output_cap` | The container was stopped at a limit |
+| `timeout`, `output_cap` | The container was stopped at a limit. A slow import counts towards the time |
 | `no_report`, `unclear_report` | The result was missing, repeated or malformed |
 
 Problems with Docker itself, or with installing the requirements, stop the whole run with an error.
@@ -74,7 +79,8 @@ Problems with Docker itself, or with installing the requirements, stop the whole
 
 - A container shares its kernel with the machine that runs Docker. It isn't a barrier against kernel
   exploits.
-- The runner keeps other processes from reading the grader's memory. Your training setup may not, so
-  a weakness of that kind wouldn't show here.
+- The container protects the grader's memory from other processes more than some training setups do.
+  So a good result here says nothing about exploits that read the grader's memory there.
 - Because of that protection, a grader that opens some files under `/proc/self` gets an error.
-- The function is called with one completion at a time.
+- The function is called with one completion at a time. In the `completions` and `chat` styles it
+  must still return a list, with one number in it. An `async` function works in every style.
