@@ -50,7 +50,9 @@ def _ready(requirements: bytes | None) -> str:
     image = f"graderaudit-reward:{digest[:32]}"
     if control("image", "inspect", image).returncode != 0:
         context = archive({"Dockerfile": dockerfile, "requirements.txt": requirements})
-        built = control("build", "-q", "-t", image, "-", stdin=context, timeout_s=BUILD_TIMEOUT_S)
+        # Not quiet, because that would also hide which requirement failed.
+        command = ("build", "--progress", "plain", "-t", image, "-")
+        built = control(*command, stdin=context, timeout_s=BUILD_TIMEOUT_S)
         if built.returncode != 0:
             raise ImageBuildFailed(str(fail("the requirements could not be installed", built)))
     return image
