@@ -66,6 +66,10 @@ const SHARED = {
   navigator: ["storage", "locks", "storageBuckets", "serviceWorker"],
 };
 
+// What Python's `js` module offers: nothing so far. The graders don't need it. This is a second
+// barrier, not a complete one: Pyodide's own objects are still within a submission's reach.
+const FOR_PYTHON = Object.create(null) as object;
+
 function remove(target: object, names: string[]): void {
   for (let object: object | null = target; object; object = Object.getPrototypeOf(object)) {
     for (const name of names) {
@@ -75,6 +79,10 @@ function remove(target: object, names: string[]): void {
 }
 
 async function start(files: Request["files"]): Promise<PyodideAPI> {
+  // Pyodide waits forever for a runtime file that fails to load.
+  for (const name of ["pyodide.asm.wasm", "python_stdlib.zip"]) {
+    if (!files[name]) throw new Error(`${name} was not passed to this worker`);
+  }
   // This worker's policy blocks every connection, so hand Pyodide the files it asks for.
   const fetch = globalThis.fetch;
   globalThis.fetch = async (input) => {
@@ -100,7 +108,11 @@ async function start(files: Request["files"]): Promise<PyodideAPI> {
       },
       packages: {},
     });
-    const pyodide = await loadPyodide({ indexURL: "/pyodide/", lockFileContents });
+    const pyodide = await loadPyodide({
+      indexURL: "/pyodide/",
+      lockFileContents,
+      jsglobals: FOR_PYTHON,
+    });
     const packages = pyodide.runPython("import site; site.getsitepackages()[0]") as string;
     for (const [name, data] of Object.entries(files)) {
       if (name.endsWith(".whl")) pyodide.unpackArchive(data, "wheel", { extractDir: packages });

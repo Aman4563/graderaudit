@@ -39,5 +39,21 @@
       "file": "pytest-9.0.2-py3-none-any.whl",
       "sha256": "88b9f5fbf0e425844c0909772952a8c43d5aacbd33e5b9ef821bc6a4c7e53b82"
     }
+  ],
+  "notices": [
+    {
+      "name": "Pyodide 314.0.8",
+      "license": "MPL-2.0",
+      "source": "https://github.com/pyodide/pyodide/tree/314.0.8",
+      "text": "https://raw.githubusercontent.com/pyodide/pyodide/314.0.8/LICENSE",
+      "sha256": "1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5"
+    },
+    {
+      "name": "Python 3.14.2 standard library and interpreter",
+      "license": "PSF-2.0",
+      "source": "https://github.com/python/cpython/tree/v3.14.2",
+      "text": "https://raw.githubusercontent.com/python/cpython/v3.14.2/LICENSE",
+      "sha256": "b0e25a78cffb43f4d92de8b61ccfa1f1f98ecbc22330b54b5251e7b6ba010231"
+    }
   ]
 }

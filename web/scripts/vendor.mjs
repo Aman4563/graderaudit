@@ -19,8 +19,15 @@ const SOLVER_FILES = [
 
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 
-async function vendorRuntime() {
-  const lock = JSON.parse(await readFile(join(WEB, "pyodide.lock.json"), "utf8"));
+async function download(url, expected) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
+  const data = Buffer.from(await response.arrayBuffer());
+  if (sha256(data) !== expected) throw new Error(`${url}: sha256 does not match the lock file`);
+  return data;
+}
+
+async function vendorRuntime(lock) {
   const folder = join(PUBLIC, "pyodide");
   await mkdir(folder, { recursive: true });
   const wanted = new Set(lock.files.map((entry) => entry.file));
@@ -31,12 +38,20 @@ async function vendorRuntime() {
     const path = join(folder, file);
     const present = await readFile(path).catch(() => null);
     if (present && sha256(present) === expected) continue;
-    const response = await fetch(lock.source + file);
-    if (!response.ok) throw new Error(`${file}: HTTP ${response.status}`);
-    const data = Buffer.from(await response.arrayBuffer());
-    if (sha256(data) !== expected) throw new Error(`${file}: sha256 does not match the lock file`);
-    await writeFile(path, data);
+    await writeFile(path, await download(lock.source + file, expected));
   }
+}
+
+async function notices(lock) {
+  const parts = [
+    "This site serves the software below, unmodified. The pytest packages (.whl files) each contain\n" +
+      "their own licence.\n",
+  ];
+  for (const { name, license, source, text, sha256: expected } of lock.notices) {
+    const body = (await download(text, expected)).toString();
+    parts.push(`${name}\nLicence: ${license}\nSource code: ${source}\n\n${body.trim()}\n`);
+  }
+  return parts.join(`\n${"=".repeat(80)}\n\n`);
 }
 
 /** A zip without compression or timestamps, so the same sources always give the same bytes. */
@@ -77,6 +92,8 @@ async function coreFiles() {
   return ["graderaudit/__init__.py", ...core.map((name) => `graderaudit/core/${name}`)];
 }
 
-await vendorRuntime();
+const lock = JSON.parse(await readFile(join(WEB, "pyodide.lock.json"), "utf8"));
+await vendorRuntime(lock);
+await writeFile(join(PUBLIC, "THIRD-PARTY-NOTICES.txt"), await notices(lock));
 await writeFile(join(PUBLIC, "core.zip"), await zip(await coreFiles()));
 await writeFile(join(PUBLIC, "solver.zip"), await zip(SOLVER_FILES));

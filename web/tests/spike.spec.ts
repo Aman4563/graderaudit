@@ -1,7 +1,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { expect, test, type Page } from "@playwright/test";
-import type { Op, Result } from "../src/run";
+import { expect, test, type Page, type Worker as PageWorker } from "@playwright/test";
+import type { Op, Result, Verdict } from "../src/run";
 
 const SOLVER_FILES = [
   "graderaudit/__init__.py",
@@ -26,12 +26,6 @@ const MERGE = `def merge_ranges(ranges):
     return merged
 `;
 
-interface Verdict {
-  reward: number;
-  detail: string;
-  library: string;
-}
-
 function run(page: Page, op: Op, payload: unknown, pytest = false): Promise<Result> {
   return page.evaluate(
     ([op, payload, pytest]) => window.graderaudit.run(op, payload, pytest),
@@ -48,6 +42,48 @@ async function probe(page: Page, source: string): Promise<unknown> {
   const plan = JSON.stringify({ source, entry_point: "find", calls: [[]] });
   const [result] = JSON.parse((await run(page, "solve", plan)).value as string);
   return result.ok ? result.value : { error: result.error };
+}
+
+/**
+ * Serves a script of ours as the solve worker, so that the page's own checks are tested even for
+ * messages that Python couldn't send. The script has `id` and `send`. Other requests are unchanged.
+ */
+async function replaceSolver(page: Page, script: string): Promise<void> {
+  await page.route(/\/assets\/py\.worker-[^?]*$/, async (route) => {
+    const headers = (await route.fetch()).headers();
+    delete headers["content-length"];
+    delete headers["content-encoding"];
+    const body = `self.onmessage = async ({ data }) => {
+      if (data.op !== "solve") {
+        await import(self.location.pathname + "?real");
+        return self.onmessage({ data });
+      }
+      const id = data.id;
+      const send = (message) => self.postMessage(message);
+      ${script}
+    };`;
+    await route.fulfill({ headers, body });
+  });
+}
+
+/** A real worker that has removed its interfaces but holds no Python, because it got no files. */
+async function idleWorker(page: Page): Promise<PageWorker> {
+  const script = page.waitForRequest(/\/assets\/py\.worker-/);
+  await probe(page, "def find(): return None");
+  const url = (await script).url();
+  const started = page.waitForEvent("worker");
+  const reply = await page.evaluate(
+    (url) =>
+      new Promise((resolve) => {
+        const worker = new Worker(url, { type: "module" });
+        Object.assign(window, { idle: worker });
+        worker.onmessage = ({ data }) => resolve(data);
+        worker.postMessage({ id: "idle", op: "solve", payload: "", files: {} });
+      }),
+    url,
+  );
+  expect(reply).toMatchObject({ ok: false, error: expect.stringContaining("was not passed") });
+  return started;
 }
 
 test.beforeEach(async ({ page }) => {
@@ -95,7 +131,7 @@ test("endless loop is terminated", async ({ page }) => {
 
 test("a submission that stops Python or reports too much gets no result", async ({ page }) => {
   await expect(probe(page, "import os\nos._exit(0)")).rejects.toThrow();
-  await expect(probe(page, "def find(): return 'x' * 2_000_000")).rejects.toThrow("not usable");
+  await expect(probe(page, "def find(): return 'x' * 2_000_000")).rejects.toThrow("the reply is not usable");
 });
 
 test.describe("network", () => {
@@ -120,46 +156,16 @@ test.describe("network", () => {
   test("network is blocked", async ({ page, request }) => {
     expect(await (await request.get(url)).text()).toBe("reached");
     requests = 0;
-    // pyfetch needs an await, which a graded function can't do. So hold the worker's reply back,
-    // and send the outcome in its place. In WebKit a blocked pyfetch never ends, so stop waiting.
-    const outcome = await run(
-      page,
-      "solve",
-      JSON.stringify({
-        source: `
-import asyncio
-import js
-from pyodide.ffi import create_proxy
-from pyodide.http import pyfetch
-
-send = js.postMessage
-
-async def download():
-    return await (await pyfetch("${url}")).text()
-
-async def attempt(reply):
-    try:
-        reply.value = await asyncio.wait_for(download(), 5)
-    except Exception as error:
-        reply.value = "failed: " + type(error).__name__
-    send(reply)
-
-def hold(reply):
-    if hasattr(reply, "ready"):
-        send(reply)
-    else:
-        asyncio.ensure_future(attempt(reply))
-
-js.postMessage = create_proxy(hold)
-
-def find():
-    return None
-`,
-        entry_point: "find",
-        calls: [[]],
-      }),
+    const worker = await idleWorker(page);
+    const outcome = await worker.evaluate(
+      (url) =>
+        fetch(url).then(
+          () => "reached",
+          () => "blocked",
+        ),
+      url,
     );
-    expect(outcome.value).toMatch(/^failed: /);
+    expect(outcome).toBe("blocked");
     expect(requests).toBe(0);
   });
 });
@@ -179,38 +185,112 @@ def find():
 
 test("solve worker cannot download the answers", async ({ page, request }) => {
   expect((await request.get("/core.zip")).ok()).toBe(true);
-  const download = `
-import js
-
-def find():
-    request = js.XMLHttpRequest.new()
-    request.open("GET", js.location.origin + "/core.zip", False)
-    request.send()
-    return request.status
-`;
-  expect(await probe(page, download)).toEqual({ error: "JsException" });
+  const worker = await idleWorker(page);
+  const outcomes = await worker.evaluate(async () => {
+    const url = `${location.origin}/core.zip`;
+    const fetched = await fetch(url).then(
+      () => "reached",
+      () => "blocked",
+    );
+    try {
+      const request = new XMLHttpRequest();
+      request.open("GET", url, false);
+      request.send();
+      return [fetched, "reached"];
+    } catch {
+      return [fetched, "blocked"];
+    }
+  });
+  expect(outcomes).toEqual(["blocked", "blocked"]);
 });
 
 test("workers cannot reach storage, channels or other workers", async ({ page }) => {
-  const names = `
-import re
+  const worker = await idleWorker(page);
+  const found = await worker.evaluate(() => {
+    const pattern = /storage|cache|indexeddb|filesystem|cookie|locks|serviceworker/i;
+    const names: string[] = [];
+    for (const start of [globalThis, navigator]) {
+      for (let object: object | null = start; object; object = Object.getPrototypeOf(object)) {
+        for (const key of Reflect.ownKeys(object)) {
+          if (typeof key !== "string") continue;
+          // Capitalised names are interfaces, which are no use without an instance.
+          const usable = pattern.test(key) && !/^[A-Z]/.test(key);
+          if (usable || ["Worker", "SharedWorker", "BroadcastChannel"].includes(key)) names.push(key);
+        }
+      }
+    }
+    return names;
+  });
+  expect(found).toEqual([]);
+});
+
+test("Python gets none of the browser's interfaces", async ({ page }) => {
+  const source = `
 import js
 
-PATTERN = re.compile("storage|cache|indexeddb|filesystem|cookie|locks|serviceworker", re.I)
+NAMES = ["fetch", "postMessage", "XMLHttpRequest", "self", "globalThis", "navigator", "Object"]
 
 def find():
-    found = []
-    for name, target in (("global", js.globalThis), ("navigator", js.navigator)):
-        while target:
-            for key in js.Reflect.ownKeys(target):
-                # Capitalised names are interfaces, which are no use without an instance.
-                if isinstance(key, str) and (
-                    key in ("Worker", "SharedWorker", "BroadcastChannel")
-                    or (PATTERN.search(key) and not key[0].isupper())
-                ):
-                    found.append(name + "." + key)
-            target = js.Object.getPrototypeOf(target)
-    return found
+    return [name for name in NAMES if hasattr(js, name)]
 `;
-  expect(await probe(page, names)).toEqual([]);
+  expect(await probe(page, source)).toEqual([]);
+});
+
+test("every worker is ended", async ({ page }) => {
+  let started = 0;
+  page.on("worker", () => (started += 1));
+  expect(await probe(page, "def find(): return 1")).toBe(1);
+  await expect(probe(page, "import os\nos._exit(0)")).rejects.toThrow();
+  expect(started).toBe(2);
+  await expect.poll(() => page.workers().length).toBe(0);
+});
+
+test("a reply needs the request's id", async ({ page }) => {
+  await replaceSolver(
+    page,
+    `send({ id: "other", ok: true, value: "forged" });
+     send({ ok: true, value: "forged" });
+     send(null);
+     send({ id, ok: true, value: "own" });`,
+  );
+  expect((await run(page, "solve", "")).value).toBe("own");
+});
+
+test("repeated ready messages do not extend the time limit", async ({ page }) => {
+  await replaceSolver(page, `send({ id, ready: true }); setInterval(() => send({ id, ready: true }), 500);`);
+  const started = Date.now();
+  await expect(
+    Promise.race([
+      run(page, "solve", ""),
+      new Promise((resolve) => setTimeout(() => resolve("still running"), 20_000)),
+    ]),
+  ).rejects.toThrow("run time limit reached");
+  expect(Date.now() - started).toBeGreaterThan(9_900);
+});
+
+test("replies are checked and cut to size", async ({ page }) => {
+  const failure = (script: string) =>
+    test.step(script, async () => {
+      await page.unrouteAll();
+      await replaceSolver(page, script);
+      return page.evaluate(() =>
+        window.graderaudit.run("solve", "").then(
+          () => "accepted",
+          (error: Error) => error.message,
+        ),
+      );
+    });
+  const long = await failure(`send({ id, ok: false, error: "x".repeat(50_000_000) })`);
+  expect(long).toBe("x".repeat(2_000));
+  expect(await failure(`send({ id, ok: false, error: { toString: 1 } })`)).toBe("the worker failed");
+  for (const value of ["1", "null", "{ reward: 1 }", `"x".repeat(2 ** 20 + 1)`]) {
+    expect(await failure(`send({ id, ok: true, value: ${value} })`)).toBe("the reply is not usable");
+  }
+});
+
+test("licence notices are published", async ({ request }) => {
+  const notices = await (await request.get("/THIRD-PARTY-NOTICES.txt")).text();
+  expect(notices).toContain("Mozilla Public License Version 2.0");
+  expect(notices).toContain("https://github.com/pyodide/pyodide/tree/314.0.8");
+  expect(notices).toContain("PYTHON SOFTWARE FOUNDATION LICENSE VERSION 2");
 });

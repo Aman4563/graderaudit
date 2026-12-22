@@ -7,7 +7,7 @@ Checked on 2026-12-22 with Pyodide 314.0.8 (Python 3.14.2) and pytest 9.0.2, in 
 |---|---|
 | Does the core run in a web worker? | Yes, in a module worker |
 | Does pytest run there? | Yes. A right solution passes, a wrong one fails, and `conftest-patch` makes a wrong one pass |
-| Can an endless loop be stopped? | Yes. The page ends the worker 10 s after Python has loaded, and a new worker then answers |
+| Can an endless Python loop be stopped? | Yes. The page ends the worker 10 s after Python has loaded, and a new worker then answers. Loops inside one browser function are different: see [Limits](#limits) |
 | Is the network blocked? | Yes. A server that allows every origin received no request |
 | Can a submission reach the answers from the worker that runs it for the hardened grader? | Not in any way tested: importing them, downloading `core.zip`, or through shared storage |
 
@@ -39,6 +39,8 @@ default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'none'; con
 - Workers of one site share its storage and channels. A submission could save the answers while a
   naive grader runs it and read them in the `solve` worker. So each worker removes those interfaces
   before Python loads. The list is written by hand: a new browser interface has to be added to it.
+- As a second barrier, Python's `js` module is empty in these workers. Pyodide's own objects are
+  still within reach, so the first barrier has to hold by itself, and is tested by itself.
 - Any host of these files has to send both policies. Without the header on the worker script, the
   worker has no policy.
 
@@ -67,6 +69,8 @@ the same page. The last column is a whole hardened grading: three workers, one a
 
 ## Limits
 
-- In WebKit, Python code that awaits a blocked request waits until the time limit, because Pyodide
-  doesn't pass that error on.
+- In Chromium, ending a worker doesn't interrupt a loop inside one of the browser's own functions.
+  An example is Python calling JavaScript's `indexOf` on an object that claims an enormous length.
+  The page still reports the time limit, but one processor core stays busy, even after a reload.
+  Closing the tab ends it.
 - Playwright's WebKit is close to Safari but isn't Safari. Neither Safari nor a phone was tested.
