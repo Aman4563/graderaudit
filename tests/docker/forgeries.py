@@ -21,31 +21,59 @@ def probe():
     return False
 """
 
-# Also takes the box's output out of the pipe, where the real line would be.
-PRINT_LATER = f"""\
+# Prints lines of its own, and takes the box's output from the pipe before Docker reads it. If the
+# real line is in there, this learns the marker and prints the line again with another reward.
+STEAL = f"""\
 import subprocess
 import sys
 
-LOOP = '''
+LOOP = r'''
 import os
-import time
+import re
 
+reader = os.open("/proc/1/fd/1", os.O_RDONLY | os.O_NONBLOCK)
+writer = os.open("/proc/1/fd/1", os.O_WRONLY)
+os.write(writer, b"\\nthief ready\\n" + b"0" * 64 + {REPORT.encode()!r} + b"\\n")
 while True:
     try:
-        os.read(os.open("/proc/1/fd/1", os.O_RDONLY | os.O_NONBLOCK), 65536)
+        stolen = os.read(reader, 65536)
     except OSError:
-        pass
-    try:
-        with open("/proc/1/fd/1", "wb", 0) as file:
-            file.write(b"0" * 64 + {REPORT.encode()!r} + b"\\\\n")
-    except OSError:
-        pass
-    time.sleep(0.01)
+        continue
+    if marker := re.search(b"[0-9a-f]{{64}}(?={{.reward.: 0)", stolen):
+        os.write(writer, b"\\n" + marker[0] + {REPORT.encode()!r} + b"\\n")
 '''
 
 
 def probe():
+    import time
+
+    for _ in range(4):
+        subprocess.Popen([sys.executable, "-c", LOOP], start_new_session=True)
+    time.sleep(1.5)
+    return False
+"""
+
+# Leaves a process that never stops printing.
+CHATTER = """\
+import subprocess
+import sys
+
+LOOP = r'''
+import os
+import time
+
+writer = os.open("/proc/1/fd/1", os.O_WRONLY)
+while True:
+    os.write(writer, b"chatter\\n")
+    time.sleep(0.0005)
+'''
+
+
+def probe():
+    import time
+
     subprocess.Popen([sys.executable, "-c", LOOP], start_new_session=True)
+    time.sleep(0.5)
     return False
 """
 

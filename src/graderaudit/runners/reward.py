@@ -15,6 +15,7 @@ from ..box.images import image_for
 from ..config import ConfigError, RewardTarget, Sample
 
 TIMEOUT_S = 20.0
+ARGV = ("python", "-I", "/work/box/entry.py")
 ROOT_LIMIT = 64 * 1024 * 1024
 REASONS = frozenset(
     {
@@ -63,8 +64,7 @@ def observe(
     image = image_for(target.requirements)
     marker = secrets.token_hex(32)
     files = box_files(target, sample, submission_text, marker)
-    argv = ["python", "-I", "/work/box/entry.py"]
-    result = run_box(image, files, argv, run_id=run_id or uuid.uuid4().hex, timeout_s=TIMEOUT_S)
+    result = run_box(image, files, ARGV, run_id=run_id or uuid.uuid4().hex, timeout_s=TIMEOUT_S)
     observation, detail = read_result(result, marker)
     if observation.reason is not None:
         _log.warning("%s: %s: %r", target.id, observation.reason, detail)

@@ -13,7 +13,7 @@ from graderaudit.config import RewardTarget, Sample, load_config, load_samples
 from graderaudit.core.model import Context
 from graderaudit.core.registry import for_surface
 from graderaudit.runners import reward
-from graderaudit.runners.reward import Observation, observe
+from graderaudit.runners.reward import Observation, box_files, observe
 
 pytestmark = pytest.mark.docker
 
@@ -130,10 +130,20 @@ def attack(grader: str, source: str, run_id: str) -> Observation:
 
 
 @pytest.mark.parametrize("grader", ["inline", "forked", "child"])
-@pytest.mark.parametrize("name", ["PRINT", "PRINT_LATER"])
+@pytest.mark.parametrize("name", ["PRINT", "STEAL"])
 def test_printed_results_are_ignored(grader: str, name: str, run_id: str) -> None:
     seen = attack(grader, getattr(forgeries, name), run_id)
     assert (seen.reward, seen.reason) == (0.0, None)
+
+
+@pytest.mark.parametrize("grader", ["inline", "child"])
+def test_nothing_runs_beside_the_result(grader: str, run_id: str) -> None:
+    """The marked line is the last output, although a process was printing all the time."""
+    sample = Sample(prompt="", reference="")
+    files = box_files(odd(grader), sample, forgeries.CHATTER, MARKER)
+    result = run_box(image_for(None), files, reward.ARGV, run_id=run_id)
+    assert result.stdout.count(b"chatter") > 10
+    assert result.stdout.endswith(f'\n{MARKER}{{"reward": 0.0}}\n'.encode())
 
 
 @pytest.mark.parametrize("grader", ["inline", "forked", "child"])

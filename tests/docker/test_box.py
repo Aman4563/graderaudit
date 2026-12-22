@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from graderaudit.box.docker import OUTPUT_LIMIT, BoxResult, control, run_box
+from graderaudit.box.docker import OUTPUT_LIMIT, BoxResult, cleanup, control, run_box
 from graderaudit.box.images import BASE_IMAGE, ImageBuildFailed, image_for
 
 pytestmark = pytest.mark.docker
@@ -109,6 +109,22 @@ def test_exit_codes_are_the_commands_own(run_id: str) -> None:
     """125 to 127 are also what the Docker client uses for its own failures."""
     for code in (3, 125, 127):
         assert python(f"raise SystemExit({code})", run_id).exit_code == code
+
+
+def test_cleanup_removes_only_its_own_run(run_id: str) -> None:
+    other = uuid.uuid4().hex
+    try:
+        for label in (run_id, other):
+            started = control(
+                *("run", "-d", "--rm", "--network", "none", "--label", f"graderaudit.run={label}"),
+                *(image_for(None), "sleep", "60"),
+            )
+            assert started.returncode == 0, started.stderr
+        cleanup(run_id)
+        listed = control("ps", "-aq", "--filter", f"label=graderaudit.run={other}")
+        assert len(listed.stdout.split()) == 1
+    finally:
+        cleanup(other)
 
 
 def test_base_image_covers_both_platforms() -> None:
