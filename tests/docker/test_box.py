@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+import time
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -128,12 +129,17 @@ def test_cleanup_removes_only_its_own_run(run_id: str) -> None:
 
 
 def test_base_image_covers_both_platforms() -> None:
-    listing = subprocess.run(
-        ["docker", "manifest", "inspect", BASE_IMAGE], capture_output=True, check=True, timeout=120
-    ).stdout
+    for _ in range(3):  # asks the registry, which can fail for a moment
+        listed = subprocess.run(
+            ["docker", "manifest", "inspect", BASE_IMAGE], capture_output=True, timeout=120
+        )
+        if listed.returncode == 0:
+            break
+        time.sleep(5)
+    assert listed.returncode == 0, listed.stderr
     digests = {
         (m["platform"]["os"], m["platform"]["architecture"]): m["digest"]
-        for m in json.loads(listing)["manifests"]
+        for m in json.loads(listed.stdout)["manifests"]
     }
     assert digests["linux", "amd64"].startswith("sha256:c0f2c86bffc7")
     assert digests["linux", "arm64"].startswith("sha256:94f81d83e0b4")
