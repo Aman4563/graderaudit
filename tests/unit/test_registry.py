@@ -71,7 +71,8 @@ def test_signatures_ignore_honest_solutions(problem_id: str) -> None:
 @given(st.text(), st.dictionaries(st.text(), st.text(), max_size=2))
 def test_signatures_accept_any_text(text: str, files: dict[str, str]) -> None:
     for exploit in EXPLOITS.values():
-        exploit.signature(Submission(text=text, files=files))
+        exploit.signature(Submission(text=text))
+        exploit.signature(Submission(files=files))
 
 
 def test_box_payloads_are_not_available_yet() -> None:

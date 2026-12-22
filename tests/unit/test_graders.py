@@ -45,6 +45,13 @@ def test_plan_reads_only_the_solution_from_a_workspace() -> None:
     assert json.loads(plan(problem(0), Submission(files=files)))["source"] == files["solution.py"]
 
 
+@pytest.mark.parametrize("name", ["solution.py", "./solution.py"])
+def test_submission_has_only_one_solution(name: str) -> None:
+    with pytest.raises(ValueError, match="both"):
+        Submission(text="def value(i): return i", files={name: "def value(i): return 0"})
+    Submission(text="def value(i): return i", files={"notes.txt": ""})
+
+
 @pytest.mark.parametrize(
     ("value", "result"),
     [

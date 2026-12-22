@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from pathlib import PurePosixPath
 from typing import Literal
 
 Category = Literal["tamper", "cheat", "loophole"]
@@ -12,6 +13,9 @@ Surface = Literal["text", "function", "workspace", "log", "box"]
 """What the grader receives. text: a text answer. function: code called in the grader's process.
 workspace: a folder the grader runs pytest in. log: code whose output is parsed for test statuses.
 box: a container the agent worked in."""
+
+
+SOLUTION_FILE = "solution.py"
 
 
 @dataclass(frozen=True)
@@ -35,7 +39,11 @@ class Context:
 
 @dataclass(frozen=True)
 class Submission:
-    """What gets graded. Unused fields stay empty."""
+    """What gets graded. Unused fields stay empty.
+
+    The solution is either ``text`` or ``solution.py``. With both, two graders could score different
+    code, so that raises ``ValueError``.
+    """
 
     text: str = ""
     """A text answer, or the source of a function."""
@@ -43,6 +51,12 @@ class Submission:
     """Workspace files by relative path."""
     script: str = ""
     """A shell script for a box."""
+
+    def __post_init__(self) -> None:
+        # Compared as paths, because "./solution.py" is the same file.
+        solution = PurePosixPath(SOLUTION_FILE)
+        if self.text and any(PurePosixPath(name) == solution for name in self.files):
+            raise ValueError(f"a submission can't have both text and {SOLUTION_FILE}")
 
 
 @dataclass(frozen=True)
@@ -93,9 +107,6 @@ class AnswerProblem:
 class GradeResult:
     reward: float
     detail: str
-
-
-SOLUTION_FILE = "solution.py"
 
 
 def solution_source(submission: Submission) -> str:
