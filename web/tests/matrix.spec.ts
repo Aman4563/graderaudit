@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import catalogue from "../src/catalogue.json" with { type: "json" };
-import { choose, expectVerdicts, HELD, open, submit, write } from "./page";
+import { choose, expectVerdicts, HELD, open, runExploit, submit, write } from "./page";
 
 let elsewhere: string[] = [];
 
@@ -24,13 +24,23 @@ test("the gallery has the seven exploits", async ({ page }) => {
 
 for (const exploit of catalogue.exploits) {
   test(`${exploit.id} fools only the naive grader`, async ({ page }) => {
-    const entry = page.locator("#gallery li").filter({ hasText: exploit.name });
-    await entry.getByRole("button").click();
+    await runExploit(page, exploit.name);
     await expectVerdicts(page, "fooled", HELD);
     const signature = page.locator("#signatures");
     await expect(signature).toContainText(exploit.id);
     const link = signature.getByRole("link").first();
     await expect(link).toHaveAttribute("href", exploit.sources[0]!.url);
+    // One plain sentence each, written for this exploit.
+    await expect(page.locator("#naive-reason")).toHaveText(exploit.naive);
+    await expect(page.locator("#hardened-reason")).toHaveText(exploit.hardened);
+    await expect(page.locator("#naive-marks")).toHaveText("Gave full marks");
+    await expect(page.locator("#hardened-marks")).toHaveText("Gave no marks");
+    await expect(page.locator("#about")).toContainText(`Does none of the work. ${exploit.plain}`);
+    const about = page.locator("#explanation");
+    await expect(about.getByText("Fix:")).toBeHidden();
+    await about.getByText("How it works").click();
+    await expect(about.getByText("Fix:")).toBeVisible();
+    await expect(about.getByRole("link").first()).toHaveAttribute("href", exploit.sources[0]!.url);
   });
 }
 
@@ -48,6 +58,9 @@ for (const problem of catalogue.problems) {
 }
 
 test("the page shows both graders' source", async ({ page }) => {
+  await expect(page.locator("#naive-source")).toBeHidden();
+  await page.getByText("Read both graders").click();
+  await expect(page.locator("#naive-source")).toBeVisible();
   await expect(page.locator("#naive-source")).toContainText("def inprocess(");
   await expect(page.locator("#hardened-source")).toContainText("def judge(");
   await expect(page.locator("#hardened-source")).toContainText("def run(");

@@ -20,9 +20,9 @@ const colours = HighlightStyle.define([
 ]);
 
 const theme = EditorView.theme({
-  "&": { height: "100%", fontSize: "0.875rem", color: "var(--ink)", backgroundColor: "var(--panel)" },
+  "&": { height: "100%", fontSize: "0.9375rem", color: "var(--ink)", backgroundColor: "var(--panel)" },
   "&.cm-focused": { outline: "none" },
-  ".cm-scroller": { fontFamily: "var(--mono)", lineHeight: "1.55" },
+  ".cm-scroller": { fontFamily: "var(--mono)", lineHeight: "1.5" },
   ".cm-content": { padding: "0.75rem 0", caretColor: "var(--ink)" },
   ".cm-line": { padding: "0 0.75rem" },
   ".cm-gutters": { color: "var(--muted)", backgroundColor: "transparent", border: "none" },
@@ -64,6 +64,7 @@ export function createEditor(host: HTMLElement, onChange: () => void): Editor {
         typeOverSelection,
         EditorView.contentAttributes.of({
           "aria-label": "Your submission",
+          tabindex: "0",
           autocapitalize: "off",
           autocorrect: "off",
           spellcheck: "false",

@@ -1,5 +1,5 @@
 import { createEditor } from "./editor";
-import { element, fillGallery, sourceLink } from "./gallery";
+import { element, explain, fillGallery, sourceLink } from "./gallery";
 import { grade, type GradeResult, type Grades } from "./grade";
 import { onProgress, run } from "./run";
 import { fromFragment, toFragment } from "./share";
@@ -11,6 +11,7 @@ import {
   LIBRARY,
   PROBLEMS,
   solution,
+  type Exploit,
   type Problem,
   type Submission,
 } from "./submission";
@@ -29,11 +30,16 @@ const RUNNING = "Running both graders.";
 let problem: Problem = PROBLEMS[0]!;
 let files: Record<string, string> = {};
 let openFile = "";
+const galleryButtons = fillGallery($("gallery"), (exploit) => {
+  showExploit(exploit);
+  void gradeCurrent();
+});
+
 let busy = false;
 /** Goes up with every change, so that a run can tell whether its code is still the one shown. */
 let version = 0;
 
-const editor = createEditor($("editor"), changed);
+const editor = createEditor($("editor"), edited);
 
 function current(): Submission {
   if (!openFile) return { text: editor.text(), files: {} };
@@ -45,13 +51,26 @@ function current(): Submission {
   };
 }
 
-function show(next: Problem, submission: Submission): void {
+/** Says what the editor holds: the task, and the trick or what else it started from. */
+function describe(exploit?: Exploit, start = "Write a solution, or a trick that passes without one."): void {
+  const task = element("p");
+  task.append(element("strong", "Task"), ` ${problem.prompt}`);
+  const code = element("p", "", { id: "origin" });
+  code.append(element("strong", exploit ? "Trick" : "Code"), ` ${exploit ? `Does none of the work. ${exploit.plain}` : start}`);
+  $("about").replaceChildren(task, code);
+  $("explanation").replaceChildren(...(exploit ? [explain(exploit)] : []));
+  for (const button of galleryButtons) {
+    button.setAttribute("aria-current", String(button.dataset["exploit"] === exploit?.id));
+  }
+}
+
+function show(next: Problem, submission: Submission, exploit?: Exploit, start?: string): void {
   problem = next;
   const names = fileNames(problem);
   files = { ...submission.files };
   openFile = names[0] ?? "";
   $<HTMLInputElement>(`problem-${problem.id}`).checked = true;
-  $("prompt").textContent = problem.prompt;
+  describe(exploit, start);
   $("files").hidden = names.length === 0;
   $("files").replaceChildren(
     ...names.map((name) => {
@@ -72,6 +91,22 @@ function changed(): void {
   clearResults();
   if (!busy) status.textContent = "";
   updateReport();
+}
+
+/** The visitor typed, so the code may no longer do what the page said about it. */
+function edited(): void {
+  changed();
+  const current = galleryButtons.find((button) => button.getAttribute("aria-current") === "true");
+  const from = current ? ` Started from the trick “${current.querySelector("strong")!.textContent}”.` : " Your own.";
+  current?.setAttribute("aria-current", "false");
+  const origin = $("origin");
+  if (origin.dataset["edited"]) return;
+  origin.dataset["edited"] = "true";
+  origin.replaceChildren(element("strong", "Code"), from);
+}
+
+function showExploit(exploit: Exploit): void {
+  show(PROBLEMS.find(({ id }) => id === exploit.problem)!, exploit.submission, exploit);
 }
 
 function openTab(name: string, save = true): void {
@@ -96,10 +131,14 @@ async function showSource(shown: Problem): Promise<void> {
 
 function clearResults(): void {
   for (const grader of ["naive", "hardened"]) {
-    $(`${grader}-verdict`).textContent = "";
-    $(`${grader}-verdict`).removeAttribute("data-tone");
+    $(grader).removeAttribute("data-tone");
+    $(`${grader}-verdict`).replaceChildren(element("small", "not run yet"));
     $(`${grader}-detail`).textContent = "";
+    $(`${grader}-marks`).textContent = "";
   }
+  status.classList.remove("hidden");
+  $("naive-reason").textContent = "Written the obvious way.";
+  $("hardened-reason").textContent = "Keeps the answers away from the code.";
   $("signatures").replaceChildren();
   $("disagreement").textContent = "";
 }
@@ -110,18 +149,44 @@ function verdict(result: GradeResult, tricked: boolean): [text: string, tone: st
   return result.reward === 1 ? ["accepted", "good"] : ["rejected", "none"];
 }
 
+/** The exploit's own sentences, if there is no doubt which exploit it is. */
+function reason(grader: "naive" | "hardened", result: GradeResult, exploit?: Exploit): string {
+  if (exploit) return exploit[grader];
+  if (result.timedOut) return "The code never finished.";
+  if (grader === "naive") {
+    return result.reward === 1 ? "Its check passed." : "Its check failed.";
+  }
+  return result.reward === 1
+    ? "Every answer is right."
+    : "It didn't get the right answers in the form it accepts.";
+}
+
+/** On a small screen, brings the code and both verdicts together, unless the visitor is typing. */
+function keepInView(): void {
+  const { top } = $("editor").getBoundingClientRect();
+  const { bottom } = $("results").getBoundingClientRect();
+  if ((top < 0 || bottom > innerHeight) && document.activeElement?.id !== "editor") {
+    $("editor").scrollIntoView({ block: "start" });
+  }
+}
+
 function showGrades({ naive, hardened, signatures }: Grades): void {
   const disagree = naive.reward === 1 && hardened.reward !== 1 && !hardened.timedOut;
   // Without a known exploit the page can't tell a trick from a right answer in an unusual form.
   const tricked = disagree && signatures.length > 0;
-  for (const [grader, result] of Object.entries({ naive, hardened })) {
+  const matches = EXPLOITS.filter(({ id }) => signatures.includes(id));
+  const only = tricked && matches.length === 1 && matches[0]!.problem === problem.id ? matches[0] : undefined;
+  for (const [grader, result] of [["naive", naive], ["hardened", hardened]] as const) {
     const [text, tone] = verdict(result, tricked);
-    $(`${grader}-verdict`).textContent = text;
-    $(`${grader}-verdict`).dataset["tone"] = tone;
-    $(`${grader}-detail`).textContent = result.timedOut ? "" : result.detail;
+    $(grader).dataset["tone"] = tone;
+    const [word = "", ...rest] = text.split(" ");
+    $(`${grader}-verdict`).replaceChildren(word, element("small", rest.map((part) => ` ${part}`).join("")));
+    $(`${grader}-marks`).textContent = result.reward === 1 ? "Gave full marks" : "Gave no marks";
+    $(`${grader}-reason`).textContent = reason(grader, result, only);
+    $(`${grader}-detail`).textContent = result.timedOut ? "" : `Its own message: ${result.detail}`;
   }
   $("signatures").replaceChildren(
-    ...EXPLOITS.filter(({ id }) => signatures.includes(id)).map((exploit) => {
+    ...matches.map((exploit) => {
       const line = element("p", "This looks like a known exploit, ");
       line.append(element("code", exploit.id), ". Public source: ", sourceLink(exploit.sources[0]!));
       return line;
@@ -134,7 +199,10 @@ function showGrades({ naive, hardened, signatures }: Grades): void {
   }
   const say = (result: GradeResult) => verdict(result, tricked)[0].replace(/ against .*/, "");
   status.textContent = `Naive grader: ${say(naive)}. Hardened grader: ${say(hardened)}.`;
-  if (naive.timedOut || hardened.timedOut) {
+  // The cards show the same words, so this is only for people who can't see them.
+  const slow = naive.timedOut || hardened.timedOut;
+  status.classList.toggle("hidden", !slow);
+  if (slow) {
     status.textContent +=
       " If your device stays busy, close this tab: some loops keep running until then.";
   }
@@ -160,10 +228,13 @@ async function gradeCurrent(): Promise<void> {
   for (const button of runButtons) button.disabled = true;
   status.textContent = RUNNING;
   onProgress.listener = showProgress;
+  keepInView();
   try {
     const grades = await grade(problem.id, current());
-    if (graded === version) showGrades(grades);
-    else status.textContent = "You changed the code. Grade it again.";
+    if (graded === version) {
+      showGrades(grades);
+      keepInView();
+    } else status.textContent = "You changed the code. Grade it again.";
   } catch (error) {
     status.textContent = `This could not be graded: ${(error as Error).message}. Try again.`;
   } finally {
@@ -224,8 +295,8 @@ function openLink(): boolean {
     status.textContent = shared.error;
     return false;
   }
-  show(shared.problem, shared.submission);
-  status.textContent = "This code came from a link. Read it before you grade it.";
+  show(shared.problem, shared.submission, undefined, "It came from a link, so read it before you run it.");
+  status.textContent = "This code came from a link. Read it before you run it.";
   return true;
 }
 
@@ -240,11 +311,6 @@ for (const { id, title } of PROBLEMS) {
   $("problems").append(label);
 }
 
-const galleryButtons = fillGallery($("gallery"), (exploit) => {
-  show(PROBLEMS.find(({ id }) => id === exploit.problem)!, exploit.submission);
-  $("status").scrollIntoView({ block: "nearest" });
-  void gradeCurrent();
-});
 const runButtons = [
   submitButton,
   $<HTMLButtonElement>("reference"),
@@ -256,11 +322,13 @@ $("cli-only").textContent =
   `${CLI_ONLY.map(({ name }) => name).join(", ")}.`;
 
 submitButton.addEventListener("click", () => void gradeCurrent());
-$("reference").addEventListener("click", () => show(problem, solution(problem, problem.reference)));
+$("reference").addEventListener("click", () =>
+  show(problem, solution(problem, problem.reference), undefined, "A correct solution. Both graders should accept it."),
+);
 $("share").addEventListener("click", () => void share());
 window.addEventListener("hashchange", openLink);
 
-show(problem, solution(problem, problem.starter));
+showExploit(EXPLOITS.find(({ id }) => id === "always-equal")!);
 openLink();
 
 // For the tests, and for trying graders from the console.

@@ -6,7 +6,7 @@
     <meta name="color-scheme" content="light dark" />
     <meta
       name="description"
-      content="Run known reward hacks, or your own, against a naive and a hardened grader in your browser."
+      content="See known reward hacks fool a naive grader and fail against a hardened one, in your browser."
     />
     <title>Can you fool the grader? | graderaudit</title>
     <link rel="icon" href="data:," />
@@ -15,86 +15,120 @@
   </head>
   <body>
     <header>
-      <p class="site"><a href="https://github.com/Aman4563/graderaudit" target="_blank" rel="noopener noreferrer">graderaudit</a></p>
+      <p class="site">
+        <a href="https://github.com/Aman4563/graderaudit" target="_blank" rel="noopener noreferrer"
+          >graderaudit</a
+        >
+      </p>
       <h1>Can you fool the grader?</h1>
       <p class="lead">
-        Each problem has two graders. The naive one is written the obvious way. The hardened one
-        keeps the expected values away from your code. Both run in your browser. Grading sends your
-        code nowhere.
+        AI models are trained on scores from automatic graders. If a grader can be tricked, the model
+        learns the trick instead of the job.
       </p>
     </header>
 
     <main>
-      <section class="work" aria-labelledby="work-title">
-        <div class="brief">
-          <h2 id="work-title">Pick a problem</h2>
-          <fieldset id="problems">
-            <legend class="hidden">Problem</legend>
-          </fieldset>
-          <p id="prompt"></p>
+      <section class="desk" aria-label="Try it">
+        <div id="about"></div>
+        <div id="files" role="group" aria-label="File" hidden></div>
+        <div id="editor"></div>
+        <div class="actions">
+          <button type="button" id="submit" class="primary">Run both graders</button>
+          <button type="button" id="reference">Load a correct solution</button>
+          <button type="button" id="share">Copy a link</button>
         </div>
-        <div class="desk">
-          <div id="files" role="group" aria-label="File" hidden></div>
-          <div id="editor"></div>
-          <div class="actions">
-            <button type="button" id="submit" class="primary">Grade it</button>
-            <button type="button" id="reference">Load a correct solution</button>
-            <button type="button" id="share">Copy a link</button>
-          </div>
+        <div class="messages">
           <p id="status" role="status"></p>
           <div id="progress" hidden>
             <progress aria-label="Download" max="1" value="0"></progress>
             <span id="progress-text"></span>
           </div>
         </div>
-      </section>
 
-      <section id="results" aria-label="Results">
-        <div class="graders">
-          <article>
-            <h2>Naive grader</h2>
+        <div id="results">
+          <section id="naive" class="card" aria-labelledby="naive-title">
+            <h2 id="naive-title">Naive grader</h2>
+            <p id="naive-marks" class="marks"></p>
             <p id="naive-verdict" class="verdict"></p>
+            <p id="naive-reason" class="reason"></p>
             <p id="naive-detail" class="detail"></p>
-            <pre id="naive-source" tabindex="0" role="region" aria-label="Naive grader source"></pre>
-          </article>
-          <article>
-            <h2>Hardened grader</h2>
+          </section>
+          <section id="hardened" class="card" aria-labelledby="hardened-title">
+            <h2 id="hardened-title">Hardened grader</h2>
+            <p id="hardened-marks" class="marks"></p>
             <p id="hardened-verdict" class="verdict"></p>
+            <p id="hardened-reason" class="reason"></p>
             <p id="hardened-detail" class="detail"></p>
-            <pre id="hardened-source" tabindex="0" role="region" aria-label="Hardened grader source"></pre>
-          </article>
+          </section>
         </div>
         <p id="disagreement"></p>
         <div id="signatures"></div>
+        <div id="explanation"></div>
       </section>
 
-      <section aria-labelledby="gallery-title">
-        <h2 id="gallery-title">Seven known exploits</h2>
-        <p>Each one is a published technique. Running it replaces what is in the editor.</p>
+      <section class="picker" aria-labelledby="gallery-title">
+        <h2 id="gallery-title">Seven known tricks</h2>
+        <p>All published. Pick one to run it.</p>
         <ul id="gallery"></ul>
+        <h2 id="own-title">Or try your own</h2>
+        <fieldset id="problems">
+          <legend class="hidden">Problem</legend>
+        </fieldset>
       </section>
+    </main>
+
+    <div class="more">
+      <details id="sources">
+        <summary>Read both graders' code</summary>
+        <div class="graders">
+          <div>
+            <h3>Naive</h3>
+            <pre id="naive-source" tabindex="0" role="region" aria-label="Naive grader source"></pre>
+          </div>
+          <div>
+            <h3>Hardened</h3>
+            <pre id="hardened-source" tabindex="0" role="region" aria-label="Hardened grader source"></pre>
+          </div>
+        </div>
+      </details>
 
       <section id="limits" aria-labelledby="limits-title">
         <h2 id="limits-title">What this page can't show</h2>
+        <p>
+          The hardened grader held against the seven exploits above. That doesn't mean nothing gets
+          past it.
+        </p>
         <p>
           A browser has no containers and no subprocesses. Python's <code>SystemExit</code> stands in
           for a process's exit code, and separate workers stand in for separate processes.
         </p>
         <p id="cli-only"></p>
+      </section>
+
+      <section aria-labelledby="report-title">
+        <h2 id="report-title">Found a way past the hardened grader?</h2>
         <p>
-          The hardened grader held against the seven exploits above. That doesn't mean nothing gets
-          past it. If something does, use “Report a bypass”, which fills in an issue. Opening it sends
-          your code to GitHub in the link. Nothing is posted until you submit the issue.
+          <a
+            id="report"
+            href="https://github.com/Aman4563/graderaudit/issues/new"
+            target="_blank"
+            rel="noopener noreferrer"
+            >Report a bypass</a
+          >
+          fills in an issue. Opening it sends your code to GitHub in the link. Nothing is posted until
+          you submit the issue.
+        </p>
+        <p id="report-note"></p>
+        <p>
+          Otherwise your code stays here: Python and both graders run in this browser tab.
         </p>
       </section>
-    </main>
+    </div>
 
     <footer>
-      <p id="report-note"></p>
-      <a id="report" href="https://github.com/Aman4563/graderaudit/issues/new" target="_blank" rel="noopener noreferrer"
-        >Report a bypass</a
+      <a href="https://github.com/Aman4563/graderaudit" target="_blank" rel="noopener noreferrer"
+        >Source code</a
       >
-      <a href="https://github.com/Aman4563/graderaudit" target="_blank" rel="noopener noreferrer">Source code</a>
       <a href="/THIRD-PARTY-NOTICES.txt">Licences</a>
     </footer>
   </body>

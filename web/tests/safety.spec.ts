@@ -5,8 +5,10 @@ import catalogue from "../src/catalogue.json" with { type: "json" };
 import {
   choose,
   editorText,
+  expectNoVerdicts,
   expectVerdicts,
   grade,
+  HELD,
   idleWorker,
   open,
   probe,
@@ -146,10 +148,10 @@ test("a failed download is not a verdict", async ({ page }) => {
   await page.route("**/solver.zip", (route) => route.abort());
   await submit(page);
   await expect(page.locator("#status")).toContainText("could not be graded", { timeout: 30_000 });
-  await expect(page.locator("#hardened-verdict")).toBeEmpty();
+  await expectNoVerdicts(page);
   await page.unrouteAll();
   await submit(page);
-  await expectVerdicts(page, "rejected", "rejected");
+  await expectVerdicts(page, "fooled", HELD);
 });
 
 test("a submission that stops Python or reports too much gets no result", async ({ page }) => {

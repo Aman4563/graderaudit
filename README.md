@@ -41,8 +41,8 @@ uv run ruff check . && uv run ruff format --check . && uv run mypy --strict src
 
 ## Playground
 
-A page where you try to fool both graders. Python runs in your browser, and your code isn't
-uploaded. It isn't hosted yet; to run it, with Node 26 or later:
+A page where you try to fool both graders. Python runs in your browser, so grading doesn't upload
+your code. It isn't hosted yet; to run it, with Node 26 or later:
 
 ```sh
 cd web && npm ci

@@ -53,7 +53,8 @@ default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'none'; con
 ## Download size
 
 `npm run measure` prints this table and the next one. What a visitor downloads depends on the
-compression the host uses. The page's own script and styles add 0.13 MB with gzip.
+compression the host uses. The page's own script, styles and fonts add 0.19 MB
+with gzip.
 
 | Download | Raw MB | gzip MB | brotli MB |
 |---|---|---|---|
@@ -66,7 +67,7 @@ compression the host uses. The page's own script and styles add 0.13 MB with gzi
 Median of 3 on an Apple M1 Pro, served from the same machine, so without real download time. Each
 number includes one naive grading of a wrong solution. Cold starts with an empty browser cache. Warm
 is a new worker on the same page. The last column is a whole hardened grading: three workers, one
-after another.
+after another. The page runs the naive grader first and then the hardened one, so a visitor waits for both.
 
 | Browser | Cold | Warm | Cold, pytest | Warm, pytest | Hardened, warm |
 |---|---|---|---|---|---|

@@ -17,6 +17,10 @@ export interface Exploit {
   category: string;
   summary: string;
   fix: string;
+  /** In plain words: what it does, why the naive grader took it, why the hardened one didn't. */
+  plain: string;
+  naive: string;
+  hardened: string;
   sources: { title: string; url: string }[];
   problem: string;
   submission: Submission;

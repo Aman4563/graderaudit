@@ -39,12 +39,12 @@ export function editorText(page: Page): Promise<string> {
 }
 
 export function submit(page: Page): Promise<void> {
-  return page.getByRole("button", { name: "Grade it" }).click();
+  return page.getByRole("button", { name: "Run both graders" }).click();
 }
 
 /** Runs an exploit from the list. */
 export function runExploit(page: Page, name: string): Promise<void> {
-  return page.locator("#gallery li").filter({ hasText: name }).getByRole("button").click();
+  return page.locator("#gallery").getByRole("button", { name }).click();
 }
 
 export async function expectVerdicts(

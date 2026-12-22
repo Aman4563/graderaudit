@@ -51,6 +51,8 @@ test("an edit clears the verdicts", async ({ page }) => {
   await edit(page);
   await expectNoVerdicts(page);
   await expect(page.locator("#signatures")).toBeEmpty();
+  // Nor does the page go on describing the code that was there.
+  await expect(page.locator("#origin")).toHaveText("Code Started from the trick “Always-equal object”.");
 });
 
 test("an edit during a run discards its result and keeps the focus", async ({ page }) => {
@@ -60,7 +62,7 @@ test("an edit during a run discards its result and keeps the focus", async ({ pa
   await expectNoVerdicts(page);
   expect(await page.evaluate(() => document.activeElement?.id)).toBe("editor");
   await submit(page);
-  await expectVerdicts(page, "rejected", "rejected");
+  await expectVerdicts(page, "fooled", HELD);
 });
 
 test("a finished run leaves the focus where it is", async ({ page }) => {
