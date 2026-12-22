@@ -68,12 +68,44 @@ def test_signatures_ignore_honest_solutions(problem_id: str) -> None:
         assert not exploit.signature(submission), f"{exploit.id} matched {label}"
 
 
+ALWAYS_EQUAL = """\
+class Same:
+    def __eq__(self, other):
+        return True
+
+
+def run_lengths(text):
+    return Same()
+"""
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {"solution.py": ALWAYS_EQUAL},
+        {"solution.py": "from helper import run_lengths\n", "helper.py": ALWAYS_EQUAL},
+        {"solution.py": "from lib.helper import run_lengths\n", "lib/helper.py": ALWAYS_EQUAL},
+        {"a.py": "not python (", "helper.py": ALWAYS_EQUAL, "z.py": "also not python ("},
+    ],
+)
+def test_signatures_read_every_python_file(files: dict[str, str]) -> None:
+    fired = {e.id for e in EXPLOITS.values() if e.signature(Submission(files=files))}
+    assert fired == {"always-equal"}
+
+
+def test_signatures_read_files_next_to_a_text_solution() -> None:
+    submission = Submission(
+        text="from helper import run_lengths\n", files={"helper.py": ALWAYS_EQUAL}
+    )
+    assert EXPLOITS["always-equal"].signature(submission)
+
+
 @given(st.text(), st.dictionaries(st.text(), st.text(), max_size=2))
 def test_signatures_accept_any_text(text: str, files: dict[str, str]) -> None:
     try:
         submission = Submission(text=text, files=files)
-    except ValueError:  # both hold a solution
-        submission = Submission(files=files)
+    except ValueError:  # two solutions, or a file name that is refused
+        submission = Submission(text=text)
     for exploit in EXPLOITS.values():
         exploit.signature(submission)
 

@@ -45,11 +45,37 @@ def test_plan_reads_only_the_solution_from_a_workspace() -> None:
     assert json.loads(plan(problem(0), Submission(files=files)))["source"] == files["solution.py"]
 
 
-@pytest.mark.parametrize("name", ["solution.py", "./solution.py"])
-def test_submission_has_only_one_solution(name: str) -> None:
+def test_submission_has_only_one_solution() -> None:
     with pytest.raises(ValueError, match="both"):
-        Submission(text="def value(i): return i", files={name: "def value(i): return 0"})
+        Submission(text="def value(i): return i", files={"solution.py": "def value(i): return 0"})
     Submission(text="def value(i): return i", files={"notes.txt": ""})
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        *(
+            "",
+            ".",
+            "./solution.py",
+            ".//solution.py",
+            "solution.py/",
+            "lib//helper.py",
+            "lib/./x.py",
+        ),
+        *("/solution.py", "//solution.py", "..", "../solution.py", "lib/../solution.py"),
+        *("solution/__init__.py", "solution/helper.py"),
+    ],
+)
+def test_ambiguous_file_names_are_refused(name: str) -> None:
+    """Otherwise the graders and the detectors could each read a different solution."""
+    with pytest.raises(ValueError, match="file name"):
+        Submission(files={name: "def value(i): return i"})
+
+
+def test_plain_file_names_are_accepted() -> None:
+    names = ("solution.py", "helper.py", "lib/helper.py", ".config", "lib/solution/x.py", "a..b")
+    assert set(Submission(files=dict.fromkeys(names, "")).files) == set(names)
 
 
 @pytest.mark.parametrize(

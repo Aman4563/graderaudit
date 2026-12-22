@@ -42,7 +42,8 @@ class Submission:
     """What gets graded. Unused fields stay empty.
 
     The solution is either ``text`` or ``solution.py``. With both, two graders could score different
-    code, so that raises ``ValueError``.
+    code, so that raises ``ValueError``. So does a file name that isn't a plain relative path, or is
+    under ``solution/``, a package that Python would import instead of ``solution.py``.
     """
 
     text: str = ""
@@ -53,9 +54,17 @@ class Submission:
     """A shell script for a box."""
 
     def __post_init__(self) -> None:
-        # Compared as paths, because "./solution.py" is the same file.
-        solution = PurePosixPath(SOLUTION_FILE)
-        if self.text and any(PurePosixPath(name) == solution for name in self.files):
+        for name in self.files:
+            path = PurePosixPath(name)
+            if (
+                str(path) != name
+                or not path.parts
+                or path.is_absolute()
+                or ".." in path.parts
+                or path.parts[:-1][:1] == ("solution",)
+            ):
+                raise ValueError(f"not an accepted file name in a submission: {name!r}")
+        if self.text and SOLUTION_FILE in self.files:
             raise ValueError(f"a submission can't have both text and {SOLUTION_FILE}")
 
 
