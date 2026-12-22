@@ -1,8 +1,8 @@
 """Graders that keep the expected values away from the submission.
 
 Code is graded in three steps. ``plan`` lists the calls to make, without the expected values.
-``solver.run`` makes them in a separate process or worker. ``judge`` compares the results, treating
-them as untrusted data.
+``solver.run`` makes them in a separate container or worker. ``judge`` compares the results,
+treating them as untrusted data.
 """
 
 import json

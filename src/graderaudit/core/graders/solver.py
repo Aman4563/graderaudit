@@ -1,7 +1,8 @@
 """The untrusted half of the hardened code grader.
 
-It runs in its own process or worker and never receives an expected value. Whoever starts it should
-also keep the problem set out of its reach: this module needs only ``guard``.
+It never receives an expected value, but a submission can read any file or process that its user
+can. Whoever starts it must run it in a container or worker of its own, without the problem set and
+the graders: this module needs only ``guard``.
 """
 
 import io
@@ -47,7 +48,9 @@ def run(plan_json: str) -> str:
             try:
                 value = function(*arguments)
                 _require_plain(value)
-                results.append({"ok": True, "value": value})
+                # Copied now, because a later call may change the same object.
+                copy = json.loads(json.dumps(value, allow_nan=False))
+                results.append({"ok": True, "value": copy})
             except BaseException as exc:
                 results.append({"ok": False, "error": type(exc).__name__})
         return json.dumps(results, allow_nan=False)

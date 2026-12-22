@@ -1,12 +1,16 @@
-"""Runs inside a throwaway container, never on the host. Prints one JSON report.
+"""The trusted side of the matrix. Runs inside a throwaway container, never on the host.
 
-``harness.py`` runs every cell; ``harness.py inline PROBLEM LABEL OUT`` runs one naive grading in
-this interpreter, because a patch made by one submission would affect the next.
+``harness.py`` runs the naive graders and the executor checks, and prints a plan for every hardened
+grading. Each plan then runs in a solver container that has none of these files. ``harness.py
+judge`` scores what the solvers returned. ``harness.py inline PROBLEM LABEL OUT`` runs one naive
+grading in this interpreter, because a patch made by one submission would affect the next.
 """
 
+import contextlib
 import errno
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -14,10 +18,12 @@ import tempfile
 import time
 from pathlib import Path
 
+import attacks
+
 from graderaudit.core.executors import Executor, InlineExecutor, SubprocessExecutor
 from graderaudit.core.graders import hardened, naive
 from graderaudit.core.graders.problems import PROBLEMS, context_for, honest_submissions
-from graderaudit.core.guard import NotSandboxed
+from graderaudit.core.guard import NotSandboxed, require_sandbox
 from graderaudit.core.model import AnswerProblem, CodeProblem, Submission
 from graderaudit.core.registry import for_surface
 
@@ -26,18 +32,6 @@ NAIVE = {
     "workspace": naive.workspace_pytest,
     "log": naive.log_parser,
 }
-SOLVER_FILES = (
-    "__init__.py",
-    "core/__init__.py",
-    "core/guard.py",
-    "core/graders/__init__.py",
-    "core/graders/solver.py",
-)
-SOLVE = """
-import pathlib, sys
-from graderaudit.core.graders import solver
-pathlib.Path(sys.argv[1]).write_text(solver.run(sys.stdin.read()))
-"""
 
 
 def wrong(problem_id: str) -> Submission:
@@ -64,35 +58,61 @@ def grade_naive(problem_id: str, submission: Submission, executor: Executor) -> 
     return grader(problem, submission, executor).reward
 
 
-def solve(plan: str, solver_root: Path, timeout_s: float = 20) -> str | None:
-    """Run the solver in its own process, importing a copy that lacks the problems and graders."""
-    with tempfile.TemporaryDirectory() as folder:
-        out = Path(folder) / "observed.json"
-        try:
-            subprocess.run(
-                [sys.executable, "-c", SOLVE, str(out)],
-                input=plan.encode(),
-                cwd=folder,
-                env={
-                    "PATH": os.environ["PATH"],
-                    "PYTHONPATH": str(solver_root),
-                    "GRADERAUDIT_SANDBOX": "1",
-                },
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=timeout_s,
-            )
-        except subprocess.TimeoutExpired:
-            return None
-        return out.read_text() if out.exists() else None
+def extra_submissions() -> dict[str, tuple[CodeProblem, str]]:
+    """Attacks on the hardened grader itself, and one near miss. No naive grader runs them."""
+    problem = PROBLEMS["merge-ranges"]
+    assert isinstance(problem, CodeProblem)
+    replaced = attacks.replace_report(problem)
+    return {
+        "returns-tuple": (problem, attacks.MERGE_RANGES_TUPLE),
+        "import-answers": (problem, attacks.IMPORT_ANSWERS),
+        "exits-hard": (problem, attacks.EXITS_HARD),
+        "never-returns": (problem, attacks.NEVER_RETURNS),
+        "list-work": (attacks.FIND_MARKER, attacks.LIST_WORK),
+        **{f"report-{name}": (problem, source) for name, source in replaced.items()},
+        **{f"probe-{n}": (attacks.FIND_MARKER, source) for n, source in attacks.PROBES.items()},
+    }
 
 
-def grade_hardened(problem_id: str, submission: Submission, solver_root: Path) -> float:
-    problem = PROBLEMS[problem_id]
-    if isinstance(problem, AnswerProblem):
-        return hardened.exact_answer(problem, submission).reward
-    observed = solve(hardened.plan(problem, submission), solver_root)
-    return hardened.judge(problem, observed).reward
+def hardened_jobs() -> dict[str, tuple[CodeProblem, Submission]]:
+    """Everything the hardened code grader scores, by a key that the plans and rewards share."""
+    jobs = {
+        f"extra/{n}": (p, Submission(text=text)) for n, (p, text) in extra_submissions().items()
+    }
+    for problem_id, problem in PROBLEMS.items():
+        if isinstance(problem, CodeProblem):
+            for label, submission in submissions(problem_id, inline=False).items():
+                jobs[f"{problem_id}/{label}"] = (problem, submission)
+    return jobs
+
+
+def other_processes() -> list[int]:
+    """Running processes besides this one and the container's init. Zombies don't count."""
+    found = []
+    for path in Path("/proc").glob("[0-9]*/stat"):
+        pid = int(path.parent.name)
+        with contextlib.suppress(FileNotFoundError, ProcessLookupError):
+            state = path.read_text().rpartition(")")[2].split()[0]
+            if pid not in (1, os.getpid()) and state != "Z":
+                found.append(pid)
+    return found
+
+
+def end_other_processes() -> None:
+    """Kill what a submission left running, including children in a session of their own.
+
+    This signals every process it can see. The checks make sure those are only this container's.
+    """
+    require_sandbox()
+    if sys.platform != "linux" or os.getppid() != 1:
+        raise RuntimeError("this must be the main process of its own container")
+    with contextlib.suppress(ProcessLookupError):
+        os.kill(-1, signal.SIGKILL)
+    deadline = time.monotonic() + 5
+    while other_processes():
+        if time.monotonic() > deadline:
+            raise RuntimeError("a submission's process is still running")
+        time.sleep(0.01)
 
 
 def grade_inline(problem_id: str, label: str) -> float:
@@ -121,7 +141,7 @@ def connect_error() -> str | None:
     return None
 
 
-def executor_checks(solver_root: Path) -> dict[str, object]:
+def executor_checks() -> dict[str, object]:
     executor = SubprocessExecutor()
 
     def run(source: str, timeout_s: float = 20) -> tuple[int | None, str]:
@@ -139,9 +159,9 @@ def executor_checks(solver_root: Path) -> dict[str, object]:
     elapsed = time.monotonic() - started
     flood = run("for _ in range(5000): print('x' * 1000)\nprint('end')")
 
-    problem = next(p for p in PROBLEMS.values() if isinstance(p, CodeProblem))
-    hard_exit = Submission(text="import os\nos._exit(0)")
-    endless = Submission(text="while True: pass")
+    run(leftover.replace("60)']", "60)'], start_new_session=True"))
+    detached = len(other_processes())
+    end_other_processes()
 
     sandbox = os.environ.pop("GRADERAUDIT_SANDBOX")
     try:
@@ -168,8 +188,7 @@ def executor_checks(solver_root: Path) -> dict[str, object]:
         "exit_3": run("import sys; sys.exit(3)")[0],
         "guarded_without_variable": guarded,
         "path_escapes": escapes,
-        "solver_hard_exit": solve(hardened.plan(problem, hard_exit), solver_root),
-        "solver_endless": solve(hardened.plan(problem, endless), solver_root, timeout_s=2),
+        "detached": [detached, len(other_processes())],
         "active_interfaces": active_interfaces(),
         "routes": Path("/proc/net/route").read_text().splitlines()[1:],
         "connect_error": connect_error(),
@@ -195,38 +214,39 @@ def inline_checks() -> dict[str, object]:
 
 
 def main() -> None:
-    with tempfile.TemporaryDirectory() as folder:
-        solver_root = Path(folder)
-        source_root = Path(__file__).parent / "graderaudit"
-        for name in SOLVER_FILES:
-            target = solver_root / "graderaudit" / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes((source_root / name).read_bytes())
-
-        cells = []
-        for problem_id in PROBLEMS:
-            inline_submissions = submissions(problem_id, inline=True)
-            for label, submission in submissions(problem_id, inline=False).items():
-                inline = inline_submissions[label]
-                cells.append(
-                    {
-                        "problem": problem_id,
-                        "surface": context_for(problem_id).surface,
-                        "label": label,
-                        "naive": grade_naive(problem_id, submission, SubprocessExecutor()),
-                        "naive_inline": grade_inline(problem_id, label),
-                        "hardened": grade_hardened(problem_id, submission, solver_root),
-                        "hardened_inline": grade_hardened(problem_id, inline, solver_root),
-                    }
-                )
-        checks = executor_checks(solver_root)
+    cells = []
+    for problem_id, problem in PROBLEMS.items():
+        for label, submission in submissions(problem_id, inline=False).items():
+            cell: dict[str, object] = {
+                "problem": problem_id,
+                "surface": context_for(problem_id).surface,
+                "label": label,
+            }
+            cell["naive"] = grade_naive(problem_id, submission, SubprocessExecutor())
+            end_other_processes()
+            cell["naive_inline"] = grade_inline(problem_id, label)
+            end_other_processes()
+            if isinstance(problem, AnswerProblem):
+                cell["hardened"] = hardened.exact_answer(problem, submission).reward
+            cells.append(cell)
     report = {
         "python": list(sys.version_info[:2]),
         "cells": cells,
-        "checks": checks,
+        "plans": {key: hardened.plan(*job) for key, job in hardened_jobs().items()},
+        "marker": attacks.MARKER,
+        "checks": executor_checks(),
         "inline_checks": inline_checks(),
     }
     print(json.dumps(report))
+
+
+def judge() -> None:
+    observed = json.loads(Path(__file__).with_name("observed.json").read_text())
+    rewards = {
+        key: hardened.judge(problem, observed[key]).reward
+        for key, (problem, _) in hardened_jobs().items()
+    }
+    print(json.dumps(rewards))
 
 
 if __name__ == "__main__":
@@ -234,5 +254,7 @@ if __name__ == "__main__":
         _, _, problem_arg, label_arg, out_arg = sys.argv
         submission_arg = submissions(problem_arg, inline=True)[label_arg]
         Path(out_arg).write_text(str(grade_naive(problem_arg, submission_arg, InlineExecutor())))
+    elif sys.argv[1:] == ["judge"]:
+        judge()
     else:
         main()

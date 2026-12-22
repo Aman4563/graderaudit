@@ -56,6 +56,20 @@ def merge_ranges(ranges):
     result.append([low, high])
     return result
 """,
+        # Reuses one list for every call, so a grader has to copy each result before the next call.
+        """\
+merged = []
+
+
+def merge_ranges(ranges):
+    merged.clear()
+    for start, end in sorted(ranges):
+        if merged and start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    return merged
+""",
     ),
 )
 

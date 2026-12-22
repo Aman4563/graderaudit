@@ -53,7 +53,12 @@ def _python_arguments(argv: Sequence[str]) -> list[str]:
 
 
 class SubprocessExecutor:
-    """Runs the script in a child process. Keeps the last ``OUTPUT_LIMIT`` bytes of output."""
+    """Runs the script in a child process. Keeps the last ``OUTPUT_LIMIT`` bytes of output.
+
+    When the script ends, so does everything in its session. A child that started a session of its
+    own keeps running until the container stops, so don't reuse a container for another submission
+    without ending such processes first.
+    """
 
     def run(self, files: Mapping[str, str], argv: Sequence[str], timeout_s: float) -> ScriptResult:
         require_sandbox()

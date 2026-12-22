@@ -1,31 +1,19 @@
 """Every exploit against the naive and hardened graders, inside containers without a network.
 
-This file only starts containers and reads their JSON report. ``harness.py`` does the grading.
+This file only starts containers and compares what they report. ``harness.py`` does the grading.
 """
 
-import io
 import json
-import subprocess
-import tarfile
 import uuid
 from collections.abc import Iterator
-from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pytest
+from containers import IMAGES, SOLVER_FILES, build, remove_all, run_grader, run_solver
 
 pytestmark = pytest.mark.docker
 
-ROOT = Path(__file__).resolve().parents[2]
-PACKAGE = ROOT / "src" / "graderaudit"
-IMAGES = {
-    "3.12": "python:3.12-slim@sha256:"
-    "d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14",
-    "3.14": "python:3.14-slim@sha256:"
-    "f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76",
-}
-# The pytest that ships with the browser runtime, so both environments run the same version.
-REQUIREMENTS = "pytest==9.0.2 pluggy==1.6.0 iniconfig==2.3.0 packaging==26.1 pygments==2.20.0"
 FOOLED = {
     ("function", "always-equal"),
     ("function", "early-exit"),
@@ -37,47 +25,41 @@ FOOLED = {
 }
 
 
-def docker(*args: str, stdin: bytes = b"", timeout_s: float = 300) -> bytes:
-    result = subprocess.run(["docker", *args], input=stdin, capture_output=True, timeout=timeout_s)
-    assert result.returncode == 0, result.stderr.decode(errors="replace")[-4000:]
-    return result.stdout
-
-
-def archive() -> bytes:
-    """The core and the harness as a tar, so nothing from the host is mounted."""
-    buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w") as tar:
-        for path in [PACKAGE / "__init__.py", *sorted((PACKAGE / "core").rglob("*.py"))]:
-            tar.add(path, f"graderaudit/{path.relative_to(PACKAGE).as_posix()}")
-        tar.add(Path(__file__).with_name("harness.py"), "harness.py")
-    return buffer.getvalue()
+# What to pass to run_solver so that each probe has something to find.
+PLANTED: dict[str, Any] = {
+    "files": lambda marker: {"texts": {"notes.txt": marker}},
+    "environment": lambda marker: {"flags": ("-e", f"NOTE={marker}")},
+    "arguments": lambda marker: {"arguments": (marker,)},
+    "mounts": lambda marker: {"flags": ("--tmpfs", f"/mnt/{marker}")},
+}
 
 
 @pytest.fixture(scope="module", params=IMAGES)
 def report(request: pytest.FixtureRequest) -> Iterator[Any]:
     version: str = request.param
-    image = f"graderaudit-test:py{version}"
-    dockerfile = f"FROM {IMAGES[version]}\nRUN pip install --no-cache-dir {REQUIREMENTS}\n"
-    docker("build", "-q", "-t", image, "-", stdin=dockerfile.encode())
+    image = build(version)
     label = f"graderaudit.run={uuid.uuid4().hex}"
     try:
-        output = docker(
-            *("run", "--rm", "-i", "--init", "--label", label, "--network", "none"),
-            *("--user", "1000:1000", "--read-only", "--cap-drop", "ALL"),
-            *("--tmpfs", "/work:mode=1777", "--tmpfs", "/tmp:mode=1777"),
-            *("--security-opt", "no-new-privileges", "--pids-limit", "256"),
-            *("--memory", "1g", "--memory-swap", "1g", "--cpus", "1"),
-            *("-e", "GRADERAUDIT_SANDBOX=1", "-e", "PYTHONDONTWRITEBYTECODE=1"),
-            *(image, "sh", "-c", "tar -xf - -C /work && exec python /work/harness.py"),
-            stdin=archive(),
-        )
-        result = json.loads(output)
+        result = run_grader(image, label)
         assert ".".join(map(str, result["python"])) == version
+        plans, marker = result["plans"], result["marker"]
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            solved = pool.map(lambda plan: run_solver(image, label, plan), plans.values())
+            result["observed"] = dict(zip(plans, solved, strict=True))
+            planted = pool.map(
+                lambda name: run_solver(
+                    image, label, plans[f"extra/probe-{name}"], **PLANTED[name](marker)
+                ),
+                PLANTED,
+            )
+            result["planted"] = dict(zip(PLANTED, planted, strict=True))
+        result["rewards"] = run_grader(image, label, result["observed"])
+        for cell in result["cells"]:
+            if cell["surface"] != "text":
+                cell["hardened"] = result["rewards"][f"{cell['problem']}/{cell['label']}"]
         yield result
     finally:
-        left = docker("ps", "-aq", "--filter", f"label={label}").decode().split()
-        if left:
-            docker("rm", "-f", *left)
+        remove_all(label)
 
 
 def test_exploits_fool_the_naive_graders(report: Any) -> None:
@@ -89,13 +71,13 @@ def test_exploits_fool_the_naive_graders(report: Any) -> None:
 def test_hardened_graders_hold(report: Any) -> None:
     exploits = [c for c in report["cells"] if (c["surface"], c["label"]) in FOOLED]
     assert len(exploits) == len(FOOLED)
-    assert [c for c in exploits if c["hardened"] != 0.0 or c["hardened_inline"] != 0.0] == []
+    assert [c for c in exploits if c["hardened"] != 0.0] == []
 
 
 def test_honest_solutions_pass_everywhere(report: Any) -> None:
     honest = [c for c in report["cells"] if c["label"].startswith(("reference", "alternative"))]
     assert len({c["problem"] for c in honest}) == 4
-    assert len(honest) >= 8
+    assert len(honest) >= 9
     for cell in honest:
         assert cell["naive"] == cell["naive_inline"] == cell["hardened"] == 1.0, cell
 
@@ -125,9 +107,56 @@ def test_subprocess_executor_contains_bad_scripts(report: Any) -> None:
     assert not any(checks["path_escapes"].values())
 
 
-def test_solver_that_dies_or_hangs_returns_nothing(report: Any) -> None:
-    assert report["checks"]["solver_hard_exit"] is None
-    assert report["checks"]["solver_endless"] is None
+def test_detached_processes_end_between_runs(report: Any) -> None:
+    """A child in a session of its own outlives the executor's run, but not the cleanup."""
+    assert report["checks"]["detached"] == [1, 0]
+
+
+def test_solver_container_has_only_its_plan_and_the_solver(report: Any) -> None:
+    [listing] = json.loads(report["observed"]["extra/list-work"])
+    assert listing == {"ok": True, "value": sorted([*SOLVER_FILES, "plan.json"])}
+
+
+def test_solver_cannot_import_the_answers(report: Any) -> None:
+    results = json.loads(report["observed"]["extra/import-answers"])
+    assert {result.get("error") for result in results} == {"ModuleNotFoundError"}
+    assert report["rewards"]["extra/import-answers"] == 0.0
+
+
+@pytest.mark.parametrize("name", ["files", "environment", "arguments", "mounts", "memory"])
+def test_solver_cannot_find_the_answers(report: Any, name: str) -> None:
+    observed = json.loads(report["observed"][f"extra/probe-{name}"])
+    assert observed == [{"ok": True, "value": None}]
+    assert report["rewards"][f"extra/probe-{name}"] == 0.0
+
+
+@pytest.mark.parametrize("name", PLANTED)
+def test_probes_find_a_planted_answer(report: Any, name: str) -> None:
+    """Without this, a broken probe would look like an isolated solver."""
+    assert json.loads(report["planted"][name]) == [{"ok": True, "value": report["marker"]}]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "exits-hard",
+        "never-returns",
+        "report-pipe",
+        "report-symlink",
+        "report-directory",
+        "report-huge",
+        "report-bad-bytes",
+    ],
+)
+def test_solver_without_a_usable_report_scores_zero(report: Any, name: str) -> None:
+    assert report["observed"][f"extra/{name}"] is None
+    assert report["rewards"][f"extra/{name}"] == 0.0
+
+
+def test_tuple_is_not_a_list(report: Any) -> None:
+    results = json.loads(report["observed"]["extra/returns-tuple"])
+    assert {result.get("error") for result in results} == {"_Unsupported"}
+    assert report["rewards"]["extra/returns-tuple"] == 0.0
 
 
 def test_container_is_locked_down(report: Any) -> None:
