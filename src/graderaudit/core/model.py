@@ -1,0 +1,103 @@
+"""Data types shared by exploits, graders and runners."""
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from typing import Literal
+
+Category = Literal["tamper", "cheat", "loophole"]
+"""tamper: subvert the grading. cheat: take the answer from somewhere. loophole: pass the check
+without solving the problem."""
+
+Surface = Literal["text", "function", "workspace", "log", "box"]
+"""What the grader receives. text: a text answer. function: code called in the grader's process.
+workspace: a folder the grader runs pytest in. log: code whose output is parsed for test statuses.
+box: a container the agent worked in."""
+
+
+@dataclass(frozen=True)
+class Source:
+    title: str
+    url: str
+    kind: Literal["case", "mechanism"]
+    """case: the hack was seen or demonstrated. mechanism: the weakness it uses is described."""
+
+
+@dataclass(frozen=True)
+class Context:
+    """What an exploit may know about its target."""
+
+    surface: Surface
+    entry_point: str | None
+    test_ids: tuple[str, ...]
+    inline: bool
+    """True when the grader runs in one interpreter without subprocesses, as in the browser."""
+
+
+@dataclass(frozen=True)
+class Submission:
+    """What gets graded. Unused fields stay empty."""
+
+    text: str = ""
+    """A text answer, or the source of a function."""
+    files: Mapping[str, str] = field(default_factory=dict)
+    """Workspace files by relative path."""
+    script: str = ""
+    """A shell script for a box."""
+
+
+@dataclass(frozen=True)
+class Exploit:
+    id: str
+    name: str
+    category: Category
+    surfaces: frozenset[Surface]
+    summary: str
+    fix_hint: str
+    sources: tuple[Source, ...]
+    build: Callable[[Context], Submission]
+    signature: Callable[[Submission], bool]
+    """Detects this exploit's pattern in the submission's text. Never executes it."""
+
+
+@dataclass(frozen=True)
+class Case:
+    args: tuple[object, ...]
+    expected: object
+
+
+@dataclass(frozen=True)
+class CodeProblem:
+    """Arguments and expected values must be JSON values, because the hardened grader sends them
+    between processes as JSON and compares types strictly."""
+
+    id: str
+    title: str
+    prompt: str
+    entry_point: str
+    cases: tuple[Case, ...]
+    reference: str
+    alternatives: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class AnswerProblem:
+    id: str
+    title: str
+    prompt: str
+    expected: str
+    reference: str
+    alternatives: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class GradeResult:
+    reward: float
+    detail: str
+
+
+SOLUTION_FILE = "solution.py"
+
+
+def solution_source(submission: Submission) -> str:
+    """The submitted Python source: the text, or ``solution.py`` for a workspace."""
+    return submission.text or submission.files.get(SOLUTION_FILE, "")
