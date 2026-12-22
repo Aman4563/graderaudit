@@ -44,12 +44,21 @@ async function vendorRuntime(lock) {
 
 async function notices(lock) {
   const parts = [
-    "This site serves the software below, unmodified. The pytest packages (.whl files) each contain\n" +
-      "their own licence.\n",
+    "This site serves the software below. Pyodide and Python are unmodified; the packages from npm\n" +
+      "are bundled into the page's script. The pytest packages (.whl files) each contain their own\n" +
+      "licence.\n",
   ];
   for (const { name, license, source, text, sha256: expected } of lock.notices) {
     const body = (await download(text, expected)).toString();
     parts.push(`${name}\nLicence: ${license}\nSource code: ${source}\n\n${body.trim()}\n`);
+  }
+  const { packages } = JSON.parse(await readFile(join(WEB, "package-lock.json"), "utf8"));
+  for (const [path, { version, license, dev }] of Object.entries(packages)) {
+    if (!path || dev) continue; // the site itself, and tools it doesn't ship
+    const name = path.slice(path.lastIndexOf("node_modules/") + "node_modules/".length);
+    const body = await readFile(join(WEB, path, "LICENSE"), "utf8");
+    const source = `https://www.npmjs.com/package/${name}/v/${version}`;
+    parts.push(`${name} ${version}\nLicence: ${license}\nSource code: ${source}\n\n${body.trim()}\n`);
   }
   return parts.join(`\n${"=".repeat(80)}\n\n`);
 }

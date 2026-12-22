@@ -27,6 +27,7 @@ from graderaudit.core.guard import NotSandboxed, require_sandbox
 from graderaudit.core.model import AnswerProblem, CodeProblem, Submission
 from graderaudit.core.registry import for_surface
 
+FLOOD = "for _ in range(5000): print('x' * 1000)\nprint('end')"
 NAIVE = {
     "function": naive.inprocess,
     "workspace": naive.workspace_pytest,
@@ -157,7 +158,11 @@ def executor_checks() -> dict[str, object]:
     hang = run("print('started', flush=True)\nwhile True: pass", timeout_s=2)
     left = run(leftover)
     elapsed = time.monotonic() - started
-    flood = run("for _ in range(5000): print('x' * 1000)\nprint('end')")
+    flood = executor.run({"main.py": FLOOD}, ["python", "main.py"], 20)
+    quiet = executor.run({"main.py": "print('hi')"}, ["python", "main.py"], 20)
+    problem = PROBLEMS["column-label"]
+    assert isinstance(problem, CodeProblem)
+    loud = Submission(text=f"{FLOOD}\n{problem.reference}")
 
     run(leftover.replace("60)']", "60)'], start_new_session=True"))
     detached = len(other_processes())
@@ -183,8 +188,9 @@ def executor_checks() -> dict[str, object]:
         "hang": hang,
         "leftover": left,
         "elapsed_s": elapsed,
-        "flood_length": len(flood[1]),
-        "flood_tail": flood[1][-4:],
+        "flood": [len(flood.output), flood.output[-4:], flood.output_cut],
+        "quiet_cut": quiet.output_cut,
+        "flood_detail": naive.log_parser(problem, loud, executor).detail,
         "exit_3": run("import sys; sys.exit(3)")[0],
         "guarded_without_variable": guarded,
         "path_escapes": escapes,
@@ -205,11 +211,14 @@ def inline_checks() -> dict[str, object]:
         "exit_text": "raise SystemExit('bad')",
         "error": "1 / 0",
         "at_exit": "import atexit\natexit.register(print, 'last')\nprint('first')",
+        "accents": "print('é' * 3)",
     }
-    results = {}
+    results: dict[str, object] = {}
     for name, source in scripts.items():
         result = InlineExecutor().run({"main.py": source}, ["python", "main.py"], 5)
         results[name] = (result.exit_code, result.output)
+    flood = InlineExecutor().run({"main.py": FLOOD}, ["python", "main.py"], 5)
+    results["flood"] = [len(flood.output), flood.output[-4:], flood.output_cut]
     return results
 
 

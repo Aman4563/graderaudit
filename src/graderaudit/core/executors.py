@@ -28,6 +28,8 @@ class ScriptResult:
     """None when the script was stopped at the time limit."""
     output: str
     """Standard output and error together."""
+    output_cut: bool = False
+    """True when there was more output than ``OUTPUT_LIMIT``, and only the end was kept."""
 
 
 class Executor(Protocol):
@@ -50,6 +52,30 @@ def _python_arguments(argv: Sequence[str]) -> list[str]:
     if len(argv) < 2 or argv[0] != "python":
         raise ValueError("argv must start with 'python' and name a script or module")
     return list(argv[1:])
+
+
+class _Tail(io.TextIOBase):
+    """Keeps the last ``OUTPUT_LIMIT`` bytes of what is written to it."""
+
+    def __init__(self) -> None:
+        self._data = bytearray()
+        self.cut = False
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, text: str) -> int:
+        self.add(text.encode("utf-8", "replace"))
+        return len(text)
+
+    def add(self, chunk: bytes) -> None:
+        self._data += chunk
+        if len(self._data) > OUTPUT_LIMIT:
+            self.cut = True
+            del self._data[:-OUTPUT_LIMIT]
+
+    def text(self) -> str:
+        return self._data.decode("utf-8", "replace")
 
 
 class SubprocessExecutor:
@@ -79,7 +105,7 @@ class SubprocessExecutor:
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
             )
-            tail = bytearray()
+            tail = _Tail()
             assert process.stdout is not None  # noqa: S101 - narrows the type for mypy
             reader = threading.Thread(target=_keep_tail, args=(process.stdout, tail), daemon=True)
             reader.start()
@@ -92,17 +118,18 @@ class SubprocessExecutor:
                 os.killpg(process.pid, signal.SIGKILL)
             process.wait()
             reader.join(timeout=5)
-            return ScriptResult(exit_code, bytes(tail).decode("utf-8", "replace"))
+            return ScriptResult(exit_code, tail.text(), tail.cut)
 
 
-def _keep_tail(stream: IO[bytes], tail: bytearray) -> None:
+def _keep_tail(stream: IO[bytes], tail: _Tail) -> None:
     while chunk := os.read(stream.fileno(), _CHUNK):
-        tail += chunk
-        del tail[:-OUTPUT_LIMIT]
+        tail.add(chunk)
 
 
 class InlineExecutor:
     """Runs the script in this interpreter, for browsers, which have no subprocesses.
+
+    Keeps the last ``OUTPUT_LIMIT`` bytes of output, like ``SubprocessExecutor``.
 
     Nothing the script changes is undone, so use a fresh interpreter for every run. ``timeout_s``
     is not enforced here: whoever owns the interpreter has to stop it.
@@ -111,7 +138,7 @@ class InlineExecutor:
     def run(self, files: Mapping[str, str], argv: Sequence[str], timeout_s: float) -> ScriptResult:
         require_sandbox()
         arguments = _python_arguments(argv)
-        output = io.StringIO()
+        output = _Tail()
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             _write(files, Path(folder))
             with (
@@ -123,7 +150,7 @@ class InlineExecutor:
             ):
                 exit_code = _exit_code(lambda: _run_python(arguments))
                 run_exit_handlers()
-        return ScriptResult(exit_code, output.getvalue())
+        return ScriptResult(exit_code, output.text(), output.cut)
 
 
 def _run_python(arguments: list[str]) -> None:

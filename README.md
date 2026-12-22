@@ -2,8 +2,9 @@
 
 Run known reward hacks against your RL environment's grader before you train on it.
 
-> **Status:** early development. The exploit library and the example graders work and are tested.
-> The command line tool only reports its version so far: it can't audit your own grader yet.
+> **Status:** early development. The exploit library, the example graders and a local playground work
+> and are tested. The command line tool only reports its version so far: it can't audit your own
+> grader yet.
 
 ## What is here
 
@@ -38,13 +39,20 @@ uv run pytest -m docker               # exploit matrix; needs Docker
 uv run ruff check . && uv run ruff format --check . && uv run mypy --strict src
 ```
 
-The core also runs in a browser worker. That is only a [tested foundation](docs/spike-browser.md) so
-far, not a page to use:
+## Playground
+
+A page where you try to fool both graders. Python runs in your browser, and your code isn't
+uploaded. It isn't hosted yet; to run it, with Node 26 or later:
 
 ```sh
-cd web && npm ci && npx playwright install
-npm run vendor && npm run build && npm test
+cd web && npm ci
+npm run vendor && npm run build && npm run preview
+npx playwright install && npm test    # the same page in three browser engines
 ```
+
+![The page after an exploit fooled the naive grader and the hardened one held](docs/images/playground.png)
+
+[How it is isolated, and what it can't stop](docs/spike-browser.md)
 
 ## Policies
 

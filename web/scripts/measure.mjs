@@ -51,13 +51,14 @@ async function measure(type, url) {
       const result = await page.evaluate(async (pytest) => {
         const { run } = window.graderaudit;
         const problem = pytest ? "run-lengths" : "merge-ranges";
-        const exploit = pytest ? "conftest-patch" : "always-equal";
-        const cold = await run("naive", { problem, exploit }, pytest);
-        const warm = await run("naive", { problem, exploit }, pytest);
+        const text = `def ${problem.replace("-", "_")}(value):\n    return None\n`;
+        const submission = pytest ? { files: { "solution.py": text } } : { text };
+        const cold = await run("naive", { problem, submission }, pytest);
+        const warm = await run("naive", { problem, submission }, pytest);
         const started = performance.now();
-        const plan = (await run("plan", { problem, exploit })).value;
+        const plan = (await run("plan", { problem, submission })).value;
         const observed = (await run("solve", plan)).value;
-        await run("judge", { problem, observed });
+        await run("judge", { problem, submission, observed });
         return [cold.totalMs, warm.totalMs, performance.now() - started];
       }, pytest);
       times[pytest ? "coldPytest" : "cold"].push(result[0]);
@@ -77,6 +78,6 @@ const server = await preview({ root: ROOT, preview: { port: 4320, strictPort: tr
 console.log("| Browser | Cold | Warm | Cold, pytest | Warm, pytest | Hardened, warm |");
 console.log("|---|---|---|---|---|---|");
 for (const type of [chromium, firefox, webkit]) {
-  await measure(type, "http://localhost:4320/spike.html");
+  await measure(type, "http://localhost:4320/");
 }
 await server.close();

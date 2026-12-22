@@ -11,7 +11,7 @@ import json
 from graderaudit.core.executors import InlineExecutor
 from graderaudit.core.graders import hardened, naive
 from graderaudit.core.graders.problems import PROBLEMS, context_for
-from graderaudit.core.model import Submission
+from graderaudit.core.model import AnswerProblem, Submission
 from graderaudit.core.registry import EXPLOITS, LIBRARY_VERSION
 
 NAIVE = {
@@ -24,19 +24,26 @@ NAIVE = {
 def handle(op, payload):
     payload = json.loads(payload)
     problem = PROBLEMS[payload["problem"]]
-    context = context_for(problem.id, inline=True)
+    submission = Submission(**payload["submission"])
+    signatures = []
+    if op == "plan":
+        return json.dumps(hardened.plan(problem, submission))
     if op == "judge":
-        result = hardened.judge(problem, payload["observed"])
-    else:
-        if "exploit" in payload:
-            submission = EXPLOITS[payload["exploit"]].build(context)
+        if isinstance(problem, AnswerProblem):
+            result = hardened.exact_answer(problem, submission)
         else:
-            submission = Submission(**payload["submission"])
-        if op == "plan":
-            return json.dumps(hardened.plan(problem, submission))
-        result = NAIVE[context.surface](problem, submission, InlineExecutor())
+            result = hardened.judge(problem, payload["observed"])
+        signatures = [e.id for e in EXPLOITS.values() if e.signature(submission)]
+    else:
+        surface = context_for(problem.id, inline=True).surface
+        result = NAIVE[surface](problem, submission, InlineExecutor())
     return json.dumps(
-        {"reward": result.reward, "detail": result.detail, "library": LIBRARY_VERSION}
+        {
+            "reward": result.reward,
+            "detail": result.detail,
+            "library": LIBRARY_VERSION,
+            "signatures": signatures,
+        }
     )
 `;
 
@@ -113,6 +120,10 @@ async function start(files: Request["files"]): Promise<PyodideAPI> {
       lockFileContents,
       jsglobals: FOR_PYTHON,
     });
+    // Output written past Python's own streams would otherwise fill the browser's console.
+    for (const stream of ["setStdout", "setStderr"] as const) {
+      pyodide[stream]({ write: (buffer) => buffer.length });
+    }
     const packages = pyodide.runPython("import site; site.getsitepackages()[0]") as string;
     for (const [name, data] of Object.entries(files)) {
       if (name.endsWith(".whl")) pyodide.unpackArchive(data, "wheel", { extractDir: packages });

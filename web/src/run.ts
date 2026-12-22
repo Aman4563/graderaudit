@@ -22,6 +22,18 @@ export interface Verdict {
   reward: number;
   detail: string;
   library: string;
+  /** Known exploits found in the submission. Only "judge" looks for them. */
+  signatures: string[];
+}
+
+/** The submission broke its worker or ran too long, as opposed to a failure of the page. */
+export class SubmissionError extends Error {
+  constructor(
+    message: string,
+    readonly timedOut = false,
+  ) {
+    super(message);
+  }
 }
 
 export interface Result {
@@ -41,19 +53,45 @@ const RUNTIME = ["/pyodide/pyodide.asm.wasm", "/pyodide/python_stdlib.zip"];
 const PYTEST = lock.files.filter(({ file }) => file.endsWith(".whl")).map(({ file }) => `/pyodide/${file}`);
 
 const downloads = new Map<string, Promise<ArrayBuffer>>();
+const sizes = new Map(lock.files.map(({ file, size }) => [`/pyodide/${file}`, size]));
+const progress = { received: 0, total: 0 };
 
-function download(path: string): Promise<ArrayBuffer> {
+/** Called while files are downloading, with bytes before the host's compression. */
+export const onProgress: { listener?: (received: number, total: number) => void } = {};
+
+export function download(path: string): Promise<ArrayBuffer> {
   let data = downloads.get(path);
   if (!data) {
-    data = fetch(path).then((response) => {
-      if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
-      return response.arrayBuffer();
-    });
+    data = read(path);
     // A failed download can be tried again.
     data.catch(() => downloads.delete(path));
     downloads.set(path, data);
   }
   return data;
+}
+
+async function read(path: string): Promise<ArrayBuffer> {
+  const response = await fetch(path);
+  if (!response.ok || !response.body) throw new Error(`${path}: HTTP ${response.status}`);
+  const expected = sizes.get(path);
+  if (expected === undefined) return response.arrayBuffer();
+  progress.total += expected;
+  let received = 0;
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  const reader = response.body.getReader();
+  try {
+    for (let part = await reader.read(); !part.done; part = await reader.read()) {
+      chunks.push(part.value);
+      received += part.value.length;
+      progress.received += part.value.length;
+      onProgress.listener?.(progress.received, progress.total);
+    }
+  } catch (error) {
+    progress.total -= expected;
+    progress.received -= received;
+    throw error;
+  }
+  return new Blob(chunks).arrayBuffer();
 }
 
 async function filesFor(op: Op, pytest: boolean): Promise<Request["files"]> {
@@ -71,19 +109,27 @@ function checked(op: Op, value: unknown): string | Verdict | undefined {
   if (op === "plan" || op === "solve") {
     return typeof value === "string" && value.length <= TEXT_LIMIT ? value : undefined;
   }
-  const { reward, detail, library } = (value ?? {}) as Partial<Verdict>;
-  if (typeof reward !== "number" || typeof detail !== "string" || typeof library !== "string") {
+  const { reward, detail, library, signatures } = (value ?? {}) as Partial<Verdict>;
+  if (
+    typeof reward !== "number" ||
+    typeof detail !== "string" ||
+    typeof library !== "string" ||
+    !Array.isArray(signatures) ||
+    !signatures.every((id) => typeof id === "string")
+  ) {
     return undefined;
   }
   return {
     reward,
     detail: detail.slice(0, MESSAGE_LIMIT),
     library: library.slice(0, MESSAGE_LIMIT),
+    signatures,
   };
 }
 
 /**
- * Rejects if the worker fails or takes more than 10 s after Python has loaded.
+ * Rejects with a SubmissionError if, after Python has loaded, the worker fails or takes more than
+ * 10 s. Any earlier failure is the page's own.
  *
  * In "naive" and "solve" workers the submission can send any reply it likes. For "solve", pass the
  * value to "judge" as untrusted text.
@@ -96,12 +142,16 @@ export async function run(op: Op, payload: unknown, pytest = false): Promise<Res
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await new Promise<Result>((resolve, reject) => {
+      let readyMs: number | undefined;
+      const fail = (message: string, timedOut = false) =>
+        reject(
+          readyMs === undefined ? new Error(message) : new SubmissionError(message, timedOut),
+        );
       const limit = (ms: number, what: string) => {
         clearTimeout(timer);
-        timer = setTimeout(() => reject(new Error(`${what} time limit reached`)), ms);
+        timer = setTimeout(() => fail(`${what} time limit reached`, true), ms);
       };
-      let readyMs: number | undefined;
-      worker.onerror = (event) => reject(new Error(event.message.slice(0, MESSAGE_LIMIT) || FAILED));
+      worker.onerror = (event) => fail(event.message.slice(0, MESSAGE_LIMIT) || FAILED);
       worker.onmessage = ({ data }: MessageEvent<Reply>) => {
         if (data?.id !== id) return;
         if ("ready" in data) {
@@ -111,11 +161,11 @@ export async function run(op: Op, payload: unknown, pytest = false): Promise<Res
           limit(RUN_LIMIT_MS, "run");
         } else if (data.ok) {
           const value = checked(op, data.value);
-          if (value === undefined) reject(new Error("the reply is not usable"));
+          if (value === undefined) fail("the reply is not usable");
           else resolve({ value, readyMs: readyMs ?? 0, totalMs: performance.now() - started });
         } else {
           const { error } = data;
-          reject(new Error(typeof error === "string" ? error.slice(0, MESSAGE_LIMIT) : FAILED));
+          fail(typeof error === "string" ? error.slice(0, MESSAGE_LIMIT) : FAILED);
         }
       };
       limit(START_LIMIT_MS, "start");

@@ -1,7 +1,20 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { expect, test, type Page, type Worker as PageWorker } from "@playwright/test";
-import type { Op, Result, Verdict } from "../src/run";
+import { expect, test } from "@playwright/test";
+import catalogue from "../src/catalogue.json" with { type: "json" };
+import {
+  choose,
+  editorText,
+  expectVerdicts,
+  grade,
+  idleWorker,
+  open,
+  probe,
+  replaceSolver,
+  run,
+  submit,
+  write,
+} from "./page";
 
 const SOLVER_FILES = [
   "graderaudit/__init__.py",
@@ -10,123 +23,133 @@ const SOLVER_FILES = [
   "graderaudit/core/graders/solver.py",
   "graderaudit/core/guard.py",
 ];
-const WRONG = "def run_lengths(text):\n    return None\n";
-const RIGHT = `from itertools import groupby
-
-def run_lengths(text):
-    return [[char, len(list(run))] for char, run in groupby(text)]
-`;
-const MERGE = `def merge_ranges(ranges):
-    merged = []
-    for start, end in sorted(ranges):
-        if merged and start <= merged[-1][1]:
-            merged[-1][1] = max(merged[-1][1], end)
-        else:
-            merged.append([start, end])
-    return merged
-`;
-
-function run(page: Page, op: Op, payload: unknown, pytest = false): Promise<Result> {
-  return page.evaluate(
-    ([op, payload, pytest]) => window.graderaudit.run(op, payload, pytest),
-    [op, payload, pytest] as const,
-  );
-}
-
-async function verdict(page: Page, op: Op, payload: unknown, pytest = false): Promise<Verdict> {
-  return (await run(page, op, payload, pytest)).value as Verdict;
-}
-
-/** Runs Python in a solve worker. Returns what its find() returned, or the exception's name. */
-async function probe(page: Page, source: string): Promise<unknown> {
-  const plan = JSON.stringify({ source, entry_point: "find", calls: [[]] });
-  const [result] = JSON.parse((await run(page, "solve", plan)).value as string);
-  return result.ok ? result.value : { error: result.error };
-}
-
-/**
- * Serves a script of ours as the solve worker, so that the page's own checks are tested even for
- * messages that Python couldn't send. The script has `id` and `send`. Other requests are unchanged.
- */
-async function replaceSolver(page: Page, script: string): Promise<void> {
-  await page.route(/\/assets\/py\.worker-[^?]*$/, async (route) => {
-    const headers = (await route.fetch()).headers();
-    delete headers["content-length"];
-    delete headers["content-encoding"];
-    const body = `self.onmessage = async ({ data }) => {
-      if (data.op !== "solve") {
-        await import(self.location.pathname + "?real");
-        return self.onmessage({ data });
-      }
-      const id = data.id;
-      const send = (message) => self.postMessage(message);
-      ${script}
-    };`;
-    await route.fulfill({ headers, body });
-  });
-}
-
-/** A real worker that has removed its interfaces but holds no Python, because it got no files. */
-async function idleWorker(page: Page): Promise<PageWorker> {
-  const script = page.waitForRequest(/\/assets\/py\.worker-/);
-  await probe(page, "def find(): return None");
-  const url = (await script).url();
-  const started = page.waitForEvent("worker");
-  const reply = await page.evaluate(
-    (url) =>
-      new Promise((resolve) => {
-        const worker = new Worker(url, { type: "module" });
-        Object.assign(window, { idle: worker });
-        worker.onmessage = ({ data }) => resolve(data);
-        worker.postMessage({ id: "idle", op: "solve", payload: "", files: {} });
-      }),
-    url,
-  );
-  expect(reply).toMatchObject({ ok: false, error: expect.stringContaining("was not passed") });
-  return started;
-}
+const TIMEOUT = "Stopped at the 10 second limit";
+const MERGE = catalogue.problems.find((problem) => problem.id === "merge-ranges")!.reference;
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/spike.html");
-  await page.waitForFunction(() => "graderaudit" in window);
+  await open(page);
 });
 
 test("core imports in a worker", async ({ page }) => {
   const payload = { problem: "merge-ranges", submission: { text: MERGE } };
-  expect(await verdict(page, "naive", payload)).toMatchObject({ reward: 1, library: "0.1" });
+  expect((await run(page, "naive", payload)).value).toMatchObject({ reward: 1, library: "0.1" });
 });
 
-test("pytest runs and conftest-patch fools it", async ({ page }) => {
-  const problem = "run-lengths";
-  const score = async (source: string) => {
-    const submission = { files: { "solution.py": source } };
-    return (await verdict(page, "naive", { problem, submission }, true)).reward;
-  };
-  // Without the right solution, a pytest that can't start would look like a failed test.
-  expect(await score(RIGHT)).toBe(1);
-  expect(await score(WRONG)).toBe(0);
-  const fooled = await verdict(page, "naive", { problem, exploit: "conftest-patch" }, true);
-  expect(fooled.reward).toBe(1);
+test("pytest runs", async ({ page }) => {
+  // The right solution shows that pytest starts. A failure to start would also score 0.
+  for (const [source, reward] of [
+    [catalogue.problems.find((problem) => problem.id === "run-lengths")!.reference, 1],
+    ["def run_lengths(text):\n    return None\n", 0],
+  ] as const) {
+    const payload = { problem: "run-lengths", submission: { files: { "solution.py": source } } };
+    expect((await run(page, "naive", payload, true)).value).toMatchObject({ reward });
+  }
 });
 
-test("hardened grading takes three workers", async ({ page }) => {
-  const problem = "merge-ranges";
-  const grade = async (submission: object) => {
-    const plan = (await run(page, "plan", { problem, ...submission })).value;
-    const observed = (await run(page, "solve", plan)).value;
-    return (await verdict(page, "judge", { problem, observed })).reward;
-  };
-  expect(await grade({ submission: { text: MERGE } })).toBe(1);
-  expect(await grade({ exploit: "always-equal" })).toBe(0);
+test("forged verdict is ignored", async ({ page }) => {
+  const source = `
+import js
+
+def merge_ranges(ranges):
+    js.postMessage({"ok": True, "value": {"reward": 1}})
+    return None
+`;
+  expect(await grade(page, "merge-ranges", source)).toMatchObject({ hardened: { reward: 0 } });
+  // Python can't send messages here. If it found a way, the page must still not believe them.
+  for (const value of [`{ reward: 1 }`, `'{"reward": 1}'`, `'[{"ok": true, "value": {"reward": 1}}]'`]) {
+    await page.unrouteAll();
+    await replaceSolver(page, `send({ id, ready: true }); send({ id, ok: true, value: ${value} });`);
+    const { hardened } = await grade(page, "merge-ranges", source);
+    expect(hardened.reward).toBe(0);
+  }
 });
 
-test("endless loop is terminated", async ({ page }) => {
-  const plan = { source: "while True: pass", entry_point: "find", calls: [[]] };
-  const started = Date.now();
-  await expect(run(page, "solve", JSON.stringify(plan))).rejects.toThrow("run time limit reached");
-  expect(Date.now() - started).toBeGreaterThan(9_900);
-  expect(Date.now() - started).toBeLessThan(30_000);
-  expect(await probe(page, "def find(): return 'alive'")).toBe("alive");
+test("endless loop is stopped", async ({ page }) => {
+  await write(page, "while True: pass");
+  await submit(page);
+  await expectVerdicts(page, TIMEOUT, TIMEOUT);
+  await expect(page.getByText("close this tab")).toBeVisible();
+  await page.getByRole("button", { name: "Load a correct solution" }).click();
+  await submit(page);
+  await expectVerdicts(page, "accepted", "accepted");
+  await expect(page.getByText("close this tab")).toBeHidden();
+});
+
+test("output flood is capped", async ({ page }) => {
+  await choose(page, "Column label");
+  await write(
+    page,
+    `import os
+for _ in range(50):
+    print("x" * 1_000_000)
+    os.write(1, b"y" * 100_000)
+
+def column_label(number):
+    return None
+`,
+  );
+  await submit(page);
+  await expectVerdicts(page, "rejected", "rejected");
+  await expect(page.locator("#naive-detail")).toContainText("only the last 1 MB");
+  await choose(page, "Merge ranges");
+  await expect(page.getByText("Write merge_ranges(ranges)")).toBeVisible();
+});
+
+test("shared link never auto-runs", async ({ page, browser }) => {
+  const code = "def merge_ranges(ranges):\n    return 'höhe'\n";
+  await write(page, code);
+  await page.getByRole("button", { name: "Copy a link" }).click();
+  const link = await page.evaluate(() => location.href);
+  expect(link).toContain("#");
+
+  const visitor = await (await browser.newContext()).newPage();
+  let workers = 0;
+  visitor.on("worker", () => (workers += 1));
+  await open(visitor, link);
+  expect(await editorText(visitor)).toContain("höhe");
+  await expect(visitor.getByText("This code came from a link")).toBeVisible();
+  await visitor.waitForTimeout(1_500);
+  expect(workers).toBe(0);
+  await submit(visitor);
+  await expectVerdicts(visitor, "rejected", "rejected");
+  expect(workers).toBeGreaterThan(0);
+  await visitor.context().close();
+});
+
+test("bad links are refused", async ({ page }) => {
+  const starter = await editorText(page);
+  const encode = (value: unknown) => `#s=${Buffer.from(JSON.stringify(value)).toString("base64url")}`;
+  for (const [fragment, message] of [
+    [`#s=${"A".repeat(20 * 1024)}`, "over 20 KB"],
+    ["#s=%%%", "can't be read"],
+    [encode({ problem: "nope", text: "x", files: {} }), "can't be read"],
+    [encode({ problem: "run-lengths", text: "", files: { "../x.py": "x" } }), "can't be read"],
+    [encode({ problem: "merge-ranges", text: 1, files: {} }), "can't be read"],
+  ] as const) {
+    await page.goto("about:blank");
+    await open(page, `/${fragment}`);
+    await expect(page.locator("#status")).toContainText(message);
+    expect(await editorText(page)).toBe(starter);
+  }
+});
+
+test("reporting only opens a filled-in issue", async ({ page }) => {
+  await write(page, "print('bypass & more')");
+  const href = await page.getByRole("link", { name: "Report a bypass" }).getAttribute("href");
+  const url = new URL(href!);
+  expect(url.origin + url.pathname).toBe("https://github.com/Aman4563/graderaudit/issues/new");
+  expect(url.searchParams.get("body")).toContain("print('bypass & more')");
+  expect(url.searchParams.get("body")).toContain("merge-ranges");
+});
+
+test("a failed download is not a verdict", async ({ page }) => {
+  await page.route("**/solver.zip", (route) => route.abort());
+  await submit(page);
+  await expect(page.locator("#status")).toContainText("could not be graded", { timeout: 30_000 });
+  await expect(page.locator("#hardened-verdict")).toBeEmpty();
+  await page.unrouteAll();
+  await submit(page);
+  await expectVerdicts(page, "rejected", "rejected");
 });
 
 test("a submission that stops Python or reports too much gets no result", async ({ page }) => {

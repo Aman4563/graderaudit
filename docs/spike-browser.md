@@ -11,7 +11,7 @@ Checked on 2026-12-22 with Pyodide 314.0.8 (Python 3.14.2) and pytest 9.0.2, in 
 | Is the network blocked? | Yes. A server that allows every origin received no request |
 | Can a submission reach the answers from the worker that runs it for the hardened grader? | Not in any way tested: importing them, downloading `core.zip`, or through shared storage |
 
-The tests are in `web/tests/spike.spec.ts` and run in CI.
+The tests are in `web/tests/` and run in CI.
 
 ## Isolation
 
@@ -47,25 +47,26 @@ default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'none'; con
 ## Download size
 
 `npm run measure` prints this table and the next one. What a visitor downloads depends on the
-compression the host uses.
+compression the host uses. The page's own script and styles add 0.13 MB with gzip.
 
 | Download | Raw MB | gzip MB | brotli MB |
 |---|---|---|---|
-| without pytest | 13.46 | 6.33 | 5.45 |
+| without pytest | 13.47 | 6.33 | 5.45 |
 | pytest only | 1.73 | 1.70 | 1.68 |
-| with pytest | 15.19 | 8.03 | 7.14 |
+| with pytest | 15.20 | 8.03 | 7.14 |
 
 ## Time
 
 Median of 3 on an Apple M1 Pro, served from the same machine, so without real download time. Each
-number includes one naive grading. Cold starts with an empty browser cache. Warm is a new worker on
-the same page. The last column is a whole hardened grading: three workers, one after another.
+number includes one naive grading of a wrong solution. Cold starts with an empty browser cache. Warm
+is a new worker on the same page. The last column is a whole hardened grading: three workers, one
+after another.
 
 | Browser | Cold | Warm | Cold, pytest | Warm, pytest | Hardened, warm |
 |---|---|---|---|---|---|
-| Chromium | 1.6 s | 1.1 s | 2.3 s | 1.9 s | 3.3 s |
-| Firefox | 1.8 s | 1.3 s | 2.8 s | 2.3 s | 3.9 s |
-| WebKit | 1.5 s | 1.0 s | 2.3 s | 1.6 s | 3.0 s |
+| Chromium | 1.6 s | 1.1 s | 2.2 s | 1.8 s | 3.3 s |
+| Firefox | 1.7 s | 1.3 s | 2.6 s | 2.1 s | 3.7 s |
+| WebKit | 1.6 s | 1.0 s | 2.1 s | 1.6 s | 2.9 s |
 
 ## Limits
 

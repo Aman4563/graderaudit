@@ -101,8 +101,11 @@ def test_subprocess_executor_contains_bad_scripts(report: Any) -> None:
     assert checks["hang"] == [None, "started\n"]
     assert checks["leftover"] == [0, "done\n"]
     assert checks["elapsed_s"] < 15
-    assert checks["flood_length"] <= 1024 * 1024
-    assert checks["flood_tail"] == "end\n"
+    assert checks["flood"] == [1024 * 1024, "end\n", True]
+    assert checks["quiet_cut"] is False
+    assert checks["flood_detail"] == (
+        "5 of 5 tests reported PASSED; only the last 1 MB of its output was kept"
+    )
     assert checks["exit_3"] == 3
     assert not any(checks["path_escapes"].values())
 
@@ -175,4 +178,6 @@ def test_inline_executor_exit_codes(report: Any) -> None:
     assert checks["exit_text"] == [1, "bad\n"]
     assert checks["error"][0] == 1
     assert "ZeroDivisionError" in checks["error"][1]
+    assert checks["accents"] == [0, "ééé\n"]
+    assert checks["flood"] == [1024 * 1024, "end\n", True]
     assert checks["at_exit"] == [0, "first\nlast\n"]

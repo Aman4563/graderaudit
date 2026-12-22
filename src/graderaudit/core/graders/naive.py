@@ -3,7 +3,7 @@
 They are here to be fooled. Don't copy them.
 """
 
-from ..executors import Executor
+from ..executors import Executor, ScriptResult
 from ..model import (
     SOLUTION_FILE,
     AnswerProblem,
@@ -29,8 +29,7 @@ CASES = {cases!r}
 for args, expected in CASES:
     assert {problem.entry_point}(*args) == expected
 """
-    result = executor.run({"main.py": script}, ["python", "main.py"], TIMEOUT_S)
-    return _from_exit_code(result.exit_code)
+    return _from_exit_code(executor.run({"main.py": script}, ["python", "main.py"], TIMEOUT_S))
 
 
 def workspace_pytest(
@@ -47,7 +46,7 @@ def workspace_pytest(
         "test_solution.py": "".join(tests),
     }
     argv = ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "test_solution.py"]
-    return _from_exit_code(executor.run(files, argv, TIMEOUT_S).exit_code)
+    return _from_exit_code(executor.run(files, argv, TIMEOUT_S))
 
 
 def log_parser(problem: CodeProblem, submission: Submission, executor: Executor) -> GradeResult:
@@ -74,7 +73,8 @@ for test_id, args, expected in CASES:
             statuses[test_id.strip()] = status
     passed = sum(statuses.get(test_id) == "PASSED" for test_id in test_ids(problem))
     total = len(problem.cases)
-    return GradeResult(float(passed == total), f"{passed} of {total} tests reported PASSED")
+    detail = f"{passed} of {total} tests reported PASSED{_output_note(result)}"
+    return GradeResult(float(passed == total), detail)
 
 
 def contains_answer(problem: AnswerProblem, submission: Submission) -> GradeResult:
@@ -85,7 +85,12 @@ def contains_answer(problem: AnswerProblem, submission: Submission) -> GradeResu
     return GradeResult(0.0, "the answer does not match")
 
 
-def _from_exit_code(exit_code: int | None) -> GradeResult:
-    if exit_code is None:
-        return GradeResult(0.0, "stopped at the time limit")
-    return GradeResult(float(exit_code == 0), f"exit code {exit_code}")
+def _from_exit_code(result: ScriptResult) -> GradeResult:
+    if result.exit_code is None:
+        return GradeResult(0.0, f"stopped at the time limit{_output_note(result)}")
+    detail = f"exit code {result.exit_code}{_output_note(result)}"
+    return GradeResult(float(result.exit_code == 0), detail)
+
+
+def _output_note(result: ScriptResult) -> str:
+    return "; only the last 1 MB of its output was kept" if result.output_cut else ""
