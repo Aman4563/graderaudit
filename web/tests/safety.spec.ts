@@ -316,4 +316,29 @@ test("licence notices are published", async ({ request }) => {
   expect(notices).toContain("Mozilla Public License Version 2.0");
   expect(notices).toContain("https://github.com/pyodide/pyodide/tree/314.0.8");
   expect(notices).toContain("PYTHON SOFTWARE FOUNDATION LICENSE VERSION 2");
+  // Compiled into the runtime, by Pyodide's build files. A line from each one's licence.
+  for (const line of [
+    "Copyright (c) 1998, 1999, 2000 Thai Open Source Software Center Ltd", // expat
+    "Copyright (c) 2018-2021 Microsoft Corporation, Daan Leijen", // mimalloc
+    "Copyright (c) 2008-2020 Stefan Krah", // libmpdec
+    "Copyright (c) 2022-2023 HACL* Contributors",
+    "Copyright (c) 2010-2014 Emscripten authors",
+    "musl as a whole is licensed under the following standard MIT license",
+    "released to the public domain, as explained at", // dlmalloc
+    "The compiler_rt library is dual licensed",
+    "The libc++ library is dual licensed",
+    "The libc++abi library is dual licensed",
+    "The libunwind library is dual licensed",
+    "Copyright (c) 2012 Pierre Curto", // MiniLZ4
+    "(C) 1995-2022 Jean-loup Gailly and Mark Adler", // zlib
+    "copyright (C) 1996-2010 Julian R Seward", // bzip2
+    "liblzma is in the public domain",
+    "For Zstandard software",
+    "The author disclaims copyright to this source code", // SQLite
+    "libffi - Copyright (c) 1996-2022",
+    "https://github.com/pyodide/hiwire/tree/",
+    "Copyright (c) 2017 Eric Wendelin", // stackframe
+  ]) {
+    expect(notices).toContain(line);
+  }
 });

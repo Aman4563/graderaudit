@@ -44,12 +44,13 @@ async function vendorRuntime(lock) {
 
 async function notices(lock) {
   const parts = [
-    "This site serves the software below. Pyodide and Python are unmodified; the packages from npm\n" +
-      "are bundled into the page's script. The pytest packages (.whl files) each contain their own\n" +
-      "licence.\n",
+    "This site serves the software below. The Pyodide files are unmodified: they are the ones that\n" +
+      "Pyodide's release has. They contain Python, with Pyodide's patches, and the libraries listed\n" +
+      "after it. The packages from npm are bundled into the page's script. The pytest packages (.whl\n" +
+      "files) each contain their own licence.\n",
   ];
-  for (const { name, license, source, text, sha256: expected } of lock.notices) {
-    const body = (await download(text, expected)).toString();
+  for (const { name, license, source, text, sha256: expected, from, to } of lock.notices) {
+    const body = excerpt((await download(text, expected)).toString(), from, to);
     parts.push(`${name}\nLicence: ${license}\nSource code: ${source}\n\n${body.trim()}\n`);
   }
   const { packages } = JSON.parse(await readFile(join(WEB, "package-lock.json"), "utf8"));
@@ -61,6 +62,15 @@ async function notices(lock) {
     parts.push(`${name} ${version}\nLicence: ${license}\nSource code: ${source}\n\n${body.trim()}\n`);
   }
   return parts.join(`\n${"=".repeat(80)}\n\n`);
+}
+
+/** The part of a source file that holds its licence, comment markers removed. */
+function excerpt(text, from, to) {
+  if (!from) return text;
+  const start = text.indexOf(from);
+  const end = text.indexOf(to, start);
+  if (start < 0 || end < 0) throw new Error(`no licence between "${from}" and "${to}"`);
+  return text.slice(start, end + to.length).replace(/^ \* ?/gm, "");
 }
 
 /** A zip without compression or timestamps, so the same sources always give the same bytes. */

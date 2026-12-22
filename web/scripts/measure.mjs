@@ -1,4 +1,4 @@
-// Prints the numbers in docs/spike-browser.md. Run "npm run vendor" and "npm run build" first.
+// Prints the numbers in docs/browser-playground.md. Run "npm run vendor" and "npm run build" first.
 import { readFile, readdir } from "node:fs/promises";
 import { cpus } from "node:os";
 import { join } from "node:path";

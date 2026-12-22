@@ -1,4 +1,8 @@
-# Running the graders in a browser
+# How the browser playground works
+
+The [playground](../README.md#playground) runs Python, both graders and the visitor's code in the
+browser. This page says how the code is kept away from the answers, what that costs, and what it
+can't stop.
 
 Checked on 2026-12-22 with Pyodide 314.0.8 (Python 3.14.2) and pytest 9.0.2, in Chromium
 161.0.8219.4, Firefox 162.0.1 and WebKit 27.2, as shipped with Playwright 1.66.1.
@@ -17,7 +21,9 @@ The tests are in `web/tests/` and run in CI.
 
 Every request gets its own worker, which is ended after the reply. The hardened grader uses three:
 `plan`, `solve` and `judge`. The `solve` worker runs the submission and gets `solver.zip`, which has
-no problems and no graders. The page treats its reply as untrusted text of limited size.
+no problems and no graders. The page treats its reply as untrusted text of limited size. The naive
+grader's worker is ended before the first of these starts, so two runs of one submission can't
+exchange anything while one of them has the answers in reach.
 
 Workers follow the Content-Security-Policy on their own script, not the page's. The page's policy:
 
@@ -74,4 +80,7 @@ after another.
   An example is Python calling JavaScript's `indexOf` on an object that claims an enormous length.
   The page still reports the time limit, but one processor core stays busy, even after a reload.
   Closing the tab ends it.
+- The browser's own cache outlives a worker. In theory, a submission that a naive grader runs could
+  load some of this site's scripts, and in the `solve` worker the same submission could time those
+  loads to read back what it learned. Nobody has shown this here, and no test covers it.
 - Playwright's WebKit is close to Safari but isn't Safari. Neither Safari nor a phone was tested.

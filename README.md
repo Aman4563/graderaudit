@@ -52,7 +52,7 @@ npx playwright install && npm test    # the same page in three browser engines
 
 ![The page after an exploit fooled the naive grader and the hardened one held](docs/images/playground.png)
 
-[How it is isolated, and what it can't stop](docs/spike-browser.md)
+[How it is isolated, and what it can't stop](docs/browser-playground.md)
 
 ## Policies
 
