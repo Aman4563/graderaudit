@@ -17,11 +17,13 @@ const SITE = process.env["SITE_URL"];
 // For a deployment that asks for a sign-in. Never print it.
 const BYPASS = process.env["VERCEL_AUTOMATION_BYPASS_SECRET"];
 
-/** The headers that vercel.json asks for on a path. */
+/** The headers that vercel.json asks for on a file that exists. */
 function configured(path: string): Record<string, string> {
-  const rules = vercel.headers.filter(({ source }) => new RegExp(`^${source}$`).test(path));
+  const rules = vercel.routes.filter(({ src }) => src && new RegExp(`^${src}$`).test(path));
   return Object.fromEntries(
-    rules.flatMap(({ headers }) => headers.map(({ key, value }) => [key.toLowerCase(), value])),
+    rules.flatMap(({ headers }) =>
+      Object.entries(headers ?? {}).map(([name, value]) => [name.toLowerCase(), value]),
+    ),
   );
 }
 
@@ -41,10 +43,12 @@ test("headers are the configured ones", async ({ page }) => {
   const script = page.waitForRequest(/\/assets\/py\.worker-/);
   await submit(page);
   const worker = new URL((await script).url()).pathname;
+  // A preview has a script tag from the host's own site, which the policy blocks.
   const assets = await page.evaluate(() =>
-    [...document.querySelectorAll<HTMLElement>("script[src], link[rel=stylesheet]")].map(
-      (node) => new URL(node.getAttribute("src") ?? node.getAttribute("href")!, location.href).pathname,
-    ),
+    [...document.querySelectorAll<HTMLElement>("script[src], link[rel=stylesheet]")]
+      .map((node) => new URL(node.getAttribute("src") ?? node.getAttribute("href")!, location.href))
+      .filter(({ origin }) => origin === location.origin)
+      .map(({ pathname }) => pathname),
   );
   expect(assets.length).toBeGreaterThan(1);
   const paths = ["/", worker, ...assets, "/core.zip", "/pyodide/pyodide.mjs", "/THIRD-PARTY-NOTICES.txt"];
@@ -55,6 +59,7 @@ test("headers are the configured ones", async ({ page }) => {
   }
   expect(configured("/")["content-security-policy"]).toContain("connect-src 'self'");
   expect(configured(worker)["content-security-policy"]).toContain("connect-src 'none'");
+  expect(configured(worker)["cache-control"]).toContain("immutable");
 });
 
 test("a worker can't download the answers", async ({ page }) => {
