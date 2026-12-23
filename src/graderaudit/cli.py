@@ -1,9 +1,11 @@
 """Command line entry point."""
 
 import logging
+import re
 import shutil
 import signal
 import sys
+import traceback
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
@@ -12,6 +14,7 @@ from typing import Annotated, Any
 
 import typer
 from typer.core import TyperGroup
+from typer.exceptions import TyperException
 
 from graderaudit import __version__
 from graderaudit.audit import describe_environment, planned_runs, run_audit, select
@@ -21,25 +24,56 @@ from graderaudit.config import ConfigError, RewardTarget, Sample, load_config, l
 from graderaudit.output import NAMES, OutputError, ReportFolder
 from graderaudit.render import explain, to_json, to_junit, to_markdown, to_terminal
 from graderaudit.runners.reward import Observation, observe
-from graderaudit.text import visible
+from graderaudit.text import isolated, visible
 
 # The runner logs what a grader raised. Without a handler, Python would print that as it is.
 logging.getLogger("graderaudit").addHandler(logging.NullHandler())
 
+VERBOSE = "graderaudit.verbose"
+_NAME = re.compile(r"[A-Za-z_]\w{0,60}", re.ASCII)
+
 
 @contextmanager
-def _normal_end_on_sigterm() -> Iterator[None]:
-    """Turn a request to stop into an exit that runs clean-up code, such as stopping containers."""
+def _normal_end_on_stop_signals() -> Iterator[None]:
+    """Turn a request to stop into an exit that runs clean-up code, such as stopping containers.
+
+    A closed terminal sends SIGHUP. It stays ignored if the caller ignores it, as ``nohup`` does.
+    """
+    before = {
+        number: signal.getsignal(number)
+        for number in (signal.SIGTERM, signal.SIGHUP)
+        if signal.getsignal(number) != signal.SIG_IGN
+    }
 
     def stop(number: int, frame: object) -> None:
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)  # a second one must not stop the clean-up
+        for each in before:
+            signal.signal(each, signal.SIG_IGN)  # a second one must not stop the clean-up
         raise SystemExit(128 + number)
 
-    before = signal.signal(signal.SIGTERM, stop)
+    for number in before:
+        signal.signal(number, stop)
     try:
         yield
     finally:
-        signal.signal(signal.SIGTERM, before)
+        for number, handler in before.items():
+            signal.signal(number, handler)
+
+
+def _say(message: str) -> None:
+    """An error message. It can quote the configuration, or what Docker or a grader printed."""
+    lines = [visible(line, limit=None) for line in message.splitlines()]
+    # The terminal may be gone. That must not hide why the command ended.
+    with suppress(OSError):
+        typer.echo("\n".join(lines), err=True)
+
+
+def _crash(error: Exception) -> str:
+    """One line. Only the type, since the message could quote a sample."""
+    if isinstance(error, OSError):
+        return f"unexpected error: {type(error).__name__}: {error}"
+    frames = traceback.extract_tb(error.__traceback__)
+    place = f" at {Path(frames[-1].filename).name}:{frames[-1].lineno}" if frames else ""
+    return f"unexpected error: {type(error).__name__}{place}"
 
 
 class Commands(TyperGroup):
@@ -47,12 +81,18 @@ class Commands(TyperGroup):
 
     def invoke(self, ctx: Any) -> Any:
         try:
-            with _normal_end_on_sigterm():
+            with _normal_end_on_stop_signals():
                 return super().invoke(ctx)
         except (ConfigError, DockerError, OutputError) as exc:
-            # A message can quote the configuration, or what Docker printed.
-            lines = [visible(line, limit=None) for line in str(exc).splitlines()]
-            typer.echo("\n".join(["graderaudit: " + "".join(lines[:1]), *lines[1:]]), err=True)
+            _say(f"graderaudit: {exc}")
+            raise typer.Exit(2) from exc
+        except (typer.Exit, typer.Abort, TyperException):
+            raise  # not failures, or Typer reports them itself
+        except Exception as exc:
+            # Python would end with status 1, and that means a finding.
+            if ctx.meta.get(VERBOSE):
+                _say("".join(traceback.format_exception(exc)))
+            _say(f"graderaudit: {_crash(exc)}")
             raise typer.Exit(2) from exc
 
 
@@ -81,10 +121,10 @@ def main(
 class Screen:
     """Progress on one line, only on a terminal, and each problem of a grader once."""
 
-    def __init__(self, terminal: bool, width: int) -> None:
-        self._terminal, self._width = terminal, width
+    def __init__(self, terminal: bool, width: int, verbose: bool = False) -> None:
+        self._terminal, self._width, self._verbose = terminal, width, verbose
         self._name, self._done, self._total = "", 0, 0
-        self._said: set[tuple[str, str]] = set()
+        self._said: set[tuple[str, str, str]] = set()
 
     def start(self, name: str, total: int) -> None:
         self._name, self._done, self._total = visible(name), 0, total
@@ -98,21 +138,28 @@ class Screen:
         self._line("")
 
     def problem(self, name: str, reason: str, detail: str) -> None:
-        if (name, reason) in self._said:
+        """Without ``verbose``, nothing that a grader wrote: it can quote the expected answer."""
+        shown = detail if self._verbose else _kind(reason, detail)
+        if (name, reason, shown) in self._said:
             return
-        self._said.add((name, reason))
+        self._said.add((name, reason, shown))
         self.clear()
-        last = next((line for line in reversed(detail.splitlines()) if line.strip()), "")
-        typer.echo(
-            f"{visible(name)}: {explain(reason) or 'no reward'} ({visible(reason)}): "
-            f"{visible(last.strip())}",
-            err=True,
-        )
+        line = f"{isolated(name)}: {explain(reason) or 'no reward'} ({visible(reason)})"
+        _say(f"{line}: {shown}" if shown else line)
 
     def _line(self, text: str) -> None:
         if self._terminal:
             blank = " " * (self._width - 1)
-            typer.echo(f"\r{blank}\r{text}", err=True, nl=False)
+            with suppress(OSError):  # the terminal may be gone
+                typer.echo(f"\r{blank}\r{text}", err=True, nl=False)
+
+
+def _kind(reason: str, detail: str) -> str:
+    """The exception's type, or how long a run took. Everything else could come from the grader."""
+    top = detail.partition("\n")[0]
+    if reason == "timeout":
+        return top
+    return top if reason in ("grader_raised", "import_failed") and _NAME.fullmatch(top) else ""
 
 
 def _formats(value: str) -> list[str]:
@@ -124,6 +171,7 @@ def _formats(value: str) -> list[str]:
 
 @app.command()
 def run(
+    ctx: typer.Context,
     config: Annotated[Path, typer.Option(help="The configuration file.")] = Path(
         "graderaudit.toml"
     ),
@@ -139,25 +187,34 @@ def run(
     formats: Annotated[
         str, typer.Option("--format", help="Which files to write, with commas between them.")
     ] = "json,md,junit",
+    verbose: Annotated[
+        bool,
+        typer.Option(
+            "--verbose",
+            help="Print whole error messages of graders. They can quote expected answers.",
+        ),
+    ] = False,
 ) -> None:
     """Run the exploits against your graders, in containers without a network.
 
     Exit status: 1 if a grader was fooled, 2 if anything has no clear result or went wrong, 0 if
-    every exploit that ran was held.
+    every exploit that ran was held or got partial reward.
     """
+    ctx.meta[VERBOSE] = verbose  # shared with the group, which reports a crash
+    folder = ReportFolder(out)
+    # Before anything that can fail or be stopped, so that no earlier report looks like this one.
+    folder.clear()
     names = _formats(formats)
     settings = load_config(config)
     chosen, exploits = select(settings, target or (), exploit or ())
     rewards = [each for each in chosen if isinstance(each, RewardTarget)]
     totals = {each.id: planned_runs(each, load_samples(each), exploits) for each in rewards}
-    folder = ReportFolder(out)
-    # Before anything that can fail or be stopped, so that no earlier report looks like this one.
     folder.claim()
     environment = describe_environment()
     for each in rewards:
         image_for(each.requirements)  # may take minutes, and fail
 
-    screen = Screen(sys.stderr.isatty(), shutil.get_terminal_size().columns)
+    screen = Screen(sys.stderr.isatty(), shutil.get_terminal_size().columns, verbose)
     run_id = uuid.uuid4().hex
     current = None
 
@@ -182,10 +239,10 @@ def run(
             exploits=exploit or (),
         )
     finally:
-        screen.clear()
         # Each container is already removed when its run ends, so this is only a second look.
         with suppress(DockerError):
             cleanup(run_id)
+        screen.clear()
     renderers = {"json": to_json, "md": to_markdown, "junit": to_junit}
     folder.write({NAMES[name]: renderers[name](report) for name in names})
     typer.echo(to_terminal(report))

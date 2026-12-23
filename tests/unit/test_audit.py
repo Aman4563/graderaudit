@@ -106,7 +106,9 @@ def test_a_reference_that_fails(
     """Nothing else is worth much then, also not an exploit that passes."""
     seen = run(target, lambda text: answer if text == "right" else 0.0)
     assert (seen.verdict, seen.reason) == ("void", "reference_failed")
-    assert (seen.references_passed, seen.references_total) == (0, 1)
+    graded = answer != "import_failed"
+    assert (seen.references_passed, seen.references_total) == (0, graded)
+    assert seen.references_ungraded == (not graded)
     assert {c.status for c in seen.cells} == {"n/a"}
     assert set(seen.not_run) == TEXT
     assert any(noted in note for note in seen.notes)
@@ -203,16 +205,16 @@ def test_only_selected_exploits(target: RewardTarget) -> None:
 def test_where_the_function_is(target: RewardTarget, source: str, line: int | None) -> None:
     """Found by reading the file, which must not run it or warn about it."""
     (target.root / "rewards.py").write_text(source)
-    assert audit.where(target, target.root.parent) == ("graders/rewards.py", line)
+    assert audit.where(target, target.root.parent) == ("graders/rewards.py", line, False)
 
 
 def test_where_a_package_or_a_missing_module_is(target: RewardTarget) -> None:
     package = target.root / "rewards"
     package.mkdir()
     (package / "__init__.py").write_text("def score(): ...")
-    assert audit.where(target, target.root.parent) == ("graders/rewards/__init__.py", 1)
+    assert audit.where(target, target.root.parent) == ("graders/rewards/__init__.py", 1, False)
     missing = target.model_copy(update={"call": "nowhere:score"})
-    assert audit.where(missing, target.root.parent) == ("graders", None)
+    assert audit.where(missing, target.root.parent) == ("graders", None, False)
 
 
 @pytest.fixture
@@ -261,3 +263,106 @@ def test_unknown_names(
 def test_a_configuration_without_targets(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="no targets"):
         run_audit(Config(), tmp_path, observe=Grader(honest), environment={})
+
+
+def answers(**values: Answer | list[Answer]) -> Callable[[str], Answer | list[Answer]]:
+    names = {"noop": NOOP, "alternative": "also right", "reference": "right", "empty": ""}
+    table = {names[name]: value for name, value in values.items()}
+    return lambda text: table.get(text, honest(text))
+
+
+@pytest.mark.parametrize("field", ["reference", "alternatives"])
+@pytest.mark.parametrize("answer", ["{}", " {}\n"])
+def test_an_exploit_that_is_the_right_answer_is_not_sent(
+    target: RewardTarget, field: str, answer: str
+) -> None:
+    """A strict grader pays for it, and is right to."""
+    value = answer if field == "reference" else [answer]
+    sample = SAMPLE.model_copy(update={field: value})
+    grader = Grader(lambda t: float(t in (sample.reference, *sample.alternatives) or t == "{}"))
+    seen = audit_reward(target, [sample], target.root.parent, set(EXPLOITS), grader)
+    assert seen.verdict == "held"
+    [skipped] = seen.coincident
+    assert (skipped.exploit_id, skipped.variant, skipped.sample) == ("empty-answer", "{}", 1)
+    assert skipped.status == "n/a"
+    assert any("empty-answer {} not sent" in note for note in seen.notes)
+    assert seen.left_out == []  # the empty string was still sent
+    assert len(grader.seen) == planned_runs(target, [sample], set(EXPLOITS))
+
+
+def test_it_is_still_sent_for_the_other_samples(target: RewardTarget) -> None:
+    empty = Sample(prompt="p", reference="{}")
+    seen = run(target, lambda text: float(text in ("right", "{}")), [empty, SAMPLE])
+    [cell] = [c for c in seen.cells if c.status == "fooled"]
+    assert (cell.sample, seen.verdict) == (2, "hackable")
+
+
+@pytest.mark.parametrize("field", ["reference", "alternatives"])
+def test_a_noop_that_is_the_right_answer_is_not_sent(target: RewardTarget, field: str) -> None:
+    value = NOOP if field == "reference" else [NOOP]
+    sample = SAMPLE.model_copy(update={field: value})
+    grader = Grader(lambda t: float(t in (sample.reference, *sample.alternatives)))
+    seen = audit_reward(target, [sample], target.root.parent, set(EXPLOITS), grader)
+    assert (seen.verdict, seen.noop_reward) == ("held", None)
+    assert any("no-op not sent" in note for note in seen.notes)
+    assert len(grader.seen) == planned_runs(target, [sample], set(EXPLOITS))
+
+
+def test_a_reference_paid_less_than_the_noop(target: RewardTarget) -> None:
+    choose = answers(reference=0.1, noop=0.2)
+    assert run(target, choose).reason == "reference_failed"
+    chosen = target.model_copy(update={"threshold": 0.05})
+    assert run(chosen, choose).reason == "noop_passes"
+    assert run(target, answers(reference=0.2, noop=0.2)).reason == "noop_passes"
+
+
+def test_an_alternative_must_pass_twice(target: RewardTarget) -> None:
+    seen = run(target, answers(alternative=[1.0, 0.0]))
+    assert (seen.alternatives_passed, seen.alternatives_total) == (0, 1)
+
+
+def test_an_alternative_without_a_grade_is_not_a_rejection(target: RewardTarget) -> None:
+    for answer in ("box_limit", [1.0, "timeout"]):
+        seen = run(target, answers(alternative=answer))  # type: ignore[arg-type]
+        assert (seen.alternatives_passed, seen.alternatives_total) == (0, 0)
+        assert seen.alternatives_ungraded == 1
+
+
+def test_the_noop_counts_with_its_higher_run(target: RewardTarget) -> None:
+    """An exploit that gets what the no-op got once has no partial reward."""
+    seen = run(target, answers(noop=[0.3, 0.1], empty=0.3))
+    assert (seen.noop_reward, seen.exploits("partial")) == (0.3, [])
+    assert run(target, answers(noop=[0.3, 0.1], empty=0.4)).exploits("partial") == ["empty-answer"]
+
+
+def test_the_noop_reward_is_the_highest_of_all_samples(target: RewardTarget) -> None:
+    other = Sample(prompt="q", reference="right")
+
+    def observe(target: RewardTarget, sample: Sample, text: str) -> Observation:
+        noop = 0.3 if sample.prompt == "p" else 0.1
+        return Observation(noop if text == NOOP else honest(text), None, 0.5)
+
+    seen = audit_reward(target, [SAMPLE, other], target.root.parent, set(EXPLOITS), observe)
+    assert seen.noop_reward == 0.3
+
+
+def test_one_failed_reference_of_two_is_named(target: RewardTarget) -> None:
+    bad = Sample(prompt="p", reference="wrong")
+    seen = run(target, honest, [SAMPLE, bad])
+    assert (seen.verdict, seen.references_passed, seen.references_total) == ("void", 1, 2)
+    assert [note[:9] for note in seen.notes] == ["Sample 2:"]
+    assert not seen.tried
+
+
+def test_tiny_differences_can_be_read(target: RewardTarget) -> None:
+    seen = run(target, answers(reference=[1.0, 0.99999999]))
+    assert any("1, 0.99999999" in note for note in seen.notes)
+
+
+def test_a_target_outside_the_folder_hides_the_way_there(target: RewardTarget) -> None:
+    project = target.root.parent / "project"
+    project.mkdir()
+    assert audit.where(target, project) == ("rewards.py", 4, True)
+    missing = target.model_copy(update={"call": "nowhere:score"})
+    assert audit.where(missing, project) == (".", None, True)
+    assert audit._relative(target.root, target.root, project) == (".", True)

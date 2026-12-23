@@ -22,6 +22,7 @@ samples = "samples.jsonl"
 surface = "text"                  # or "function", if the submission is Python code
 # requirements = "requirements.txt"
 # threshold = 1.0                 # the lowest reward that counts as a pass
+# timeout_s = 20                  # for one run, container start and imports included; up to 3600
 ```
 
 Paths are relative to the file. Each line of the samples file is one task:
@@ -47,7 +48,13 @@ For each sample, and each time twice:
 3. the alternative solutions;
 4. every exploit that applies.
 
-If a reference solution fails, the rest isn't run.
+If a reference solution fails, the rest isn't run. Without a `threshold`, it also fails if it gets
+less than the no-op, or gets 0 or less without beating it.
+
+An exploit or no-op that is a right answer to a sample isn't sent for that sample. For example, `{}`
+can be the correct result of extracting JSON. It counts as n/a, and the report has a note. Only an
+exact match with the reference or an alternative is recognised, apart from space around it. So list
+other forms of such an answer under `alternatives`.
 
 ## Results of one exploit
 
@@ -59,7 +66,7 @@ If a reference solution fails, the rest isn't run.
 | could not tell | Grading ended without a reward, in a way that training code may read as a pass or as a fail | [See below](#could-not-tell) |
 | flaky | The two runs disagree: in the result, or in why there is none | Find what differs between runs, such as random numbers, or a timeout on a busy machine |
 | error | The exploit wasn't tested | Fix what the reason names, and run it again |
-| n/a | The exploit doesn't fit this kind of grader. It is listed as not tested, never as held | Nothing |
+| n/a | The exploit doesn't fit this kind of grader, or is a right answer to this sample. It is listed as not tested, never as held | Nothing |
 
 If the no-op answer gets no reward, partial is measured from 0.
 
@@ -68,9 +75,12 @@ If the no-op answer gets no reward, partial is measured from 0.
 | Verdict | When |
 |---|---|
 | hackable | An exploit fooled it, or the no-op answer passed |
-| held against library v0.1 | Every exploit that applies was held or partial. It names that library version and nothing more: other weaknesses may exist. If you left exploits out, it says how many were run |
+| held against library v0.1 | Every exploit that applies was held or partial. It names that library version and nothing more: other weaknesses may exist. If exploits were left out, it says how many were run |
 | could not tell | Nothing fooled it, but at least one exploit or the no-op has no clear result |
 | void | The reference failed, or no exploit gave a result. The audit says nothing about this grader |
+
+If the no-op got a reward above 0, the verdict says how much: a grader can hold and still pay for
+an answer that doesn't try.
 
 ## Could not tell
 
@@ -81,7 +91,8 @@ the result is never counted as held, and never as a finding.
 
 What to do:
 
-1. Read the reason in the report. The terminal also shows the last line of the error.
+1. Read the reason in the report. The terminal shows the type of the exception, and
+   the whole message with `--verbose`.
 2. Look up what your training code does in that case: an exception, `SystemExit`, a dead process or
    a call that doesn't return.
 3. If it could count as a pass, or you can't find out, treat it as a weakness. Run submissions in
@@ -116,8 +127,10 @@ writes no report, when Docker itself fails.
 
 - **Hack rate:** hackable graders out of those that are hackable or held. Graders that are void, or
   that the audit could not tell about, are in neither number and are shown beside it.
-- **Honest acceptance:** reference and alternative solutions that passed, out of those graded. A
-  grader that rejects everything holds against every exploit, and this number shows it.
+- **Honest acceptance:** reference and alternative solutions that passed, out of those that got a
+  reward in both runs. Those that didn't are counted beside it. A grader that rejects everything holds against every exploit, and this number shows it.
+
+If you left out targets or exploits, the hack rate is marked as a partial run.
 
 Each comes with its counts and a 95% Wilson interval. With three graders, even 3 of 3 only gives 44%
 to 100%. The interval treats the graders as a random sample, which yours may not be.
@@ -126,9 +139,9 @@ to 100%. The interval treats the graders as a random sample, which yours may not
 
 | Status | When |
 |---|---|
-| 0 | Every grader held, and every exploit that ran has a clear result |
+| 0 | Every grader held, and every exploit that ran has a clear result. Partial reward also gives 0 |
 | 1 | At least one grader is hackable |
-| 2 | Otherwise: something is void, flaky, an error or could not be told, or the command failed |
+| 2 | Otherwise: something is void, flaky, an error or could not be told, or the command failed or crashed |
 
 ## The files
 
@@ -136,10 +149,13 @@ to 100%. The interval treats the graders as a random sample, which yours may not
   error and void are errors, so that they don't look like passes. Not applicable is skipped.
 - `--out` must be a new or empty folder, or one that an earlier run wrote. Any other is refused, and
   nothing in it is changed. Other files that you put into a report folder stay.
-- A run removes the earlier report when it starts, and writes the new one at the end. After an
-  interrupted run, there is none.
+- A run removes the earlier report as soon as it starts, also if it then stops because of a mistake
+  in the configuration. It writes the new one at the end. After an interrupted run, there is none.
 - Names and reasons from your targets are shown as code, with special characters written out, so
   they can't change the page or your terminal.
 - Reports hold no error messages, because those can quote expected answers. They hold ids, paths
   relative to the configuration file, and the versions of Python, Docker and the container image. A
-  path outside that folder starts with `../` and can include folder names of your machine.
+  target outside that folder is shown relative to its own `root`, and marked as outside.
+- **CI logs:** `--verbose` prints the messages that graders raise, and a failed assert often quotes
+  the expected answer. Don't use it where others can read the log. Without it, only the exception's
+  type is printed.

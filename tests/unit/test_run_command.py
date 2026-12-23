@@ -52,7 +52,9 @@ def grade(monkeypatch: pytest.MonkeyPatch, **answers: float | str | BaseExceptio
         if isinstance(answer, BaseException):
             raise answer
         if isinstance(answer, str):
-            return Observation(None, answer, 0.1, "Traceback\n  x\nValueError: \x1b[31mred\n")
+            return Observation(
+                None, answer, 0.1, "ValueError\nTraceback\n  x\nValueError: SECRET \x1b[31mred\n"
+            )
         return Observation(answer, None, 0.1)
 
     monkeypatch.setattr(cli, "observe", observe)
@@ -110,7 +112,7 @@ def test_an_unclear_result(folder: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     assert "mine: could not tell" in result.stdout
     # Said once, although it happened twice, and without the colour code of the grader's message.
     assert result.stderr.count("grader_raised") == 1
-    assert "ValueError: \\x1b[31mred" in result.stderr and "\x1b" not in result.stderr
+    assert result.stderr.endswith("(grader_raised): ValueError\n")
     out = folder / "graderaudit-report"
     for name in ("report.json", "report.md", "junit.xml"):
         assert "could not tell" in (out / name).read_text()
@@ -203,3 +205,82 @@ def test_an_error_message_cannot_hold_terminal_codes(folder: Path) -> None:
     result = run()
     assert result.exit_code == 2
     assert "\x1b" not in result.output and "\\x1b[2J" in result.stderr
+
+
+def test_whole_messages_only_when_asked(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    grade(monkeypatch, **{"sys.exit": "grader_raised"})
+    assert "SECRET" not in run().output
+    result = run("--verbose")
+    assert "ValueError: SECRET \\x1b[31mred" in result.stderr and "\x1b" not in result.stderr
+    out = folder / "graderaudit-report"
+    assert "SECRET" not in "".join(path.read_text() for path in out.iterdir())
+
+
+def test_only_a_plain_type_name_is_shown() -> None:
+    assert cli._kind("grader_raised", "KeyError\nx") == "KeyError"
+    assert cli._kind("grader_raised", "the answer is 84\nx") == ""
+    assert cli._kind("not_a_list", "Secret") == ""
+    assert cli._kind("timeout", "stopped after 21 s") == "stopped after 21 s"
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (OSError(28, "No space left"), "OSError: [Errno 28] No space left"),
+        (KeyError("SECRET"), "KeyError at test_run_command.py:"),
+        (RuntimeError("SECRET"), "RuntimeError at"),
+    ],
+)
+def test_a_crash_is_not_a_finding(
+    folder: Path, monkeypatch: pytest.MonkeyPatch, error: Exception, message: str
+) -> None:
+    grade(monkeypatch, AlwaysEqual=error)
+    result = run()
+    assert result.exit_code == 2
+    assert len(result.stderr.splitlines()) == 1
+    assert message in result.stderr and "SECRET" not in result.output
+    assert "Traceback" in run("--verbose").stderr
+
+
+def test_typers_own_errors_stay(folder: Path) -> None:
+    result = run("--nonsense")
+    assert result.exit_code == 2 and "unexpected error" not in result.output
+
+
+def test_an_early_mistake_also_removes_the_earlier_report(folder: Path) -> None:
+    for arguments in (["--format", "pdf"], ["--target", "zz"], []):
+        assert run().exit_code == 0
+        if not arguments:
+            (folder / "samples.jsonl").write_text("broken")
+        assert run(*arguments).exit_code == 2
+        assert not (folder / "graderaudit-report" / "report.json").exists()
+
+
+def test_the_folder_is_checked_before_docker_is_asked(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def docker() -> dict[str, str]:
+        assert (folder / "graderaudit-report" / ".graderaudit-report").exists()
+        raise DockerUnavailable("gone")
+
+    monkeypatch.setattr(cli, "describe_environment", docker)
+    assert run().exit_code == 2
+
+
+def test_containers_are_cleaned_up_at_the_end(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen, cleaned = [], []
+
+    def observe(
+        target: RewardTarget, sample: Sample, text: str, *, run_id: str | None = None
+    ) -> Observation:
+        seen.append(run_id)
+        if len(seen) == 9:
+            raise KeyboardInterrupt
+        return Observation(float(text == "right"), None, 0.1)
+
+    monkeypatch.setattr(cli, "observe", observe)
+    monkeypatch.setattr(cli, "cleanup", cleaned.append)
+    assert run().exit_code == 130
+    assert len(set(seen)) == 1 and cleaned == seen[:1]

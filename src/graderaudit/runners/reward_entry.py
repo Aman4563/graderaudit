@@ -277,7 +277,9 @@ def _length(value: Any) -> int | None:
 
 
 def _failure() -> str:
-    return traceback.format_exc(limit=-3)[-DETAIL_LIMIT:]
+    """The exception's type on a line of its own, and then the traceback, which may hold answers."""
+    kind = type(sys.exception()).__name__
+    return f"{kind}\n{traceback.format_exc(limit=-3)[-DETAIL_LIMIT:]}"
 
 
 if __name__ == "__main__":

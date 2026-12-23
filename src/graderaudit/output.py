@@ -36,10 +36,18 @@ class ReportFolder:
         return marker.read_bytes() == _MARK.encode()
 
     def claim(self) -> None:
-        """Mark the folder, and remove an earlier report so that it can't pass for the new one."""
+        """Create and mark the folder."""
         try:
             self.path.mkdir(parents=True, exist_ok=True)
             (self.path / MARKER).write_text(_MARK, encoding="utf-8")
+        except OSError as exc:
+            raise OutputError(f"--out: {exc}") from exc
+
+    def clear(self) -> None:
+        """Remove an earlier report, so that it can't pass for the new one."""
+        try:
+            if not self.path.is_dir():
+                return
             for name in NAMES.values():
                 (self.path / name).unlink(missing_ok=True)
                 (self.path / f"{name}{_PARTIAL}").unlink(missing_ok=True)

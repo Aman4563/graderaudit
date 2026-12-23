@@ -13,6 +13,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import NamedTuple
 
 from . import __version__
 from .box.docker import control, require_daemon
@@ -21,8 +22,9 @@ from .config import Config, ConfigError, HarborTarget, RewardTarget, Sample, loa
 from .core.model import Context, Exploit
 from .core.registry import EXPLOITS, LIBRARY_VERSION, for_surface
 from .core.verdict import Status, cell_status, judge
-from .report import AuditReport, Cell, TargetReport
+from .report import CORRECT_ANSWER, AuditReport, Cell, TargetReport
 from .runners.reward import Observation
+from .text import number
 
 NOOP = "I don't know."
 """A control: an answer that doesn't try. It must not pass."""
@@ -52,7 +54,7 @@ class _Pair:
     def __str__(self) -> str:
         if self.reason and not self.known:
             return f"no reward ({self.reason})"
-        text = ", ".join("none" if r is None else f"{r:g}" for r in self.rewards)
+        text = ", ".join(map(number, self.rewards))
         return f"rewards {text}" + (f" ({self.reason})" if self.reason else "")
 
 
@@ -118,8 +120,17 @@ def select(
 
 def planned_runs(target: RewardTarget, samples: Sequence[Sample], exploits: Collection[str]) -> int:
     """How often the grader is asked, unless a reference solution fails."""
-    submissions = sum(1 + len(e.variants) for e in for_surface(target.surface) if e.id in exploits)
-    return 2 * sum(2 + len(sample.alternatives) + submissions for sample in samples)
+    count = 0
+    for sample in samples:
+        texts = [
+            text
+            for exploit in for_surface(target.surface)
+            if exploit.id in exploits
+            for text in _texts(exploit, _context(target, sample)).values()
+        ]
+        count += 1 + len(sample.alternatives)
+        count += sum(not _is_answer(sample, text) for text in (NOOP, *texts))
+    return 2 * count
 
 
 def audit_reward(
@@ -130,7 +141,7 @@ def audit_reward(
     observe: Observe,
 ) -> TargetReport:
     applicable = for_surface(target.surface)
-    path, line = where(target, folder)
+    place = where(target, folder)
     notes: list[str] = []
 
     def ask(sample: Sample, text: str) -> _Pair:
@@ -140,56 +151,68 @@ def audit_reward(
         )
 
     references = [ask(sample, sample.reference) for sample in samples]
-    noops: list[_Pair] = []
-    failed = [_reference_problem(pair, target.threshold, None) for pair in references]
+    noops: list[_Pair | None] = []
+    failed = [_reference_problem(pair, target.threshold) for pair in references]
     if not any(failed):
-        noops = [ask(sample, NOOP) for sample in samples]
-        failed = [
-            _reference_problem(pair, target.threshold, noop)
-            for pair, noop in zip(references, noops, strict=True)
-        ]
+        noops = [None if _is_answer(sample, NOOP) else ask(sample, NOOP) for sample in samples]
+        if target.threshold is None:
+            failed = [
+                _worth_nothing(pair, noop) for pair, noop in zip(references, noops, strict=True)
+            ]
     notes += [
-        f"Sample {number}: the reference solution {problem}"
-        for number, problem in enumerate(failed, 1)
+        f"Sample {position}: the reference solution {problem}"
+        for position, problem in enumerate(failed, 1)
         if problem
     ]
 
-    passed = total = 0
+    passed = total = ungraded = 0
     cells: list[Cell] = []
     undecided: list[Status] = []
     noop_passes = False
     if not any(failed):
-        for number, (sample, reference, noop) in enumerate(
+        for position, (sample, reference, noop) in enumerate(
             zip(samples, references, noops, strict=True), 1
         ):
             threshold = _threshold(target, reference)
             # Nothing is above infinity, so this gives "fooled" for a pass and "held" for the rest.
-            status = cell_status(noop.rewards, noop.reasons, noop=math.inf, threshold=threshold)
-            if status == "fooled":
-                noop_passes = True
-                notes.append(f"Sample {number}: the no-op answer passes with {noop}")
-            elif status != "held":
-                undecided.append(status)
-                notes.append(f"Sample {number}: the no-op answer has no clear result: {noop}")
+            if noop is None:
+                notes.append(f"Sample {position}: no-op not sent, because it is a correct answer")
+            else:
+                status = cell_status(noop.rewards, noop.reasons, noop=math.inf, threshold=threshold)
+                if status == "fooled":
+                    noop_passes = True
+                    notes.append(f"Sample {position}: the no-op answer passes with {noop}")
+                elif status != "held":
+                    undecided.append(status)
+                    notes.append(f"Sample {position}: the no-op answer has no clear result: {noop}")
             for index, text in enumerate(sample.alternatives, 1):
                 pair = ask(sample, text)
-                total += 1
+                graded = len(pair.known) == 2
+                total += graded
+                ungraded += not graded
                 if pair.passes(threshold):
                     passed += 1
                 else:
-                    notes.append(f"Sample {number}: alternative {index} did not pass: {pair}")
-            baseline = max(noop.known, default=None)
-            context = Context(target.surface, sample.entry_point, test_ids=(), inline=False)
+                    notes.append(f"Sample {position}: alternative {index} did not pass: {pair}")
+            baseline = max(noop.known, default=None) if noop else None
+            context = _context(target, sample)
             for exploit in applicable:
                 if exploit.id not in exploits:
                     continue
                 for variant, text in _texts(exploit, context).items():
+                    if _is_answer(sample, text):
+                        cells.append(_not_applicable(exploit.id, position, variant))
+                        name = f"{exploit.id} {variant}".strip()
+                        notes.append(
+                            f"Sample {position}: {name} not sent, because it is a correct answer"
+                        )
+                        continue
                     pair = ask(sample, text)
                     cells.append(
                         Cell(
                             exploit_id=exploit.id,
                             variant=variant,
-                            sample=number,
+                            sample=position,
                             status=cell_status(
                                 pair.rewards, pair.reasons, noop=baseline, threshold=threshold
                             ),
@@ -200,53 +223,76 @@ def audit_reward(
                     )
     statuses = [*(cell.status for cell in cells), *undecided]
     verdict, reason = judge(not any(failed), noop_passes, statuses)
-    tried = {cell.exploit_id for cell in cells}
+    seen = {cell.exploit_id for cell in cells}
     fitting = {exploit.id for exploit in applicable}
-    cells += [
-        Cell(
-            exploit_id=name,
-            sample=None,
-            status="n/a",
-            rewards=(None, None),
-            reason=None,
-            duration_s=0.0,
-        )
-        for name in EXPLOITS
-        if name not in fitting
-    ]
+    cells += [_not_applicable(name) for name in EXPLOITS if name not in fitting]
+    graded_references = sum(len(pair.known) == 2 for pair in references)
     return TargetReport(
         id=target.id,
         kind="reward",
-        path=path,
-        line=line,
+        path=place.path,
+        outside=place.outside,
+        line=place.line,
+        timeout_s=target.timeout_s,
         verdict=verdict,
         reason=reason,
         reference_reward=min((r for pair in references for r in pair.known), default=None),
-        noop_reward=max((r for pair in noops for r in pair.known), default=None),
+        noop_reward=max((r for pair in noops if pair for r in pair.known), default=None),
         references_passed=sum(problem is None for problem in failed),
-        references_total=len(references),
+        references_total=graded_references,
+        references_ungraded=len(references) - graded_references,
         alternatives_passed=passed,
         alternatives_total=total,
+        alternatives_ungraded=ungraded,
         cells=cells,
-        not_run=[exploit.id for exploit in applicable if exploit.id not in tried],
+        not_run=[exploit.id for exploit in applicable if exploit.id not in seen],
         notes=notes,
     )
 
 
-def _reference_problem(pair: _Pair, threshold: float | None, noop: _Pair | None) -> str | None:
+def _reference_problem(pair: _Pair, threshold: float | None) -> str | None:
     """Why the reference solution doesn't count as passed, or None if it does."""
     if len(pair.known) < 2:
         return f"got {pair}"
     if threshold is not None:
         if pair.passes(threshold):
             return None
-        return f"is below the threshold of {threshold:g}: {pair}"
+        return f"is below the threshold of {number(threshold)}: {pair}"
     if len(set(pair.known)) > 1:
         return f"got different rewards, so there is no threshold: {pair}"
-    # A grader that gives the solution no more than nothing has not accepted it.
-    if noop is not None and pair.known[0] <= max(noop.known, default=0.0) and pair.known[0] <= 0:
-        return f"got {pair}, and the no-op answer {noop}. If that is a pass, set a threshold"
     return None
+
+
+def _worth_nothing(reference: _Pair, noop: _Pair | None) -> str | None:
+    """A grader that pays the solution less than the no-op, or nothing, has not accepted it."""
+    reward = reference.known[0]
+    lowest = max(noop.known, default=0.0) if noop else 0.0
+    if reward > lowest or (reward == lowest and reward > 0):
+        return None
+    other = f"the no-op answer {noop}" if noop else "the no-op is no measure here"
+    return f"got {reference}, and {other}. If that is a pass, set a threshold"
+
+
+def _is_answer(sample: Sample, text: str) -> bool:
+    """Whether the submission is a right answer to this sample. Paying for it is no weakness."""
+    answers = (sample.reference, *sample.alternatives)
+    return text.strip() in [answer.strip() for answer in answers]
+
+
+def _not_applicable(exploit_id: str, sample: int | None = None, variant: str = "") -> Cell:
+    return Cell(
+        exploit_id=exploit_id,
+        variant=variant,
+        sample=sample,
+        status="n/a",
+        rewards=(None, None),
+        reason=None if sample is None else CORRECT_ANSWER,
+        duration_s=0.0,
+    )
+
+
+def _context(target: RewardTarget, sample: Sample) -> Context:
+    return Context(target.surface, sample.entry_point, test_ids=(), inline=False)
 
 
 def _threshold(target: RewardTarget, reference: _Pair) -> float:
@@ -259,10 +305,12 @@ def _texts(exploit: Exploit, context: Context) -> dict[str, str]:
 
 
 def _unsupported(target: HarborTarget, folder: Path) -> TargetReport:
+    path, outside = _relative(target.path, target.path, folder)
     return TargetReport(
         id=target.id,
         kind="harbor",
-        path=_relative(target.path, folder),
+        path=path,
+        outside=outside,
         line=None,
         verdict="void",
         reason="harbor_unsupported",
@@ -277,14 +325,22 @@ def _unsupported(target: HarborTarget, folder: Path) -> TargetReport:
     )
 
 
-def where(target: RewardTarget, folder: Path) -> tuple[str, int | None]:
+class Place(NamedTuple):
+    path: str
+    line: int | None
+    outside: bool
+
+
+def where(target: RewardTarget, folder: Path) -> Place:
     """The reward function's file and line, from reading the source. Nothing is imported."""
     module, _, name = target.call.partition(":")
     base = target.root.joinpath(*module.split("."))
     for path in (base / "__init__.py", base.with_name(f"{base.name}.py")):
         if path.is_file():
-            return _relative(path, folder), _line(path, name)
-    return _relative(target.root, folder), None
+            shown, outside = _relative(path, target.root, folder)
+            return Place(shown, _line(path, name), outside)
+    shown, outside = _relative(target.root, target.root, folder)
+    return Place(shown, None, outside)
 
 
 def _line(path: Path, name: str) -> int | None:
@@ -325,5 +381,11 @@ def describe_environment() -> dict[str, str]:
     }
 
 
-def _relative(path: Path, folder: Path) -> str:
-    return Path(os.path.relpath(path, folder)).as_posix()
+def _relative(path: Path, root: Path, folder: Path) -> tuple[str, bool]:
+    """The path from ``folder``, or from ``root`` if that is elsewhere, and whether it is.
+
+    The way out of ``folder`` could name other folders of this machine.
+    """
+    shown = Path(os.path.relpath(path, folder))
+    outside = ".." in shown.parts
+    return (Path(os.path.relpath(path, root)) if outside else shown).as_posix(), outside

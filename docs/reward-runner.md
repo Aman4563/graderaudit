@@ -9,8 +9,8 @@ its answer can be trusted.
 - No network. Only the loopback interface is up, there are no routes, and connections fail.
 - User 1000, no capabilities, no new privileges, and a read-only file system except `/work`, `/tmp`
   and `/dev/shm`, which are in memory. Programs can be run from `/work`, but not from the other two.
-- At most 1 GB of memory, 1 CPU, 256 processes, 20 seconds and 1 MiB on each output stream. Passing
-  the time or output limit ends the container. The 20 seconds include starting the container and
+- At most 1 GB of memory, 1 CPU, 256 processes, 20 seconds (`timeout_s`) and 1 MiB on each output stream. Passing
+  the time or output limit ends the container. The time includes starting the container and
   importing your module, so a slow import leaves less time for grading.
 - A second time limit, 10 seconds longer, is kept inside the container. It ends the container if the
   command that started it was killed. Nothing the submission does can switch it off.

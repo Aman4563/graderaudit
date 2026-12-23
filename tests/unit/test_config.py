@@ -47,6 +47,9 @@ def test_paths_are_relative_to_the_config_file(tmp_path: Path) -> None:
         (TARGET + '[[ignore]]\ntarget = "m"\nexploit = "introspect"\nreason = "x"\n', "target"),
         (TARGET + TARGET, "id"),
         (TARGET + "threshold = nan\n", "threshold"),
+        (TARGET + "timeout_s = 0\n", "timeout_s"),
+        (TARGET + "timeout_s = 3600.5\n", "timeout_s"),
+        (TARGET + "timeout_s = nan\n", "timeout_s"),
         ('[[harbor]]\nid = "h"\npath = "."\nalternatives = ["../x.sh"]\n', "alternatives"),
         ("not toml", "graderaudit.toml"),
     ],
@@ -54,6 +57,12 @@ def test_paths_are_relative_to_the_config_file(tmp_path: Path) -> None:
 def test_config_errors_are_specific(tmp_path: Path, text: str, field: str) -> None:
     with pytest.raises(ConfigError, match=field):
         load_config(write(tmp_path, text))
+
+
+def test_time_limit(tmp_path: Path) -> None:
+    for line, seconds in (("", 20.0), ("timeout_s = 3600\n", 3600.0)):
+        [target] = load_config(write(tmp_path, TARGET + line)).reward
+        assert target.timeout_s == seconds
 
 
 def test_samples(tmp_path: Path) -> None:

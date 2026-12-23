@@ -7,7 +7,7 @@ Run known reward hacks against your RL environment's grader before you train on 
 
 ```sh
 # In a clone of this repository, with Docker running: three weak example graders.
-graderaudit run --config fixtures/reward/vulnerable.toml
+uv run graderaudit run --config fixtures/reward/vulnerable.toml
 ```
 
 It sends each grader its own reference solution, an answer that doesn't try, and the exploits that

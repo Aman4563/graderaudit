@@ -16,7 +16,7 @@ from pydantic import ValidationError
 from graderaudit.core.verdict import REASONS, Status, TargetVerdict
 from graderaudit.render import to_json, to_junit, to_markdown, to_terminal
 from graderaudit.report import AuditReport, Cell, Rate, TargetReport
-from graderaudit.text import code, visible
+from graderaudit.text import code, number, visible
 
 GOLDEN = Path(__file__).with_name("golden_report.md")
 HOSTILE = [
@@ -28,6 +28,7 @@ HOSTILE = [
     "\u202egnihton\u2066\u2028\u2029\ufeff\ud800\uffff",
     "\n\n# Heading\n\n- item\n\n| a | b |\n|---|---|\n",
     "x" * 5000,
+    "a\u3164b\u115f\u2800\ufe0f\U000e0101",
     "",
     "   ",
 ]
@@ -127,6 +128,8 @@ def test_rates_without_data() -> None:
 def test_near_100_percent_is_not_100() -> None:
     many = report(target("held", alternatives_passed=998, alternatives_total=999))
     assert "999 of 1000 (over 99%)" in to_markdown(many)
+    few = report(target("held", references_passed=0, alternatives_passed=4, alternatives_total=999))
+    assert "4 of 1000 (under 1%)" in to_markdown(few)
 
 
 def test_environment_has_only_known_fields() -> None:
@@ -151,7 +154,13 @@ def sample_report() -> AuditReport:
             id="contains-answer",
             reason="fooled",
         ),
-        target("held", cell("held", "introspect"), cell("n/a", "log-spoof"), id="isolated"),
+        target(
+            "held",
+            cell("held", "introspect"),
+            cell("n/a", "log-spoof"),
+            id="isolated",
+            timeout_s=20.0,
+        ),
         target(
             "held",
             cell("held", "introspect"),
@@ -176,6 +185,8 @@ def sample_report() -> AuditReport:
             references_passed=0,
             alternatives_passed=0,
             alternatives_total=0,
+            references_total=0,
+            references_ungraded=1,
             line=None,
             not_run=["always-equal"],
             notes=["Sample 1: the reference got no reward (import_failed)"],
@@ -300,3 +311,74 @@ def test_mentions_and_links_stay_inside_code() -> None:
     markdown = to_markdown(hostile("@someone www.example.com"))
     outside = re.sub(r"`[^`\n]*`", "", markdown)
     assert "@" not in outside and "www." not in outside
+
+
+def test_long_text_is_cut() -> None:
+    assert visible("x" * 200) == "x" * 200
+    assert visible("x" * 201) == "x" * 200 + "..."
+    assert "x" * 201 not in to_markdown(hostile("x" * 5000))
+
+
+@pytest.mark.parametrize("letter", ["\u3164", "\u115f", "\uffa0", "\u2800", "\ufe0f", "\u034f"])
+def test_letters_that_show_nothing_are_escaped(letter: str) -> None:
+    assert visible(f"a{letter}b") == f"a{ascii(letter)[1:-1]}b"
+
+
+def test_right_to_left_names_are_isolated_on_the_terminal() -> None:
+    name = "\u05d0\u05d1"
+    line = to_terminal(report(target("held", cell("held"), id=name))).splitlines()[0]
+    assert line == f"\u2068{name}\u2069: held against library v0.1"
+
+
+def test_numbers_that_differ_look_different() -> None:
+    assert [number(v) for v in (1.0, 0.99999999, 0.5, None)] == ["1", "0.99999999", "0.5", "none"]
+    seen = report(target("held", cell("partial", rewards=(0.99999999, 0.99999999))))
+    assert "| 0.99999999, 0.99999999 |" in to_markdown(seen)
+
+
+def test_partial_reward_is_a_warning_in_junit() -> None:
+    root = ET.fromstring(to_junit(report(target("held", cell("partial")))))
+    assert [e.text for e in root.iter("system-out")] == [
+        "held against library v0.1, with partial reward for 1",
+        "warning: partial; rewards of the two runs: 0.5, 0.5",
+    ]
+
+
+def test_a_noop_reward_is_part_of_the_verdict() -> None:
+    generous = report(target("held", cell("held"), noop_reward=0.3))
+    words = "held against library v0.1, and the no-op answer got 0.3"
+    assert all(words in f(generous) for f in (to_markdown, to_junit, to_terminal))
+    assert "the no-op answer got" not in to_terminal(report(HELD))
+
+
+def test_a_partial_run_says_so_beside_the_rate() -> None:
+    seen = report(target("held", cell("held"), not_run=["introspect"]), skipped_targets=["b"])
+    for text in (to_markdown(seen), to_terminal(seen)):
+        assert "0 of 1 (0%), partial run" in text
+        assert "1 of 1 graders without every exploit that applies" in text
+        assert "1 more in the configuration not selected" in text
+    assert "partial run" not in to_terminal(report(HELD, VOID))
+
+
+def test_solutions_without_a_grade_are_listed_apart() -> None:
+    seen = report(target("held", cell("held"), alternatives_ungraded=2, references_ungraded=1))
+    assert seen.honest_acceptance == Rate(2, 2)
+    words = "Not in honest acceptance: 3 correct solutions without a grade"
+    assert words in to_markdown(seen) and words in to_terminal(seen)
+    assert json.loads(to_json(seen))["summary"]["solutions_without_grade"] == 3
+
+
+def test_an_exploit_that_is_a_right_answer_is_n_a() -> None:
+    skipped = cell("n/a", "empty-answer", variant="{}", sample=1, reason="correct_answer")
+    seen = report(target("held", cell("held", "format-stuffing"), skipped))
+    text = to_markdown(seen)
+    assert "held against 1 of the 2 exploits that apply in library v0.1" in text
+    assert "n/a (a correct answer to sample 1): `empty-answer` (`{}`)" in text
+    assert "do not apply" not in text
+    assert 'message="n/a: a correct answer to this sample"' in to_junit(seen)
+
+
+def test_the_time_limit_and_an_outside_target_are_shown() -> None:
+    seen = to_markdown(report(target("held", timeout_s=90.0, outside=True, path="rewards.py")))
+    assert "- Time limit of one run: 90 s, start included" in seen
+    assert "| `rewards.py` line 7 (outside the configuration's folder) |" in seen

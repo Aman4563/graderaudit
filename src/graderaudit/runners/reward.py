@@ -7,7 +7,7 @@ import os
 import secrets
 import stat
 import uuid
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -15,7 +15,6 @@ from ..box.docker import BoxResult, require_daemon, run_box
 from ..box.images import image_for
 from ..config import ConfigError, RewardTarget, Sample
 
-TIMEOUT_S = 20.0
 ARGV = ("python", "-I", "/work/box/entry.py")
 ROOT_LIMIT = 64 * 1024 * 1024
 REASONS = frozenset(
@@ -74,7 +73,7 @@ def observe(
         files,
         ARGV,
         run_id=run_id or uuid.uuid4().hex,
-        timeout_s=TIMEOUT_S,
+        timeout_s=target.timeout_s,
         executable=_executable(target, files),
     )
     observation, detail = read_result(result, marker)
@@ -149,9 +148,19 @@ def _target_files(target: RewardTarget) -> Mapping[str, bytes]:
         withheld = {_identity(path) for path in target.withheld}
     except OSError as exc:
         raise ConfigError(f"{target.id}: a samples file can't be read: {exc}") from exc
+    try:
+        return _read_files(target, withheld)
+    except OSError as exc:
+        raise ConfigError(f"{target.id}: root: a file or folder can't be read: {exc}") from exc
+
+
+def _read_files(target: RewardTarget, withheld: Collection[tuple[int, int]]) -> dict[str, bytes]:
+    def stop(error: OSError) -> None:
+        raise error  # by default, a folder that can't be read is left out without a word
+
     files: dict[str, bytes] = {}
     size = 0
-    for folder, folders, names in os.walk(target.root):
+    for folder, folders, names in os.walk(target.root, onerror=stop):
         folders[:] = sorted(name for name in folders if name not in _SKIPPED_FOLDERS)
         for name in sorted(names):
             path = Path(folder) / name

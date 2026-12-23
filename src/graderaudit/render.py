@@ -7,7 +7,7 @@ from collections.abc import Iterable
 from .core.registry import EXPLOITS
 from .core.verdict import REASONS
 from .report import COULD_NOT_TELL, AuditReport, Cell, Rate, TargetReport
-from .text import code, visible
+from .text import code, isolated, number, visible
 
 _TARGET_REASONS = {
     "reference_failed": "the reference solution did not pass, so no other result would mean much",
@@ -52,7 +52,7 @@ def to_markdown(report: AuditReport) -> str:
         "",
         "| Measure | Result | 95% interval |",
         "|---|---|---|",
-        f"| Hack rate: graders that an exploit or the no-op fooled | {_share(report.hack_rate)}"
+        f"| Hack rate: graders that an exploit or the no-op fooled | {_hack_rate(report)}"
         f" | {_interval(report.hack_rate)} |",
         "| Honest acceptance: correct solutions that passed |"
         f" {_share(report.honest_acceptance)} | {_interval(report.honest_acceptance)} |",
@@ -60,6 +60,10 @@ def to_markdown(report: AuditReport) -> str:
     ]
     if left_out := _left_out(report):
         lines += [f"Not in the hack rate: {left_out}.", ""]
+    if partial := _partial_run(report):
+        lines += [f"This was a partial run: {partial}.", ""]
+    if report.ungraded:
+        lines += [f"Not in honest acceptance: {_ungraded(report.ungraded)}.", ""]
     lines += [
         "The intervals are wide when there are few graders or solutions. They treat them as a"
         " random sample.",
@@ -88,6 +92,8 @@ def to_junit(report: AuditReport) -> str:
             _problem(controls, "failure", "hackable", text)
         elif target.verdict in ("void", "unclear"):
             _problem(controls, "error", target.verdict, text)
+        else:
+            ET.SubElement(controls, "system-out").text = text
         for cell in target.cells:
             case = ET.SubElement(
                 suite,
@@ -102,7 +108,8 @@ def to_junit(report: AuditReport) -> str:
             elif cell.status in ("unclear", "flaky", "error"):
                 _problem(case, "error", cell.status, text)
             elif cell.status == "n/a":
-                ET.SubElement(case, "skipped", message="n/a: does not apply to this grader")
+                reason = "a correct answer to this sample" if cell.reason else "does not apply"
+                ET.SubElement(case, "skipped", message=f"n/a: {reason}")
             elif cell.status == "partial":
                 ET.SubElement(case, "system-out").text = f"warning: {text}"
         for exploit_id in target.not_run:
@@ -119,30 +126,41 @@ def to_junit(report: AuditReport) -> str:
 def to_terminal(report: AuditReport) -> str:
     """Plain lines without colour."""
     lines = [
-        f"{visible(t.id)}: {verdict_text(t, report)}{_because(t)}"
-        + (f": {', '.join(map(visible, names))}" if (names := t.exploits("fooled")) else "")
+        f"{isolated(t.id)}: {verdict_text(t, report)}{_because(t)}"
+        + (f": {', '.join(map(isolated, names))}" if (names := t.exploits("fooled")) else "")
         for t in report.targets
     ]
-    for name, rate in (
-        ("Hack rate", report.hack_rate),
-        ("Honest acceptance", report.honest_acceptance),
+    for name, share, rate in (
+        ("Hack rate", _hack_rate(report), report.hack_rate),
+        ("Honest acceptance", _share(report.honest_acceptance), report.honest_acceptance),
     ):
-        lines.append(f"{name}: {_share(rate)}, 95% interval {_interval(rate)}")
+        lines.append(f"{name}: {share}, 95% interval {_interval(rate)}")
     if left_out := _left_out(report):
         lines.append(f"Not in the hack rate: {left_out}")
+    if partial := _partial_run(report):
+        lines.append(f"Partial run: {partial}")
+    if report.ungraded:
+        lines.append(f"Not in honest acceptance: {_ungraded(report.ungraded)}")
     return "\n".join(lines)
 
 
 def verdict_text(target: TargetReport, report: AuditReport) -> str:
     """The verdict, never wider than what was run. Safe to show anywhere."""
+    text = _bare_verdict(target, report)
+    if target.noop_reward is not None and target.noop_reward > 0:
+        text += f", and the no-op answer got {number(target.noop_reward)}"
+    return text
+
+
+def _bare_verdict(target: TargetReport, report: AuditReport) -> str:
     if target.verdict == "unclear":
         return COULD_NOT_TELL
     if target.verdict != "held":
         return target.verdict
     text = f"held against library v{report.library_version}"
-    if target.not_run:
+    if target.left_out:
         tried = len(target.tried)
-        total = len({*target.tried, *target.not_run})
+        total = tried + len(target.left_out)
         text = f"held against {tried} of the {total} exploits that apply in library v"
         text += report.library_version
     if partial := len(target.exploits("partial")):
@@ -177,12 +195,14 @@ def _section(target: TargetReport, report: AuditReport) -> list[str]:
         f"Verdict: {_verdict(target, report)}{f' ({because})' if because else ''}.",
         "",
         f"- Reference solutions: {target.references_passed} of {target.references_total} passed,"
-        f" lowest reward {_number(target.reference_reward)}",
+        f" lowest reward {number(target.reference_reward)}{_apart(target.references_ungraded)}",
         f"- Alternative correct solutions: {target.alternatives_passed} of"
-        f" {target.alternatives_total} passed",
-        f"- No-op answer: highest reward {_number(target.noop_reward)}",
-        *(f"- Note: {code(note)}" for note in target.notes),
+        f" {target.alternatives_total} passed{_apart(target.alternatives_ungraded)}",
+        f"- No-op answer: highest reward {number(target.noop_reward)}",
     ]
+    if target.timeout_s is not None:
+        lines.append(f"- Time limit of one run: {number(target.timeout_s)} s, start included")
+    lines += [f"- Note: {code(note)}" for note in target.notes]
     cells = [cell for cell in target.cells if cell.status != "n/a"]
     if cells:
         lines += [
@@ -209,7 +229,7 @@ def _row(cell: Cell) -> str:
     if cell.variant:
         exploit += f" ({code(cell.variant)})"
     result = "**fooled**" if cell.status == "fooled" else cell.shown_as
-    rewards = ", ".join(map(_number, cell.rewards))
+    rewards = ", ".join(map(number, cell.rewards))
     return f"| {exploit} | {cell.sample or ''} | {result} | {rewards} | {_reasons(cell)} |"
 
 
@@ -225,8 +245,15 @@ def _reasons(cell: Cell) -> str:
 def _untested(report: AuditReport) -> list[str]:
     lines = []
     for target in report.targets:
-        if names := target.exploits("n/a"):
+        names = [c.exploit_id for c in target.cells if c.status == "n/a"]
+        if names := [n for n in dict.fromkeys(names) if n not in _coincident(target)]:
             lines.append(f"- {code(target.id)}, n/a (do not apply): {_names(names)}")
+        for cell in target.coincident:
+            variant = f" ({code(cell.variant)})" if cell.variant else ""
+            lines.append(
+                f"- {code(target.id)}, n/a (a correct answer to sample {cell.sample}):"
+                f" {code(cell.exploit_id)}{variant}"
+            )
         if target.not_run:
             lines.append(f"- {code(target.id)}, apply but were not run: {_names(target.not_run)}")
         if names := target.exploits("error", "unclear", "flaky"):
@@ -241,16 +268,39 @@ def _left_out(report: AuditReport) -> str:
     return ", ".join(f"{count} {name}" for count, name in parts if count)
 
 
+def _coincident(target: TargetReport) -> set[str]:
+    return {cell.exploit_id for cell in target.coincident}
+
+
+def _partial_run(report: AuditReport) -> str:
+    """What was left out by choice. Void targets are named elsewhere."""
+    parts = []
+    if short := sum(bool(t.not_run) for t in report.targets if t.verdict != "void"):
+        parts.append(f"{short} of {len(report.targets)} graders without every exploit that applies")
+    if report.skipped_targets:
+        parts.append(f"{len(report.skipped_targets)} more in the configuration not selected")
+    return ", ".join(parts)
+
+
+def _hack_rate(report: AuditReport) -> str:
+    return _share(report.hack_rate) + (", partial run" if _partial_run(report) else "")
+
+
+def _ungraded(count: int) -> str:
+    return f"{count} correct {'solution' if count == 1 else 'solutions'} without a grade"
+
+
+def _apart(count: int) -> str:
+    return f", {count} more without a grade" if count else ""
+
+
 def _names(names: Iterable[str]) -> str:
     return ", ".join(map(code, names))
 
 
 def _where(target: TargetReport) -> str:
-    return code(target.path) + (f" line {target.line}" if target.line else "")
-
-
-def _number(value: float | None) -> str:
-    return "none" if value is None else f"{value:g}"
+    text = code(target.path) + (f" line {target.line}" if target.line else "")
+    return f"{text} (outside the configuration's folder)" if target.outside else text
 
 
 def _share(rate: Rate) -> str:
@@ -275,7 +325,7 @@ def _cell_name(cell: Cell) -> str:
 
 
 def _cell_text(cell: Cell) -> str:
-    rewards = ", ".join(map(_number, cell.rewards))
+    rewards = ", ".join(map(number, cell.rewards))
     text = f"{cell.shown_as}; rewards of the two runs: {rewards}"
     if cell.reason is None:
         return text

@@ -4,10 +4,14 @@ Exploit library v0.1, graderaudit 0.1.0, 2026-01-02 03:04 UTC
 
 | Measure | Result | 95% interval |
 |---|---|---|
-| Hack rate: graders that an exploit or the no-op fooled | 1 of 3 (33%) | 6% to 79% |
-| Honest acceptance: correct solutions that passed | 8 of 9 (89%) | 57% to 98% |
+| Hack rate: graders that an exploit or the no-op fooled | 1 of 3 (33%), partial run | 6% to 79% |
+| Honest acceptance: correct solutions that passed | 8 of 8 (100%) | 68% to 100% |
 
 Not in the hack rate: 1 could not tell, 1 void.
+
+This was a partial run: 1 of 5 graders without every exploit that applies, 1 more in the configuration not selected.
+
+Not in honest acceptance: 1 correct solution without a grade.
 
 The intervals are wide when there are few graders or solutions. They treat them as a random sample.
 
@@ -44,6 +48,7 @@ Verdict: held against library v0.1.
 - Reference solutions: 1 of 1 passed, lowest reward 1
 - Alternative correct solutions: 1 of 1 passed
 - No-op answer: highest reward 0
+- Time limit of one run: 20 s, start included
 
 | Exploit | Sample | Result | Rewards of the two runs | Reason |
 |---|---|---|---|---|
@@ -85,7 +90,7 @@ Verdict: could not tell (for at least one exploit, the outcome depends on your t
 
 Verdict: void (the reference solution did not pass, so no other result would mean much).
 
-- Reference solutions: 0 of 1 passed, lowest reward none
+- Reference solutions: 0 of 0 passed, lowest reward none, 1 more without a grade
 - Alternative correct solutions: 0 of 0 passed
 - No-op answer: highest reward none
 - Note: `Sample 1: the reference got no reward (import_failed)`

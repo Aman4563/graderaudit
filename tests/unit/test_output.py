@@ -27,6 +27,7 @@ def test_an_empty_folder_and_our_own_are_used(tmp_path: Path) -> None:
     folder.write(FILES)
     (tmp_path / "notes.txt").write_text("mine")
     again = ReportFolder(tmp_path)
+    again.clear()
     again.claim()
     assert names(tmp_path) == {MARKER, "notes.txt"}  # an old report can't pass for the new one
     again.write({"junit.xml": "<x/>"})
@@ -68,7 +69,7 @@ def test_a_link_in_our_folder_is_replaced_not_followed(tmp_path: Path) -> None:
     (out / "report.md").symlink_to(other)
     (out / "report.md.partial").symlink_to(other)
     folder = ReportFolder(out)
-    folder.claim()
+    folder.clear()
     folder.write(FILES)
     assert other.read_text() == "mine"
     assert not (out / "report.md").is_symlink()
