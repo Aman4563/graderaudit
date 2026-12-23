@@ -28,6 +28,7 @@ from graderaudit.runners.harbor import (  # noqa: E402
 )
 from graderaudit.runners.harbor_stage import stage  # noqa: E402
 
+TASKS = sorted(path.parent for path in (ROOT / "fixtures" / "harbor").glob("*/task.toml"))
 RUNS = [
     HarborRun("reference", "oracle"),
     HarborRun("no-op", "nop"),
@@ -62,7 +63,7 @@ def main() -> None:
     )
     print("| Task | Reference | No-op | Late writer | Job | Median run: start, solution, grading |")
     print("|---|---|---|---|---|---|")
-    for task in sorted((ROOT / "fixtures" / "harbor").iterdir()):
+    for task in TASKS:
         with tempfile.TemporaryDirectory(dir=store) as folder:
             work, copy = Path(folder), new_name()
             staged = stage(task, work / "task" / copy)
@@ -81,7 +82,7 @@ def main() -> None:
         spent = ", ".join(f"{each:.1f} s" for each in times)
         print(f"| {task.name} | {' | '.join(scores)} | {took:.0f} s | {spent} |", flush=True)
     print("\n| Image | Size |\n|---|---|")
-    for task in sorted((ROOT / "fixtures" / "harbor").iterdir()):
+    for task in TASKS:
         for part in ("environment", "tests"):
             if (task / part / "Dockerfile").exists():
                 tag = f"graderaudit-measure:{task.name}-{part}"
