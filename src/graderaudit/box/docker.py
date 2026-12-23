@@ -108,19 +108,25 @@ def run_box(
         started = time.monotonic()
         try:
             process = subprocess.Popen(  # noqa: S603 - a fixed program, and no shell on this side
-                command, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+                command,
+                stdin=stdin,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                start_new_session=True,  # or Ctrl-C would end the client before ``_stop`` can work
             )
         except OSError as exc:
             raise _no_client(exc) from exc
         assert process.stdout and process.stderr  # noqa: S101 - narrows the types for mypy
         out, err = _Head(process.stdout), _Head(process.stderr)
-        timed_out = capped = False
+        timed_out = capped = was_created = False
         try:
             while process.poll() is None and not (timed_out or capped):
                 capped = out.over.is_set() or err.over.is_set()
                 timed_out = time.monotonic() - started > timeout_s
                 time.sleep(0.01)
         finally:
+            # Looked at now, because stopping a slow client may wait until the container exists.
+            was_created = created.exists() and bool(created.read_text())
             # Also on an interrupt. Ending the client alone would leave its container running.
             if process.poll() is None:
                 _stop(name, process)
@@ -130,7 +136,7 @@ def run_box(
         # A flood can end before the loop sees it.
         capped = capped or out.over.is_set() or err.over.is_set()
         stopped = timed_out or capped
-        if not created.exists() or not created.read_text():
+        if not was_created:
             require_daemon()
             detail = _tail(bytes(err.data)) or "no message"
             if timed_out:
@@ -207,11 +213,19 @@ class _Head:
 
 
 def _stop(name: str, process: subprocess.Popen[bytes]) -> None:
+    """Kill the container, and then the client if it doesn't end by itself.
+
+    Docker may still be creating the container. If the client ended now, Docker would finish that,
+    and nobody would start or remove the result. So the client lives until the container can be
+    killed.
+    """
+    deadline = time.monotonic() + CONTROL_TIMEOUT_S
     try:
-        killed = control("kill", name).returncode == 0
-        # The client ends once the container is removed. Without a container, it may never end.
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            process.wait(timeout=10 if killed else 1)
+        killed = False
+        while not killed and process.poll() is None and time.monotonic() < deadline:
+            killed = control("kill", name).returncode == 0
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                process.wait(timeout=10 if killed else 0.2)
     finally:
         process.kill()
         process.wait()
