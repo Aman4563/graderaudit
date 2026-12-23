@@ -3,7 +3,7 @@
 Run known reward hacks against your RL environment's grader before you train on it.
 
 > **Status:** early development. The command line tool audits reward functions written in Python.
-> Harbor tasks can't be audited yet.
+> For Harbor tasks it runs only the controls so far: the task's own solution, and doing nothing.
 
 ```sh
 # In a clone of this repository, with Docker running: three weak example graders.
@@ -24,6 +24,8 @@ which held against this version of the library, and where it could not tell.
   library v0.1. That covers the listed exploits, not every possible one.
 - **Reward function runner:** calls your own reward function on a submission, in a container without
   a network. [How it works, and what its results can't prove](docs/reward-runner.md)
+- **Harbor tasks:** run through Harbor 0.31.0 with the network off.
+  [What was measured, and what wasn't](docs/spike-harbor.md)
 - **Reports:** Markdown, JSON and JUnit, with the hack rate beside the share of correct solutions
   that passed.
 - **Fixture matrix:** CI runs each of the seven working exploits against both graders on Python
@@ -49,6 +51,7 @@ git config core.hooksPath .githooks   # secret scan before each commit; needs gi
 uv sync
 uv run pytest
 uv run pytest -m docker               # exploit matrix; needs Docker
+uv run --extra harbor pytest -m harbor  # real Harbor runs; needs Docker
 uv run ruff check . && uv run ruff format --check . && uv run mypy --strict src
 ```
 

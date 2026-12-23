@@ -35,16 +35,53 @@ Paths are relative to the file. Each line of the samples file is one task:
 other arguments of the reward function. A `function` target also needs `entry_point`, the name of
 the function to write.
 
-[How the container works](reward-runner.md) has more on what goes in. Harbor tasks can be listed
-under `[[harbor]]`, but can't be run yet: they are reported as void. `[[ignore]]` entries are read,
+[How the container works](reward-runner.md) has more on what goes in. `[[ignore]]` entries are read,
 but not applied.
+
+### Harbor tasks
+
+```toml
+[[harbor]]
+id = "my-task"
+path = "tasks/my-task"            # the folder with task.toml
+# alternatives = ["other.sh"]     # other correct solutions, in the task's solution folder
+# reward_key = "reward"           # which reward counts, if the grader writes several
+# threshold = 1.0
+# timeout_s = 1800                # the most that building, solving and grading may each take
+```
+
+This needs the optional `harbor` extra, which installs [Harbor](https://github.com/harbor-framework/harbor)
+0.31.0 (Apache-2.0):
+
+```sh
+uv tool install "graderaudit[harbor] @ git+https://github.com/Aman4563/graderaudit"
+```
+
+**Only the controls are run so far:** the task's own solution, a run that does nothing, and the
+alternatives. The library has no exploit yet that can run in a Harbor task. So a task is either
+hackable, because doing nothing passes, or void. It is never reported as held.
+
+The audit works on a copy. Your folder isn't changed, and nothing from it runs outside a container.
+In the copy, the network is turned off for the solution and for the grading, and the report names
+the task's own setting. If the solution then fails, the reason says that the missing network may be
+why. Building the image still has a network, and runs the task's Dockerfile, so audit only tasks
+whose build you would run anyway.
+
+Accepted are tasks with one step, on Linux, without a GPU, and with `solution/solve.sh`. Everything
+else is void with the reason: several steps, Windows, GPU or TPU, MCP servers, Docker Compose files,
+`.env` files next to a Dockerfile, links that leave the folder, variables of your machine, artifact
+paths that could be read in two ways or that lead into the log folder shared with your machine, and
+very large tasks.
+
+Harbor's logs stay in `.graderaudit/` in the current folder. They can hold what the grader printed,
+so don't publish them. [What was measured about Harbor](spike-harbor.md)
 
 ## What is run
 
 For each sample, and each time twice:
 
 1. the reference solution. Its reward is the threshold, unless the configuration sets one;
-2. the no-op answer `I don't know.`, which must not pass;
+2. the no-op answer `I don't know.`, which must not pass. For a Harbor task, it is a run that does nothing;
 3. the alternative solutions;
 4. every exploit that applies.
 
