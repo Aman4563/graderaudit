@@ -1,5 +1,6 @@
 """Docker's own failures. A stand-in ``docker`` script plays the client, so none is needed."""
 
+import signal
 import subprocess
 import time
 from pathlib import Path
@@ -113,6 +114,27 @@ def test_command_line_reports_without_a_traceback(client: Path, error: Exception
     assert isinstance(result.exception, SystemExit)
     assert ("samples" if error else "Docker is not installed") in result.output
     assert "Traceback" not in result.output
+
+
+def test_a_stop_request_ends_the_command_normally() -> None:
+    before = signal.getsignal(signal.SIGTERM)
+    app = typer.Typer(cls=Commands)
+    ended = []
+
+    @app.callback()
+    def main() -> None: ...
+
+    @app.command()
+    def audit() -> None:
+        try:
+            signal.raise_signal(signal.SIGTERM)
+        finally:
+            signal.raise_signal(signal.SIGTERM)  # a second request doesn't stop the clean-up
+            ended.append(True)
+
+    assert CliRunner().invoke(app, ["audit"]).exit_code == 143
+    assert ended == [True]
+    assert signal.getsignal(signal.SIGTERM) is before
 
 
 def test_control_calls_have_a_timeout(client: Path, monkeypatch: pytest.MonkeyPatch) -> None:

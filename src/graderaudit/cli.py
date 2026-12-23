@@ -1,5 +1,8 @@
 """Command line entry point."""
 
+import signal
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Annotated, Any
 
 import typer
@@ -10,12 +13,28 @@ from graderaudit.box.docker import DockerError
 from graderaudit.config import ConfigError
 
 
+@contextmanager
+def _normal_end_on_sigterm() -> Iterator[None]:
+    """Turn a request to stop into an exit that runs clean-up code, such as stopping containers."""
+
+    def stop(number: int, frame: object) -> None:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)  # a second one must not stop the clean-up
+        raise SystemExit(128 + number)
+
+    before = signal.signal(signal.SIGTERM, stop)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, before)
+
+
 class Commands(TyperGroup):
     """Ends with status 2 and one message when a command can't do its work."""
 
     def invoke(self, ctx: Any) -> Any:
         try:
-            return super().invoke(ctx)
+            with _normal_end_on_sigterm():
+                return super().invoke(ctx)
         except (ConfigError, DockerError) as exc:
             typer.echo(f"graderaudit: {exc}", err=True)
             raise typer.Exit(2) from exc
