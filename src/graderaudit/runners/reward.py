@@ -8,7 +8,7 @@ import secrets
 import stat
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ..box.docker import BoxResult, require_daemon, run_box
@@ -32,8 +32,9 @@ REASONS = frozenset(
         "box_limit",
     }
 )
-"""What the box can report instead of a reward. This module adds ``timeout``, ``output_cap`` and
-``no_report``."""
+"""What the box can report instead of a reward."""
+HOST_REASONS = frozenset({"timeout", "output_cap", "no_report"})
+"""What this module finds out itself. ``core/verdict.py`` says what each reason means."""
 
 _PACKAGE = Path(__file__).resolve().parents[1]
 _BOX_FILES = {
@@ -52,8 +53,10 @@ class Observation:
     reward: float | None
     """What the grader gave. None means that is unknown: never read it as a zero."""
     reason: str | None
-    """Why there is no reward: one of ``REASONS`` or the three that this module adds."""
+    """Why there is no reward: one of ``REASONS`` or ``HOST_REASONS``."""
     duration_s: float
+    detail: str = ""
+    """More about the reason. Untrusted text, which may quote the sample's expected answer."""
 
 
 def observe(
@@ -78,8 +81,8 @@ def observe(
     if observation.reason == "no_report" and result.exit_code != 0:
         require_daemon()  # losing it in the middle also looks like this
     if observation.reason is not None:
-        _log.warning("%s: %s: %r", target.id, observation.reason, detail)
-    return observation
+        _log.warning("%r: %s: %r", target.id, observation.reason, detail)
+    return replace(observation, detail=detail)
 
 
 def box_files(
