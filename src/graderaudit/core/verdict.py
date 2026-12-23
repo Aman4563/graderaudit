@@ -43,7 +43,8 @@ REASONS: Mapping[str, Reason] = MappingProxyType(
         "timeout": Reason(
             "unclear",
             "grading was stopped at the time limit",
-            "Training code may wait forever, or have a limit of its own and score it either way",
+            "Training code may wait forever, or have a limit of its own and score it either way."
+            " A busy machine can also cause this",
         ),
         "output_cap": Reason(
             "error",

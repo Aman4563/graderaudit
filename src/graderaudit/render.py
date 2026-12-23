@@ -28,7 +28,7 @@ _ADVICE = {
     "unclear": "Look up what your training code does when grading ends like this. If it could count"
     " as a pass, or you don't know, make the grader return its lowest reward instead.",
     "flaky": "Two runs of the same submission disagreed. Find out what differs between them, such"
-    " as random numbers or time, then run the audit again.",
+    " as random numbers, or a timeout on a busy machine. Then run the audit again.",
     "error": "The exploit was not tested. Fix what the reason names, then run the audit again.",
 }
 _LIMITS = (

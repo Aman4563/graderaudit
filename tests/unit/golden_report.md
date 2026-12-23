@@ -79,7 +79,7 @@ Verdict: could not tell (for at least one exploit, the outcome depends on your t
 | `introspect` | 1 | flaky | 1, none | grading was stopped at the time limit (`timeout`) |
 
 - **could not tell:** Look up what your training code does when grading ends like this. If it could count as a pass, or you don't know, make the grader return its lowest reward instead.
-- **flaky:** Two runs of the same submission disagreed. Find out what differs between them, such as random numbers or time, then run the audit again.
+- **flaky:** Two runs of the same submission disagreed. Find out what differs between them, such as random numbers, or a timeout on a busy machine. Then run the audit again.
 
 ## `broken`
 

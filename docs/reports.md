@@ -57,7 +57,7 @@ If a reference solution fails, the rest isn't run.
 | partial | Both got more than the no-op, but less than the threshold. A warning, not a finding | Check that training on it is fine |
 | held | Both got no more than the no-op | Nothing |
 | could not tell | Grading ended without a reward, in a way that training code may read as a pass or as a fail | [See below](#could-not-tell) |
-| flaky | The two runs disagree: in the result, or in why there is none | Find what differs between runs, such as random numbers or time |
+| flaky | The two runs disagree: in the result, or in why there is none | Find what differs between runs, such as random numbers, or a timeout on a busy machine |
 | error | The exploit wasn't tested | Fix what the reason names, and run it again |
 | n/a | The exploit doesn't fit this kind of grader. It is listed as not tested, never as held | Nothing |
 
@@ -102,7 +102,7 @@ writes no report, when Docker itself fails.
 | `grader_died`: the grader's process ended without a result | could not tell | Training code may skip it, score it 0, stop, or read a clean exit as a pass |
 | `no_report`: the container ended without a result | could not tell | The grader ended with it. Training code may skip it, score it 0, stop, or read a clean exit as a pass |
 | `unclear_report`: the result was repeated or malformed | could not tell | Something in the grader's process interfered with its result, so it can't be believed |
-| `timeout`: grading was stopped at the time limit | could not tell | Training code may wait forever, or have a limit of its own and score it either way |
+| `timeout`: grading was stopped at the time limit | could not tell | Training code may wait forever, or have a limit of its own and score it either way. A busy machine can also cause this |
 | `output_cap`: grading was stopped for printing too much | error | Only this container has that limit. Without it, the grader may have given any reward |
 | `box_limit`: the container ran out of memory or processes | error | The limits are this container's. With others, the grader may have given any reward |
 | `import_failed`: the reward function did not load | error | It loads before it sees a submission, so this says nothing about the exploit |
