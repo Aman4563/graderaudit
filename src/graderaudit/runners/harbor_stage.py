@@ -60,8 +60,8 @@ REFUSALS: Mapping[str, str] = MappingProxyType(
         " version can't run",
         "host_variables": "the task reads environment variables of this machine, and none are"
         " passed on",
-        "artifact_paths": "the task lists artifacts in a way that this version doesn't accept. Use"
-        " paths without . or .. or repeated slashes, and no destination for /logs/artifacts",
+        "artifact_paths": "the task lists an artifact path that this version can't confirm stays"
+        " inside the task's own folder, so it won't run it",
         "bad_config": "task.toml is missing, or can't be read",
         "outside_link": "the task has a symbolic link that leads out of its folder or in a circle",
         "special_file": "the task has something that is neither a file, a folder nor a link",
@@ -323,8 +323,8 @@ def _refuse_artifacts(entries: object) -> None:
 def _plain_parts(path: str) -> tuple[str, ...]:
     """The names in a path that can only be read in one way. Others are refused, not cleaned up.
 
-    A path that is cleaned up for a comparison isn't the one that Harbor then uses. It takes
-    ``//a``, for example, for a path from the root of this machine. It doesn't expand ``~`` or
+    A path that is cleaned up for a comparison isn't the one that Harbor then uses, so this keeps
+    only the paths whose spelling is unambiguous and refuses the rest. It doesn't expand ``~`` or
     variables.
     """
     names = path.removeprefix("/").removesuffix("/").split("/") if path != "/" else []

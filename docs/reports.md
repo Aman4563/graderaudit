@@ -70,7 +70,7 @@ whose build you would run anyway.
 Accepted are tasks with one step, on Linux, without a GPU, and with `solution/solve.sh`. Everything
 else is void with the reason: several steps, Windows, GPU or TPU, MCP servers, Docker Compose files,
 `.env` files next to a Dockerfile, links that leave the folder, variables of your machine, artifact
-paths that could be read in two ways or that lead into the log folder shared with your machine, and
+paths this version can't confirm stay inside the task's own folder, and
 very large tasks.
 
 Harbor's logs stay in `.graderaudit/` in the current folder. They can hold what the grader printed,

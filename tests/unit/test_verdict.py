@@ -155,3 +155,42 @@ def test_wilson_contains_the_rate(counts: tuple[int, int]) -> None:
 def test_wilson_refuses_impossible_counts(k: int, n: int) -> None:
     with pytest.raises(ValueError, match="out of"):
         wilson(k, n)
+
+
+# Harbor can fail while grading (the outcome is unknown: "could not tell") or before a
+# submission is ever graded (the result says nothing about it). The first group must stay
+# "unclear" and the second "error": a flip either way would turn "could not tell" into a
+# believed result, or discard a real one. Pinned here so neither drifts silently.
+_GRADING_UNCLEAR = (
+    "VerifierTimeoutError",
+    "RewardFileNotFoundError",
+    "RewardFileEmptyError",
+    "VerifierOutputParseError",
+    "AddTestsDirError",
+    "DownloadVerifierDirError",
+    "grading_failed",
+)
+_NOT_GRADED_ERROR = (
+    "AgentTimeoutError",
+    "ScriptNotFinishedError",
+    "NetworkOpenError",
+    "NetworkUnknownError",
+    "EnvironmentStartTimeoutError",
+    "HealthcheckError",
+    "AgentSetupTimeoutError",
+    "CancelledError",
+    "harbor_failed",
+    "no_result",
+    "harbor_timeout",
+    "logs_limit",
+)
+
+
+@pytest.mark.parametrize("reason", _GRADING_UNCLEAR)
+def test_grading_phase_failures_are_unclear(reason: str) -> None:
+    assert REASONS[reason].status == "unclear"
+
+
+@pytest.mark.parametrize("reason", _NOT_GRADED_ERROR)
+def test_failures_before_grading_are_errors(reason: str) -> None:
+    assert REASONS[reason].status == "error"
