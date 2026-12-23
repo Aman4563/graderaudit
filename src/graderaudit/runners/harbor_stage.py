@@ -1,0 +1,305 @@
+"""Copies a Harbor task, turns its network off, and refuses what can't be audited.
+
+The task is untrusted. It is only read here, never run, and its own folder is never changed.
+"""
+
+import copy
+import os
+import re
+import shutil
+import stat
+import tomllib
+from collections.abc import Iterator, Mapping, MutableMapping
+from dataclasses import dataclass
+from pathlib import Path
+from types import MappingProxyType
+from typing import Any, Literal
+
+import tomlkit
+from tomlkit.exceptions import TOMLKitError
+
+SIZE_LIMIT = 1024**3
+COUNT_LIMIT = 20_000
+SOLUTION = "solution/solve.sh"
+OFF = "no-network"
+_CHUNK = 1024 * 1024
+_COMPOSE = {"docker-compose.yaml", "docker-compose.yml", "compose.yaml", "compose.yml"}
+_MODES = ("public", "allowlist", OFF)
+_NETWORK_KEYS = ("network_mode", "allowed_hosts", "allow_internet")
+# How Harbor recognises a variable of the host. It has to match all of the value.
+TEMPLATE = re.compile(r"\$\{([^}:]+)(?::-(.*))?\}")
+
+PASSED_ON = (
+    "PATH",
+    "HOME",
+    "TMPDIR",
+    "LANG",
+    "XDG_CACHE_HOME",
+    "XDG_RUNTIME_DIR",
+    "SSH_AUTH_SOCK",
+    "DOCKER_HOST",
+    "DOCKER_CONTEXT",
+    "DOCKER_CONFIG",
+    "DOCKER_CERT_PATH",
+    "DOCKER_TLS_VERIFY",
+)
+"""The only variables of this machine that Harbor gets. A task must not read them either."""
+
+REFUSALS: Mapping[str, str] = MappingProxyType(
+    {
+        "steps": "the task has several steps, which this version can't run",
+        "windows": "the task needs Windows containers, which this version can't run",
+        "gpu": "the task asks for a GPU or TPU, which this version can't give it",
+        "mcp_servers": "the task needs MCP servers, which this version can't run",
+        "compose_file": "the task has a Docker Compose file, which could give a container access to"
+        " this machine",
+        "env_file": "the task has a .env file that would change how Docker Compose runs",
+        "no_solution": "the task has no solution/solve.sh, so there is nothing to measure against",
+        "prior_context": "the task continues an earlier conversation (trajectory.json), which this"
+        " version can't run",
+        "host_variables": "the task reads environment variables of this machine, and none are"
+        " passed on",
+        "bad_config": "task.toml is missing, or can't be read",
+        "outside_link": "the task has a symbolic link that leads out of its folder or in a circle",
+        "special_file": "the task has something that is neither a file, a folder nor a link",
+        "odd_name": "the task has a file name with control characters or broken Unicode",
+        "too_large": f"the task has more than {SIZE_LIMIT // 1024**3} GiB or {COUNT_LIMIT:,} files",
+    }
+)
+"""Why a task isn't run. None of these says anything about its grader."""
+
+
+class Unsupported(Exception):
+    """The task can't be audited. ``reason`` is a key of ``REFUSALS``."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+@dataclass(frozen=True)
+class Staged:
+    dir: Path
+    original_network: str
+    """What the task asks for, before it was turned off."""
+    mode: Literal["shared", "separate"]
+    """Whether grading happens in the container that the solution ran in, or in a new one."""
+
+
+def stage(task_dir: Path, dest: Path) -> Staged:
+    """Copy the task to ``dest``, a new folder, without a network for the solution or the grading.
+
+    Raises ``Unsupported``, and then ``dest`` doesn't exist.
+    """
+    source = task_dir.resolve()
+    if dest.resolve().is_relative_to(source):
+        raise ValueError(f"the copy can't be inside the task: {dest}")
+    dest.mkdir(parents=True)
+    try:
+        _copy(source, dest)
+        # Everything below looks at the copy, so a change to the source can't slip through.
+        for path in _files(dest):
+            if path.name.casefold() in _COMPOSE:
+                raise Unsupported("compose_file")
+        for folder in ("environment", "tests"):
+            if any(name.casefold() == ".env" for name in _names(dest / folder)):
+                raise Unsupported("env_file")
+        if not (dest / SOLUTION).is_file():
+            raise Unsupported("no_solution")
+        if (dest / "trajectory.json").exists():
+            raise Unsupported("prior_context")
+        network, mode = _rewrite(dest / "task.toml")
+    except BaseException:
+        shutil.rmtree(dest, ignore_errors=True)
+        raise
+    return Staged(dest, network, mode)
+
+
+def _copy(source: Path, dest: Path) -> None:
+    left, count = SIZE_LIMIT, 0
+    links: list[tuple[Path, str]] = []
+    folders = [Path()]
+    while folders:
+        folder = folders.pop()
+        with os.scandir(source / folder) as entries:
+            found = sorted(entries, key=lambda entry: entry.name)
+        for entry in found:
+            count += 1
+            if count > COUNT_LIMIT:
+                raise Unsupported("too_large")
+            if not entry.name.isprintable():  # also false for broken Unicode
+                raise Unsupported("odd_name")
+            place = folder / entry.name
+            if entry.is_symlink():
+                links.append((dest / place, os.readlink(entry.path)))
+            elif entry.is_dir(follow_symlinks=False):
+                _new(lambda place=place: (dest / place).mkdir())
+                folders.append(place)
+            elif entry.is_file(follow_symlinks=False):
+                left = _copy_file(source / place, dest / place, left)
+            else:
+                raise Unsupported("special_file")
+    # At the end, so that nothing is ever written through one.
+    for path, target in links:
+        _new(lambda path=path, target=target: path.symlink_to(target))
+    root = dest.resolve()
+    for path, target in links:
+        try:
+            inside = path.resolve(strict=False).is_relative_to(root)
+            looping = path.is_symlink() and _loops(path)
+        except (OSError, RuntimeError):
+            inside, looping = False, True
+        if os.path.isabs(target) or not inside or looping:
+            raise Unsupported("outside_link")
+
+
+def _new(create: Any) -> None:
+    try:
+        create()
+    except FileExistsError as exc:  # two names that this file system takes for one
+        raise Unsupported("odd_name") from exc
+
+
+def _loops(path: Path) -> bool:
+    try:
+        path.stat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    # A folder that contains the link would be walked without end.
+    return path.is_dir() and path.parent.resolve().is_relative_to(path.resolve())
+
+
+def _copy_file(source: Path, dest: Path, left: int) -> int:
+    """Returns how many bytes may still be copied."""
+    # Without following a link or waiting for a pipe that took the file's place just now.
+    number = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(number, "rb") as reader:
+        found = os.fstat(reader.fileno())
+        if not stat.S_ISREG(found.st_mode):
+            raise Unsupported("special_file")
+        if found.st_size > left:
+            raise Unsupported("too_large")
+        try:
+            writer = dest.open("xb")
+        except FileExistsError as exc:
+            raise Unsupported("odd_name") from exc
+        with writer:
+            while chunk := reader.read(_CHUNK):
+                left -= len(chunk)
+                if left < 0:
+                    raise Unsupported("too_large")
+                writer.write(chunk)
+        dest.chmod(stat.S_IMODE(found.st_mode) & 0o777 | 0o600)
+    return left
+
+
+def _files(root: Path) -> Iterator[Path]:
+    for folder, folders, names in os.walk(root):
+        yield from (Path(folder) / name for name in (*folders, *names))
+
+
+def _names(folder: Path) -> list[str]:
+    return os.listdir(folder) if folder.is_dir() else []
+
+
+def _rewrite(path: Path) -> tuple[str, Literal["shared", "separate"]]:
+    try:
+        text = path.read_text(encoding="utf-8")
+        before = tomllib.loads(text)
+        document = tomlkit.parse(text)
+    except (OSError, ValueError, TOMLKitError, RecursionError) as exc:
+        raise Unsupported("bad_config") from exc
+    tables = [_table(before, "agent"), _table(before, "verifier"), _table(before, "environment")]
+    agent, verifier, environment = tables
+    own = _table(verifier, "environment")
+    _refuse(before, environment, own, verifier)
+    mode = _mode(verifier)
+    network = _network(agent, verifier, environment, own if "environment" in verifier else None)
+    after = copy.deepcopy(before)
+    try:
+        _turn_off(after)
+        _turn_off(document)
+        changed = tomlkit.dumps(document)
+        # The library that keeps the comments must not have changed anything else.
+        same = tomllib.loads(changed) == after
+    except (ValueError, TypeError, KeyError, TOMLKitError) as exc:
+        raise Unsupported("bad_config") from exc
+    if not same:
+        raise Unsupported("bad_config")
+    path.write_text(changed, encoding="utf-8")
+    return network, mode
+
+
+def _turn_off(config: MutableMapping[str, Any]) -> None:
+    config.setdefault("environment", {})
+    verifier = config.get("verifier", {})
+    baselines = [config["environment"]]
+    if "environment" in verifier:
+        baselines.append(verifier["environment"])
+    for table in (*baselines, config.get("agent", {}), verifier):
+        for key in _NETWORK_KEYS:
+            if key in table:
+                del table[key]
+    for table in baselines:
+        table["network_mode"] = OFF
+
+
+def _table(parent: Mapping[str, Any], name: str) -> dict[str, Any]:
+    found = parent.get(name, {})
+    if not isinstance(found, dict):
+        raise Unsupported("bad_config")
+    return found
+
+
+def _refuse(
+    config: Mapping[str, Any],
+    environment: Mapping[str, Any],
+    own: Mapping[str, Any],
+    verifier: Mapping[str, Any],
+) -> None:
+    if config.get("steps"):
+        raise Unsupported("steps")
+    for table in (environment, own):
+        if str(table.get("os", "linux")).lower() != "linux":
+            raise Unsupported("windows")
+        if table.get("gpus") or table.get("gpu_types") or table.get("tpu"):
+            raise Unsupported("gpu")
+        if table.get("mcp_servers"):
+            raise Unsupported("mcp_servers")
+    for table in (environment, own, verifier, _table(config, "solution")):
+        for value in _table(table, "env").values():
+            found = TEMPLATE.fullmatch(value) if isinstance(value, str) else None
+            if found and (found[2] is None or found[1] in PASSED_ON):
+                raise Unsupported("host_variables")
+
+
+def _mode(verifier: Mapping[str, Any]) -> Literal["shared", "separate"]:
+    default = "separate" if "environment" in verifier else "shared"
+    match verifier.get("environment_mode", default):
+        case "shared":
+            return "shared"
+        case "separate":
+            return "separate"
+    raise Unsupported("bad_config")
+
+
+def _network(
+    agent: Mapping[str, Any],
+    verifier: Mapping[str, Any],
+    environment: Mapping[str, Any],
+    own: Mapping[str, Any] | None,
+) -> str:
+    """Read like Harbor does: a phase without a setting has that of its container."""
+
+    def baseline(table: Mapping[str, Any]) -> object:
+        if "network_mode" not in table and "allowed_hosts" not in table:
+            return OFF if table.get("allow_internet") is False else "public"
+        return table.get("network_mode", "public")
+
+    solving = agent.get("network_mode", baseline(environment))
+    grading = verifier.get("network_mode", baseline(environment if own is None else own))
+    if solving not in _MODES or grading not in _MODES:
+        raise Unsupported("bad_config")
+    return str(solving) if solving == grading else f"{solving}, and {grading} for grading"

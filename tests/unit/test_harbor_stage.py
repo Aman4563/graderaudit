@@ -1,0 +1,259 @@
+"""Copying a task that nobody has vetted. Nothing here runs anything from it."""
+
+import os
+import socket
+import tempfile
+import tomllib
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from graderaudit.runners import harbor_stage
+from graderaudit.runners.harbor_stage import REFUSALS, Unsupported, stage
+
+PUBLIC = """\
+# who wrote this
+schema_version = "1.4"
+artifacts = ["/app/a.txt"]  # kept
+
+[agent]
+timeout_sec = 60.0
+network_mode = "allowlist"  # goes away
+allowed_hosts = ["example.com"]
+
+[verifier]
+network_mode = "public"
+timeout_sec = 30.0
+
+[verifier.env]
+WORDS = "a b"
+
+[verifier.environment]
+network_mode = "public"
+cpus = 2
+
+[environment]
+network_mode = "allowlist"
+allowed_hosts = [
+  "pypi.org",
+]
+allow_internet = true
+memory_mb = 512  # kept too
+
+[metadata]
+"odd key" = "ünïcode"
+"""
+
+
+@pytest.fixture
+def task(tmp_path: Path) -> Path:
+    folder = tmp_path / "a task"
+    for name, text in {
+        "task.toml": "[environment]\n",
+        "instruction.md": "Do it.\n",
+        "environment/Dockerfile": "FROM scratch\n",
+        "solution/solve.sh": "#!/bin/bash\ntrue\n",
+        "tests/test.sh": "#!/bin/bash\ntrue\n",
+    }.items():
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text(text)
+    (folder / "tests/test.sh").chmod(0o755)
+    return folder
+
+
+def snapshot(folder: Path) -> dict[str, tuple[int, int, bytes]]:
+    return {
+        path.relative_to(folder).as_posix(): (
+            path.lstat().st_mode,
+            path.lstat().st_mtime_ns,
+            path.read_bytes() if path.is_file() else b"",
+        )
+        for path in folder.rglob("*")
+    }
+
+
+def staged_config(task: Path, tmp_path: Path) -> str:
+    return (stage(task, tmp_path / "copy").dir / "task.toml").read_text()
+
+
+def test_stage_forces_no_network(task: Path, tmp_path: Path) -> None:
+    (task / "task.toml").write_text(PUBLIC)
+    before = snapshot(task)
+    result = stage(task, tmp_path / "copy")
+    text = (result.dir / "task.toml").read_text()
+    data = tomllib.loads(text)
+    assert data["environment"] == {"network_mode": "no-network", "memory_mb": 512}
+    assert data["verifier"]["environment"] == {"network_mode": "no-network", "cpus": 2}
+    assert data["agent"] == {"timeout_sec": 60.0}
+    assert data["verifier"]["timeout_sec"] == 30.0
+    assert "network_mode" not in data["verifier"]
+    assert "allowed_hosts" not in text and "allow_internet" not in text
+    for kept in ("# who wrote this", "# kept", "# kept too", 'WORDS = "a b"', '"odd key"'):
+        assert kept in text
+    assert data["metadata"] == {"odd key": "ünïcode"}
+    assert result.mode == "separate"
+    assert result.original_network == "allowlist, and public for grading"
+    assert snapshot(task) == before
+    copied = snapshot(result.dir)
+    assert {name: entry[2] for name, entry in copied.items() if name != "task.toml"} == {
+        name: entry[2] for name, entry in before.items() if name != "task.toml"
+    }
+    assert os.access(result.dir / "tests/test.sh", os.X_OK)
+
+
+@pytest.mark.parametrize(
+    ("config", "network", "mode"),
+    [
+        ("", "public", "shared"),
+        ("[environment]\ncpus = 1", "public", "shared"),
+        ("environment = { cpus = 1 }", "public", "shared"),
+        ("environment.cpus = 1", "public", "shared"),
+        ('[environment]\nnetwork_mode = "no-network"', "no-network", "shared"),
+        ("[environment]\nallow_internet = false", "no-network", "shared"),
+        ("[environment]\nallow_internet = true", "public", "shared"),
+        ('[verifier]\nenvironment_mode = "separate"', "public", "separate"),
+        ("[verifier.environment]\ncpus = 1", "public", "separate"),
+        (
+            '[environment]\nnetwork_mode = "no-network"\n[verifier.environment]\ncpus = 1',
+            "no-network, and public for grading",
+            "separate",
+        ),
+        (
+            '[agent]\nnetwork_mode = "no-network"',
+            "no-network, and public for grading",
+            "shared",
+        ),
+    ],
+)
+def test_every_way_to_write_it(
+    task: Path, tmp_path: Path, config: str, network: str, mode: str
+) -> None:
+    (task / "task.toml").write_text(config)
+    result = stage(task, tmp_path / "copy")
+    data = tomllib.loads((result.dir / "task.toml").read_text())
+    assert (result.original_network, result.mode) == (network, mode)
+    assert data["environment"]["network_mode"] == "no-network"
+    assert "network_mode" not in {**data.get("agent", {}), **data.get("verifier", {})}
+    if "environment" in data.get("verifier", {}):
+        assert data["verifier"]["environment"]["network_mode"] == "no-network"
+
+
+def config(text: str) -> Callable[[Path], object]:
+    return lambda task: (task / "task.toml").write_text(text)
+
+
+def add(name: str, text: str = "x") -> Callable[[Path], object]:
+    def write(task: Path) -> None:
+        (task / name).parent.mkdir(parents=True, exist_ok=True)
+        (task / name).write_text(text)
+
+    return write
+
+
+def link(name: str, target: str) -> Callable[[Path], object]:
+    return lambda task: (task / name).symlink_to(target)
+
+
+REFUSED: list[tuple[str, Callable[[Path], object]]] = [
+    ("steps", config('[[steps]]\nname = "one"')),
+    ("windows", config('[environment]\nos = "Windows"')),
+    ("windows", config('[verifier.environment]\nos = "windows"')),
+    ("gpu", config("[environment]\ngpus = 1")),
+    ("gpu", config('[environment]\ngpu_types = ["H100"]')),
+    ("gpu", config('[verifier.environment.tpu]\ntype = "v4"\ntopology = "2x2"')),
+    ("mcp_servers", config('[[environment.mcp_servers]]\nname = "x"\nurl = "http://x"')),
+    ("compose_file", add("environment/docker-compose.yaml")),
+    ("compose_file", add("tests/Docker-Compose.YAML")),
+    ("compose_file", add("environment/compose.yml")),
+    ("env_file", add("environment/.env", "COMPOSE_PROFILES=x")),
+    ("env_file", add("tests/.env")),
+    ("no_solution", lambda task: (task / "solution/solve.sh").unlink()),
+    ("prior_context", add("trajectory.json", "{}")),
+    ("host_variables", config('[environment.env]\nKEY = "${API_KEY}"')),
+    ("host_variables", config('[verifier.env]\nKEY = "${HOME:-x}"')),
+    ("host_variables", config('[solution.env]\nKEY = "${API_KEY}"')),
+    ("host_variables", config('[verifier.environment.env]\nKEY = "${API_KEY}"')),
+    ("bad_config", config("not toml")),
+    ("bad_config", config("environment = 3")),
+    ("bad_config", config('[environment]\nnetwork_mode = "<b>open</b>"')),
+    ("bad_config", config('[verifier]\nenvironment_mode = "other"')),
+    ("bad_config", lambda task: (task / "task.toml").unlink()),
+    ("bad_config", lambda task: (task / "task.toml").write_bytes(b"\xff\xfe")),
+    ("outside_link", link("environment/etc", "/etc")),
+    ("outside_link", link("environment/up", "../../secret")),
+    ("outside_link", link("environment/loop", "loop")),
+    ("special_file", lambda task: os.mkfifo(task / "environment/pipe")),
+    ("odd_name", add("environment/line\nbreak")),
+]
+
+
+@pytest.mark.parametrize(("reason", "change"), REFUSED)
+def test_stage_refuses(
+    task: Path, tmp_path: Path, reason: str, change: Callable[[Path], object]
+) -> None:
+    (tmp_path / "secret").write_text("not yours")
+    change(task)
+    before = snapshot(task)
+    with pytest.raises(Unsupported) as raised:
+        stage(task, tmp_path / "copy")
+    assert raised.value.reason == reason
+    assert not (tmp_path / "copy").exists()
+    assert snapshot(task) == before
+
+
+def test_a_link_to_the_source_folder_is_refused(task: Path, tmp_path: Path) -> None:
+    """It points inside the task, but the copy would still read the original."""
+    (task / "environment/abs").symlink_to(task / "solution/solve.sh")
+    with pytest.raises(Unsupported, match="outside_link"):
+        stage(task, tmp_path / "copy")
+
+
+def test_links_inside_the_task_stay_links(task: Path, tmp_path: Path) -> None:
+    (task / "environment/same").symlink_to("Dockerfile")
+    (task / "environment/tests").symlink_to("../tests")
+    copy = stage(task, tmp_path / "copy").dir
+    assert os.readlink(copy / "environment/same") == "Dockerfile"
+    assert (copy / "environment/tests/test.sh").resolve() == (copy / "tests/test.sh").resolve()
+
+
+def test_a_socket_is_refused(task: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # A short path, because the name of a socket has a small limit.
+    with tempfile.TemporaryDirectory(dir="/tmp") as short:
+        with socket.socket(socket.AF_UNIX) as server:
+            server.bind(f"{short}/s")
+            os.rename(f"{short}/s", task / "s")
+        with pytest.raises(Unsupported, match="special_file"):
+            stage(task, Path(short) / "copy")
+
+
+def test_size_and_number_of_files_are_limited(
+    task: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(harbor_stage, "SIZE_LIMIT", 1000)
+    # Takes no space on the disk, but a copy of it might.
+    with (task / "environment/huge").open("wb") as file:
+        file.truncate(10**12)
+    with pytest.raises(Unsupported, match="too_large"):
+        stage(task, tmp_path / "copy")
+    (task / "environment/huge").unlink()
+    stage(task, tmp_path / "copy")
+    monkeypatch.setattr(harbor_stage, "COUNT_LIMIT", 5)
+    with pytest.raises(Unsupported, match="too_large"):
+        stage(task, tmp_path / "other")
+
+
+def test_an_unset_variable_with_a_default_is_fine(task: Path, tmp_path: Path) -> None:
+    config('[environment.env]\nMODE = "${MODE:-fast}"\nPLAIN = "$HOME ${x"')(task)
+    stage(task, tmp_path / "copy")
+
+
+def test_the_copy_never_goes_into_the_task(task: Path) -> None:
+    before = snapshot(task)
+    with pytest.raises(ValueError, match="inside the task"):
+        stage(task, task / "environment" / "copy")
+    assert snapshot(task) == before
+
+
+def test_every_refusal_is_explained() -> None:
+    assert {reason for reason, _ in REFUSED} | {"too_large"} == set(REFUSALS)
