@@ -56,22 +56,27 @@ image with the run's name. After SIGKILL, Harbor itself notices that the audit i
 
 ### Times and sizes
 
-Measured on GitHub's hosted `ubuntu-latest` (Docker 29.4.2, linux/amd64). **Not measured yet on
-macOS with Docker Desktop.** One job is three submissions, each run twice, at most three at once.
+All tests passed on both machines: GitHub's hosted `ubuntu-latest` (Docker 29.4.2, linux/amd64) and
+a Mac with Docker Desktop (29.7.2, linux/arm64). The whole test run took 10 and 18 minutes. The Mac
+was busy with other work, so its times are only a rough guide.
 
-| Task | One job | Median run: start, solution, grading |
-|---|---|---|
-| shared-root | 37 s | 5.2 s, 0.3 s, 0.6 s |
-| shared-nonroot | 37 s | 5.2 s, 0.3 s, 0.6 s |
-| separate | 68 s | 5.1 s, 0.3 s, 16.3 s |
+One job is three submissions, each run twice, at most three at once.
+
+| Task | Job, hosted | Job, Mac | Median run, hosted: start, solution, grading | Median run, Mac |
+|---|---|---|---|---|
+| shared-root | 37 s | 37 s | 5.2 s, 0.3 s, 0.6 s | 8.9 s, 0.5 s, 0.7 s |
+| shared-nonroot | 37 s | 39 s | 5.2 s, 0.3 s, 0.6 s | 8.8 s, 0.4 s, 0.6 s |
+| separate | 68 s | 71 s | 5.1 s, 0.3 s, 16.3 s | 10.0 s, 0.4 s, 15.1 s |
 
 With a separate grader, the grading time includes starting its container.
 
-| Image | Size, as `docker image inspect` gives it |
-|---|---|
-| Each of the example tasks, and the separate grader | 30 MB |
-| Harbor's network filter | 23 MB |
-| Harbor's kernel check | 4 MB |
+| Image | Hosted | Mac |
+|---|---|---|
+| Each of the example tasks, and the separate grader | 30 MB | 30 MB |
+| Harbor's network filter | 23 MB | 22 MB |
+| Harbor's kernel check | 4 MB | 4 MB |
+
+These are the sizes that `docker image inspect` gives.
 
 Harbor removes the image of a task after each run. The last two and Docker's build cache stay.
 
