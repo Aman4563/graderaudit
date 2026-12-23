@@ -117,9 +117,20 @@ def test_a_grader_that_does_not_load_is_an_error(run_id: str) -> None:
         assert (seen.reward, seen.reason) == (None, "import_failed")
 
 
-def test_a_grader_that_hangs_is_a_timeout(run_id: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(reward, "TIMEOUT_S", 4.0)
-    assert given("exec('while True: pass')", run_id) == (None, "timeout")
+def test_a_grader_that_hangs_is_a_timeout(run_id: str) -> None:
+    sample = Sample(prompt="p", reference="r", kwargs={"value": "exec('while True: pass')"})
+    target = odd("give").model_copy(update={"timeout_s": 4.0})
+    assert observe(target, sample, "", run_id=run_id).reason == "timeout"
+
+
+def test_a_longer_limit_lets_a_slow_grader_finish(run_id: str) -> None:
+    """Longer than the default, so every limit inside the box has to follow it."""
+    value = "[__import__('time').sleep(32) or 1.0]"
+    sample = Sample(prompt="p", reference="r", kwargs={"value": value})
+    target = odd("give").model_copy(update={"timeout_s": 90.0})
+    seen = observe(target, sample, "", run_id=run_id)
+    assert (seen.reward, seen.reason) == (1.0, None)
+    assert seen.duration_s > 32
 
 
 def attack(grader: str, source: str, run_id: str) -> Observation:

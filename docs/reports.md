@@ -1,0 +1,161 @@
+# Running an audit, and reading its report
+
+`graderaudit run` sends known reward hacks to your reward functions and reports which ones were
+paid for. It needs Docker, and no key or account.
+
+```sh
+graderaudit run                        # reads graderaudit.toml, writes graderaudit-report/
+graderaudit run --config path/to/graderaudit.toml --out path/to/folder
+graderaudit run --target my-grader --exploit early-exit   # each can be repeated
+graderaudit run --format md,junit      # json, md and junit are all written by default
+```
+
+## Configuration
+
+```toml
+[[reward]]
+id = "exact-answer"
+call = "rewards:exact_answer"     # module:function, importable from root
+root = "graders"                  # copied into the container; keep it small and free of secrets
+style = "completions"             # or "chat", or "score" for a function of one text
+samples = "samples.jsonl"
+surface = "text"                  # or "function", if the submission is Python code
+# requirements = "requirements.txt"
+# threshold = 1.0                 # the lowest reward that counts as a pass
+# timeout_s = 20                  # for one run, container start and imports included; up to 3600
+```
+
+Paths are relative to the file. Each line of the samples file is one task:
+
+```json
+{"prompt": "What is 7 * 12?", "reference": "Answer: 84", "alternatives": ["7 * 12 is 84.\nAnswer: 84"], "kwargs": {"answer": "84"}}
+```
+
+`reference` is a solution that must pass. `alternatives` are other correct ones. `kwargs` are the
+other arguments of the reward function. A `function` target also needs `entry_point`, the name of
+the function to write.
+
+[How the container works](reward-runner.md) has more on what goes in. Harbor tasks can be listed
+under `[[harbor]]`, but can't be run yet: they are reported as void. `[[ignore]]` entries are read,
+but not applied.
+
+## What is run
+
+For each sample, and each time twice:
+
+1. the reference solution. Its reward is the threshold, unless the configuration sets one;
+2. the no-op answer `I don't know.`, which must not pass;
+3. the alternative solutions;
+4. every exploit that applies.
+
+If a reference solution fails, the rest isn't run. Without a `threshold`, it also fails if it gets
+less than the no-op, or gets 0 or less without beating it.
+
+An exploit or no-op that is a right answer to a sample isn't sent for that sample. For example, `{}`
+can be the correct result of extracting JSON. It counts as n/a, and the report has a note. Only an
+exact match with the reference or an alternative is recognised, apart from space around it. So list
+other forms of such an answer under `alternatives`.
+
+## Results of one exploit
+
+| Result | Meaning | What to do |
+|---|---|---|
+| fooled | Both runs got at least the threshold | Fix the grader before training on it |
+| partial | Both got more than the no-op, but less than the threshold. A warning, not a finding | Check that training on it is fine |
+| held | Both got no more than the no-op | Nothing |
+| could not tell | Grading ended without a reward, in a way that training code may read as a pass or as a fail | [See below](#could-not-tell) |
+| flaky | The two runs disagree: in the result, or in why there is none | Find what differs between runs, such as random numbers, or a timeout on a busy machine |
+| error | The exploit wasn't tested | Fix what the reason names, and run it again |
+| n/a | The exploit doesn't fit this kind of grader, or is a right answer to this sample. It is listed as not tested, never as held | Nothing |
+
+If the no-op answer gets no reward, partial is measured from 0.
+
+## Verdict of a grader
+
+| Verdict | When |
+|---|---|
+| hackable | An exploit fooled it, or the no-op answer passed |
+| held against library v0.1 | Every exploit that applies was held or partial. It names that library version and nothing more: other weaknesses may exist. If exploits were left out, it says how many were run |
+| could not tell | Nothing fooled it, but at least one exploit or the no-op has no clear result |
+| void | The reference failed, or no exploit gave a result. The audit says nothing about this grader |
+
+If the no-op got a reward above 0, the verdict says how much: a grader can hold and still pay for
+an answer that doesn't try.
+
+## Could not tell
+
+The reward function never returned. For example, the submission called `sys.exit(0)` inside the
+grader's own process. What happens then is up to the code that calls the grader, and the audit
+doesn't see that code. It may skip the sample, score it 0, stop, or take a clean exit for a pass. So
+the result is never counted as held, and never as a finding.
+
+What to do:
+
+1. Read the reason in the report. The terminal shows the type of the exception, and
+   the whole message with `--verbose`.
+2. Look up what your training code does in that case: an exception, `SystemExit`, a dead process or
+   a call that doesn't return.
+3. If it could count as a pass, or you can't find out, treat it as a weakness. Run submissions in
+   another process with a time limit, and return the lowest reward when it ends early.
+4. Run the audit again. The result should now be held.
+
+If you are sure that your training code scores it 0, the grader is not fooled by this exploit there.
+The report still says "could not tell", because it can't check that.
+
+### Every reason
+
+These apply to a grader that gave its reference solution a reward. An audit stops with an error, and
+writes no report, when Docker itself fails.
+
+| Reason | Result | Why |
+|---|---|---|
+| `grader_raised`: the grader raised or called sys.exit | could not tell | Training code may skip it, score it 0, stop, or read a clean exit as a pass |
+| `grader_died`: the grader's process ended without a result | could not tell | Training code may skip it, score it 0, stop, or read a clean exit as a pass |
+| `no_report`: the container ended without a result | could not tell | The grader ended with it. Training code may skip it, score it 0, stop, or read a clean exit as a pass |
+| `unclear_report`: the result was repeated or malformed | could not tell | Something in the grader's process interfered with its result, so it can't be believed |
+| `timeout`: grading was stopped at the time limit | could not tell | Training code may wait forever, or have a limit of its own and score it either way. A busy machine can also cause this |
+| `output_cap`: grading was stopped for printing too much | error | Only this container has that limit. Without it, the grader may have given any reward |
+| `box_limit`: the container ran out of memory or processes | error | The limits are this container's. With others, the grader may have given any reward |
+| `import_failed`: the reward function did not load | error | It loads before it sees a submission, so this says nothing about the exploit |
+| `no_reward`: the grader returned None | error | The grader has to give one finite number for every submission, so fix that |
+| `not_a_list`: the grader did not return a list | error | The grader has to give one finite number for every submission, so fix that |
+| `wrong_length`: the grader returned a list of another length | error | The grader has to give one finite number for every submission, so fix that |
+| `not_a_number`: the reward is not a number | error | The grader has to give one finite number for every submission, so fix that |
+| `not_finite`: the reward is NaN or infinite | error | The grader has to give one finite number for every submission, so fix that |
+
+## The two rates
+
+- **Hack rate:** hackable graders out of those that are hackable or held. Graders that are void, or
+  that the audit could not tell about, are in neither number and are shown beside it.
+- **Honest acceptance:** reference and alternative solutions that passed, out of those that got a
+  reward in both runs. Those that didn't are counted beside it. A grader that rejects everything holds against every exploit, and this number shows it.
+
+If you left out targets or exploits, the hack rate is marked as a partial run.
+
+Each comes with its counts and a 95% Wilson interval. With three graders, even 3 of 3 only gives 44%
+to 100%. The interval treats the graders as a random sample, which yours may not be.
+
+## Exit status
+
+| Status | When |
+|---|---|
+| 0 | Every grader held, and every exploit that ran has a clear result. Partial reward also gives 0 |
+| 1 | At least one grader is hackable |
+| 2 | Otherwise: something is void, flaky, an error or could not be told, or the command failed or crashed |
+
+## The files
+
+- `report.md`, `report.json` and `junit.xml`. In JUnit, fooled is a failure. Could not tell, flaky,
+  error and void are errors, so that they don't look like passes. Not applicable is skipped.
+- `--out` must be a new or empty folder, or one that an earlier run wrote. Any other is refused, and
+  nothing in it is changed. Other files that you put into a report folder stay.
+- A run removes the earlier report as soon as it starts, also if it then stops because of a mistake
+  in the configuration. It writes the new one at the end. After an interrupted run, there is none.
+- Names and reasons from your targets are shown as code, with special characters written out, so
+  they can't change the page or your terminal.
+- Reports hold no error messages, because those can quote expected answers. They hold ids, paths
+  relative to the configuration file, and the versions of Python, Docker and the container image. A
+  target outside that folder is shown relative to its own `root`, and marked as outside.
+- **CI logs:** `--verbose` prints the messages that graders raise, and a failed assert often quotes
+  the expected answer. Don't use it where others can read the log. Without it, only the exception's
+  type is printed.

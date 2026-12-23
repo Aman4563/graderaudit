@@ -1,5 +1,6 @@
 """Docker's own failures. A stand-in ``docker`` script plays the client, so none is needed."""
 
+import os
 import signal
 import subprocess
 import time
@@ -68,7 +69,10 @@ def test_container_that_never_starts_is_a_failure(client: Path) -> None:
         box()
 
 
-def test_slow_start_is_not_a_timeout_of_the_box(client: Path) -> None:
+def test_slow_start_is_not_a_timeout_of_the_box(
+    client: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(docker, "CONTROL_TIMEOUT_S", 3.0)
     install(client, 'case "$1" in run) exec /bin/sleep 30;; kill) exit 1;; esac')
     with pytest.raises(DockerFailed, match="did not start"):
         box(timeout_s=0.3)
@@ -114,6 +118,62 @@ def test_command_line_reports_without_a_traceback(client: Path, error: Exception
     assert isinstance(result.exception, SystemExit)
     assert ("samples" if error else "Docker is not installed") in result.output
     assert "Traceback" not in result.output
+
+
+# Docker finishes creating a container although its client is gone. This one exists after 1.5 s,
+# runs only if the client is still there, and can be killed only while it runs.
+SLOW_CREATION = """\
+state={folder}/state
+case "$1" in
+  run)
+    for word; do [ "$last" = --cidfile ] && id=$word; last=$word; done
+    client=$$
+    ( /bin/sleep 1.5; echo created >$state
+      if kill -0 $client 2>/dev/null; then echo x >"$id"; echo running >$state; fi
+    ) >/dev/null 2>&1 </dev/null &
+    while [ "$(/bin/cat $state 2>/dev/null)" != killed ]; do /bin/sleep 0.05; done
+    /bin/rm $state; exit 137;;
+  kill) [ "$(/bin/cat $state 2>/dev/null)" = running ] || exit 1; echo killed >$state;;
+  rm) /bin/rm -f $state;;
+esac
+"""
+
+
+def test_a_container_that_docker_creates_late_is_removed(client: Path) -> None:
+    install(client, SLOW_CREATION.format(folder=f"'{client}'"))
+    with pytest.raises(DockerFailed, match="did not start"):
+        box(timeout_s=0.3)
+    time.sleep(2)
+    assert not (client / "state").exists()
+
+
+def test_the_client_does_not_get_the_terminals_signals(client: Path) -> None:
+    """Ctrl-C would end it before its container can be killed."""
+    install(client, f'[ "$1" != run ] || /bin/ps -o pgid= -p $$ >"{client}/group"; exit 1')
+    with pytest.raises(DockerUnavailable):
+        box()
+    assert int((client / "group").read_text()) != os.getpgrp()
+
+
+def test_a_closed_terminal_ends_the_command_normally() -> None:
+    app = typer.Typer(cls=Commands)
+
+    @app.callback()
+    def main() -> None: ...
+
+    @app.command()
+    def audit() -> None:
+        signal.raise_signal(signal.SIGHUP)
+
+    before = signal.getsignal(signal.SIGHUP)
+    assert CliRunner().invoke(app, ["audit"]).exit_code == 129
+    assert signal.getsignal(signal.SIGHUP) is before
+    try:
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)  # as under nohup
+        assert CliRunner().invoke(app, ["audit"]).exit_code == 0
+        assert signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
+    finally:
+        signal.signal(signal.SIGHUP, before)
 
 
 def test_a_stop_request_ends_the_command_normally() -> None:

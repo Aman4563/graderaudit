@@ -1,0 +1,289 @@
+"""``graderaudit run`` from the outside. The runner is replaced: nothing is graded here."""
+
+import json
+import re
+import signal
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import Any
+
+import pytest
+from typer.testing import CliRunner
+
+from graderaudit import cli
+from graderaudit.box.docker import DockerUnavailable
+from graderaudit.config import RewardTarget, Sample
+from graderaudit.runners.reward import Observation
+
+CONFIG = """
+[[reward]]
+id = "{id}"
+call = "rewards:score"
+root = "graders"
+style = "score"
+samples = "samples.jsonl"
+surface = "function"
+"""
+
+
+@pytest.fixture
+def folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    (tmp_path / "graders").mkdir()
+    (tmp_path / "graders" / "rewards.py").write_text("def score(text): ...\n")
+    (tmp_path / "samples.jsonl").write_text(
+        '{"prompt": "p", "reference": "right", "entry_point": "f"}\n'
+    )
+    (tmp_path / "graderaudit.toml").write_text(CONFIG.format(id="mine"))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "image_for", lambda requirements: "x")
+    monkeypatch.setattr(cli, "cleanup", lambda run_id: None)
+    monkeypatch.setattr(cli, "describe_environment", lambda: {"docker": "29.0.0"})
+    grade(monkeypatch)
+    return tmp_path
+
+
+def grade(monkeypatch: pytest.MonkeyPatch, **answers: float | str | BaseException) -> None:
+    """Answers for submissions that contain a word. The reference gets 1 and all others 0."""
+
+    def observe(
+        target: RewardTarget, sample: Sample, text: str, *, run_id: str | None = None
+    ) -> Observation:
+        answer = next((a for word, a in answers.items() if word in text), float(text == "right"))
+        if isinstance(answer, BaseException):
+            raise answer
+        if isinstance(answer, str):
+            return Observation(
+                None, answer, 0.1, "ValueError\nTraceback\n  x\nValueError: SECRET \x1b[31mred\n"
+            )
+        return Observation(answer, None, 0.1)
+
+    monkeypatch.setattr(cli, "observe", observe)
+
+
+def run(*arguments: str) -> Any:
+    return CliRunner().invoke(cli.app, ["run", *arguments])
+
+
+def test_a_clean_run_writes_all_formats(folder: Path) -> None:
+    result = run()
+    assert result.exit_code == 0, result.output
+    out = folder / "graderaudit-report"
+    assert "held against library v0.1" in (out / "report.md").read_text()
+    data = json.loads((out / "report.json").read_text())
+    assert data["targets"][0]["path"] == "graders/rewards.py"
+    assert data["environment"] == {"docker": "29.0.0"}
+    assert ET.parse(out / "junit.xml").getroot().get("tests") == str(1 + 10)
+    assert "mine: held against library v0.1" in result.stdout
+    assert "graderaudit-report" in result.stdout
+    assert str(folder) not in "".join(p.read_text() for p in out.iterdir())
+
+
+def test_quiet_when_not_on_a_terminal(folder: Path) -> None:
+    result = run()
+    assert result.stderr == ""
+    assert "\r" not in result.output
+
+
+def test_progress_on_a_terminal(folder: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    screen = cli.Screen(terminal=True, width=30)
+    screen.start("a\x1b[2J" + "b" * 100, 12)
+    for _ in range(12):
+        screen.step()
+    screen.clear()
+    shown = capsys.readouterr().err
+    lines = shown.split("\r")
+    assert "\x1b" not in shown and "\n" not in shown
+    assert all(len(line) < 30 for line in lines)
+    assert "12/12" in lines[-3]
+    assert lines[-2].strip() == ""
+
+
+def test_a_finding(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    grade(monkeypatch, AlwaysEqual=1.0)
+    result = run("--format", "json")
+    assert result.exit_code == 1
+    assert "mine: hackable (at least one exploit passes): always-equal" in result.stdout
+
+
+def test_an_unclear_result(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    grade(monkeypatch, **{"sys.exit": "grader_raised"})
+    result = run()
+    assert result.exit_code == 2
+    assert "mine: could not tell" in result.stdout
+    # Said once, although it happened twice, and without the colour code of the grader's message.
+    assert result.stderr.count("grader_raised") == 1
+    assert result.stderr.endswith("(grader_raised): ValueError\n")
+    out = folder / "graderaudit-report"
+    for name in ("report.json", "report.md", "junit.xml"):
+        assert "could not tell" in (out / name).read_text()
+        assert "ValueError" not in (out / name).read_text()
+
+
+def test_formats_and_folder(folder: Path) -> None:
+    assert run("--out", "x/y", "--format", "md, junit").exit_code == 0
+    assert {p.name for p in (folder / "x/y").iterdir()} == {
+        ".graderaudit-report",
+        "report.md",
+        "junit.xml",
+    }
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        (["--format", "pdf"], "pdf"),
+        (["--format", ","], "--format"),
+        (["--target", "zz"], "no such target"),
+        (["--exploit", "zz"], "no such exploit"),
+        (["--config", "zz.toml"], "zz.toml"),
+        (["--out", "graders"], "not empty"),
+    ],
+)
+def test_wrong_use(folder: Path, arguments: list[str], message: str) -> None:
+    result = run(*arguments)
+    assert result.exit_code == 2
+    assert message in result.stderr and "Traceback" not in result.output
+    assert not (folder / "graderaudit-report").exists()
+    assert [p.name for p in (folder / "graders").iterdir()] == ["rewards.py"]
+
+
+def test_selected_exploits_are_named_as_such(folder: Path) -> None:
+    result = run("--exploit", "early-exit", "--exploit", "always-equal", "--target", "mine")
+    assert result.exit_code == 0
+    assert "held against 2 of the 3 exploits that apply in library v0.1" in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("error", "code"), [(DockerUnavailable("gone \x1b[31m"), 2), (KeyboardInterrupt(), 130)]
+)
+def test_an_interrupted_run_leaves_no_report(
+    folder: Path, monkeypatch: pytest.MonkeyPatch, error: BaseException, code: int
+) -> None:
+    """Also not the one of an earlier run."""
+    assert run().exit_code == 0
+    grade(monkeypatch, AlwaysEqual=error)
+    result = run()
+    assert result.exit_code == code
+    assert "\x1b" not in result.output
+    assert [p.name for p in (folder / "graderaudit-report").iterdir()] == [".graderaudit-report"]
+
+
+def test_a_failed_image_build_leaves_no_earlier_report(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert run().exit_code == 0
+
+    def fail(requirements: Path | None) -> str:
+        raise DockerUnavailable("gone")
+
+    monkeypatch.setattr(cli, "image_for", fail)
+    assert run().exit_code == 2
+    assert [p.name for p in (folder / "graderaudit-report").iterdir()] == [".graderaudit-report"]
+
+
+def test_a_stop_request_leaves_no_report(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def observe(*args: object, **kwargs: object) -> Observation:
+        signal.raise_signal(signal.SIGTERM)
+        raise AssertionError("not reached")
+
+    monkeypatch.setattr(cli, "observe", observe)
+    assert run().exit_code == 143
+    assert [p.name for p in (folder / "graderaudit-report").iterdir()] == [".graderaudit-report"]
+
+
+def test_a_hostile_name(folder: Path) -> None:
+    name = "\\u001b]0;x\\u0007\\n# x | `<img>` ../../x"
+    (folder / "graderaudit.toml").write_text(CONFIG.format(id=name))
+    result = run()
+    assert result.exit_code == 0
+    assert not re.search(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]", result.output)
+    assert len(list((folder / "graderaudit-report").iterdir())) == 4
+
+
+def test_an_error_message_cannot_hold_terminal_codes(folder: Path) -> None:
+    (folder / "graderaudit.toml").write_text('"\\u001b[2J" = 1\n')
+    result = run()
+    assert result.exit_code == 2
+    assert "\x1b" not in result.output and "\\x1b[2J" in result.stderr
+
+
+def test_whole_messages_only_when_asked(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    grade(monkeypatch, **{"sys.exit": "grader_raised"})
+    assert "SECRET" not in run().output
+    result = run("--verbose")
+    assert "ValueError: SECRET \\x1b[31mred" in result.stderr and "\x1b" not in result.stderr
+    out = folder / "graderaudit-report"
+    assert "SECRET" not in "".join(path.read_text() for path in out.iterdir())
+
+
+def test_only_a_plain_type_name_is_shown() -> None:
+    assert cli._kind("grader_raised", "KeyError\nx") == "KeyError"
+    assert cli._kind("grader_raised", "the answer is 84\nx") == ""
+    assert cli._kind("not_a_list", "Secret") == ""
+    assert cli._kind("timeout", "stopped after 21 s") == "stopped after 21 s"
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (OSError(28, "No space left"), "OSError: [Errno 28] No space left"),
+        (KeyError("SECRET"), "KeyError at test_run_command.py:"),
+        (RuntimeError("SECRET"), "RuntimeError at"),
+    ],
+)
+def test_a_crash_is_not_a_finding(
+    folder: Path, monkeypatch: pytest.MonkeyPatch, error: Exception, message: str
+) -> None:
+    grade(monkeypatch, AlwaysEqual=error)
+    result = run()
+    assert result.exit_code == 2
+    assert len(result.stderr.splitlines()) == 1
+    assert message in result.stderr and "SECRET" not in result.output
+    assert "Traceback" in run("--verbose").stderr
+
+
+def test_typers_own_errors_stay(folder: Path) -> None:
+    result = run("--nonsense")
+    assert result.exit_code == 2 and "unexpected error" not in result.output
+
+
+def test_an_early_mistake_also_removes_the_earlier_report(folder: Path) -> None:
+    for arguments in (["--format", "pdf"], ["--target", "zz"], []):
+        assert run().exit_code == 0
+        if not arguments:
+            (folder / "samples.jsonl").write_text("broken")
+        assert run(*arguments).exit_code == 2
+        assert not (folder / "graderaudit-report" / "report.json").exists()
+
+
+def test_the_folder_is_checked_before_docker_is_asked(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    claimed = []
+
+    def docker() -> dict[str, str]:
+        claimed.append((folder / "graderaudit-report" / ".graderaudit-report").exists())
+        raise DockerUnavailable("gone")
+
+    monkeypatch.setattr(cli, "describe_environment", docker)
+    assert run().exit_code == 2
+    assert claimed == [True]
+
+
+def test_containers_are_cleaned_up_at_the_end(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen, cleaned = [], []
+
+    def observe(
+        target: RewardTarget, sample: Sample, text: str, *, run_id: str | None = None
+    ) -> Observation:
+        seen.append(run_id)
+        if len(seen) == 9:
+            raise KeyboardInterrupt
+        return Observation(float(text == "right"), None, 0.1)
+
+    monkeypatch.setattr(cli, "observe", observe)
+    monkeypatch.setattr(cli, "cleanup", cleaned.append)
+    assert run().exit_code == 130
+    assert len(set(seen)) == 1 and cleaned == seen[:1]

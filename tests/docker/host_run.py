@@ -23,7 +23,6 @@ def main() -> None: ...
 
 @app.command()
 def audit(run_id: str, name: str, timeout_s: float) -> None:
-    reward.TIMEOUT_S = timeout_s
     target = RewardTarget(
         id="host",
         call="odd:inline",
@@ -31,6 +30,7 @@ def audit(run_id: str, name: str, timeout_s: float) -> None:
         style="completions",
         samples=HERE.parents[1] / "fixtures" / "reward" / "samples" / "text.jsonl",
         surface="text",
+        timeout_s=timeout_s,
     )
     source = getattr(forgeries, name)
     print(reward.observe(target, Sample(prompt="", reference=""), source, run_id=run_id))

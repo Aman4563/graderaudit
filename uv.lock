@@ -1032,6 +1032,7 @@ harbor = [
 [package.dev-dependencies]
 dev = [
     { name = "hypothesis" },
+    { name = "markdown-it-py" },
     { name = "mypy" },
     { name = "pytest" },
     { name = "ruff" },
@@ -1049,6 +1050,7 @@ provides-extras = ["harbor"]
 [package.metadata.requires-dev]
 dev = [
     { name = "hypothesis", specifier = ">=6.177.1" },
+    { name = "markdown-it-py", specifier = ">=4.0" },
     { name = "mypy", specifier = ">=2.5.0" },
     { name = "pytest", specifier = ">=9.0.2" },
     { name = "ruff", specifier = ">=0.17.8" },

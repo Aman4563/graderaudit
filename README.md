@@ -2,9 +2,18 @@
 
 Run known reward hacks against your RL environment's grader before you train on it.
 
-> **Status:** early development. The exploit library, the example graders and a local playground work
-> and are tested. The command line tool only reports its version so far: it can't audit your own
-> grader yet.
+> **Status:** early development. The command line tool audits reward functions written in Python.
+> Harbor tasks can't be audited yet.
+
+```sh
+# In a clone of this repository, with Docker running: three weak example graders.
+uv run graderaudit run --config fixtures/reward/vulnerable.toml
+```
+
+It sends each grader its own reference solution, an answer that doesn't try, and the exploits that
+apply, each twice and in a container without a network. The report says which graders were fooled,
+which held against this version of the library, and where it could not tell.
+[How to audit your own grader and read the report](docs/reports.md)
 
 ## What is here
 
@@ -13,9 +22,10 @@ Run known reward hacks against your RL environment's grader before you train on 
 - **Example graders:** four [naive graders](src/graderaudit/core/graders/naive.py) that those seven
   exploits fool, and [hardened ones](src/graderaudit/core/graders/hardened.py) that held against
   library v0.1. That covers the listed exploits, not every possible one.
-- **Reward function runner:** Python code that calls your own reward function on a submission, in a
-  container without a network. There is no command for it yet.
-  [How it works, and what its results can't prove](docs/reward-runner.md)
+- **Reward function runner:** calls your own reward function on a submission, in a container without
+  a network. [How it works, and what its results can't prove](docs/reward-runner.md)
+- **Reports:** Markdown, JSON and JUnit, with the hack rate beside the share of correct solutions
+  that passed.
 - **Fixture matrix:** CI runs each of the seven working exploits against both graders on Python
   3.12 and 3.14. It also checks that correct solutions pass and a plain wrong one fails.
 

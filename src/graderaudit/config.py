@@ -72,6 +72,8 @@ class RewardTarget(_Model):
     surface: Literal["text", "function"]
     requirements: ExistingFile | None = None
     threshold: FiniteFloat | None = None
+    timeout_s: Annotated[FiniteFloat, Field(gt=0, le=3600)] = 20.0
+    """For one run. It includes starting the container and importing the module."""
     _all_samples: tuple[Path, ...] = PrivateAttr(default=())
 
     @property

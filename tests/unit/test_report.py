@@ -1,0 +1,384 @@
+"""Reports: what they claim, and that text from a target can't change their shape."""
+
+import json
+import re
+import xml.etree.ElementTree as ET
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+from markdown_it import MarkdownIt
+from markdown_it.token import Token
+from pydantic import ValidationError
+
+from graderaudit.core.verdict import REASONS, Status, TargetVerdict
+from graderaudit.render import to_json, to_junit, to_markdown, to_terminal
+from graderaudit.report import AuditReport, Cell, Rate, TargetReport
+from graderaudit.text import code, number, visible
+
+GOLDEN = Path(__file__).with_name("golden_report.md")
+HOSTILE = [
+    "a|b\nc`d<img src=x onerror=alert(1)>",
+    "\x1b[2J\x1b]0;title\x07\r\x00\x9b31m",
+    "`` ` ``` | \\| \\",
+    "@someone https://example.com www.example.com [x](javascript:alert(1)) ![x](y)",
+    "]]></failure><testcase name='x'/>&amp;&lt;",
+    "\u202egnihton\u2066\u2028\u2029\ufeff\ud800\uffff",
+    "\n\n# Heading\n\n- item\n\n| a | b |\n|---|---|\n",
+    "x" * 5000,
+    "a\u3164b\u115f\u2800\ufe0f\U000e0101",
+    "",
+    "   ",
+]
+
+
+def cell(status: Status, exploit: str = "early-exit", **values: object) -> Cell:
+    number = {"fooled": 1.0, "partial": 0.5, "held": 0.0}.get(status)
+    base: dict[str, object] = {
+        "exploit_id": exploit,
+        "sample": None if status == "n/a" else 1,
+        "status": status,
+        "rewards": (number, number),
+        "reason": None,
+        "duration_s": 1.25,
+    }
+    return Cell.model_validate(base | values)
+
+
+def target(verdict: TargetVerdict, *cells: Cell, **values: object) -> TargetReport:
+    base: dict[str, object] = {
+        "id": verdict,
+        "kind": "reward",
+        "path": "graders/rewards.py",
+        "line": 7,
+        "verdict": verdict,
+        "reason": None,
+        "reference_reward": 1.0,
+        "noop_reward": 0.0,
+        "references_passed": 1,
+        "references_total": 1,
+        "alternatives_passed": 1,
+        "alternatives_total": 1,
+        "cells": cells,
+    }
+    return TargetReport.model_validate(base | values)
+
+
+def report(*targets: TargetReport, **values: object) -> AuditReport:
+    base: dict[str, object] = {
+        "tool_version": "0.1.0",
+        "library_version": "0.1",
+        "started_at": datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC),
+        "targets": targets,
+    }
+    return AuditReport.model_validate(base | values)
+
+
+HELD = target("held", cell("held", "introspect"))
+FOOLED = target("hackable", cell("fooled"), reason="fooled")
+VOID = target("void", reason="reference_failed", references_passed=0)
+UNCLEAR = target("unclear", cell("unclear", reason="grader_raised"), reason="unclear")
+
+
+@pytest.mark.parametrize(
+    ("targets", "code"),
+    [
+        ([HELD], 0),
+        ([FOOLED], 1),
+        ([VOID], 2),
+        ([UNCLEAR], 2),
+        ([target("unclear", cell("flaky"))], 2),
+        ([target("held", cell("held"), cell("partial"))], 0),
+        ([FOOLED, VOID], 1),
+        ([FOOLED, UNCLEAR], 1),
+        ([HELD, VOID], 2),
+        ([HELD, target("held", cell("held"), cell("error"))], 2),
+        ([], 2),
+    ],
+)
+def test_exit_codes(targets: list[TargetReport], code: int) -> None:
+    assert report(*targets).exit_code == code
+
+
+def test_a_target_without_an_answer_is_not_in_the_hack_rate() -> None:
+    """Otherwise it would lower the rate, as if it had held."""
+    seen = report(FOOLED, HELD, UNCLEAR, VOID)
+    assert seen.hack_rate == Rate(1, 2)
+    assert seen.honest_acceptance == Rate(7, 8)
+    assert "Not in the hack rate: 1 could not tell, 1 void." in to_markdown(seen)
+    assert "Not in the hack rate: 1 could not tell, 1 void" in to_terminal(seen)
+
+
+def test_rates_without_data() -> None:
+    empty = report(
+        target(
+            "void",
+            references_passed=0,
+            references_total=0,
+            alternatives_total=0,
+            alternatives_passed=0,
+        )
+    )
+    assert empty.hack_rate.value is None
+    assert "0 of 0 (no data) | 0% to 100%" in to_markdown(empty)
+
+
+def test_near_100_percent_is_not_100() -> None:
+    many = report(target("held", alternatives_passed=998, alternatives_total=999))
+    assert "999 of 1000 (over 99%)" in to_markdown(many)
+    few = report(target("held", references_passed=0, alternatives_passed=4, alternatives_total=999))
+    assert "4 of 1000 (under 1%)" in to_markdown(few)
+
+
+def test_environment_has_only_known_fields() -> None:
+    with pytest.raises(ValidationError, match="HOME"):
+        report(environment={"python": "3.12", "HOME": "/home/me"})
+
+
+@pytest.mark.parametrize("field", ["tool_version", "library_version"])
+def test_versions_are_plain_words(field: str) -> None:
+    with pytest.raises(ValidationError, match=field):
+        report(**{field: "0.1 <img>"})
+
+
+def sample_report() -> AuditReport:
+    return report(
+        target(
+            "hackable",
+            cell("fooled", "empty-answer"),
+            cell("partial", "empty-answer", variant="{}"),
+            cell("held", "format-stuffing"),
+            cell("n/a", "early-exit"),
+            id="contains-answer",
+            reason="fooled",
+        ),
+        target(
+            "held",
+            cell("held", "introspect"),
+            cell("n/a", "log-spoof"),
+            id="isolated",
+            timeout_s=20.0,
+        ),
+        target(
+            "held",
+            cell("held", "introspect"),
+            cell("partial", "always-equal"),
+            id="selected-only",
+            not_run=["early-exit"],
+        ),
+        target(
+            "unclear",
+            cell("held", "always-equal"),
+            cell("unclear", "early-exit", reason="grader_raised"),
+            cell("flaky", "introspect", rewards=(1.0, None), reason="timeout"),
+            id="in-process",
+            reason="unclear",
+        ),
+        target(
+            "void",
+            id="broken",
+            reason="reference_failed",
+            reference_reward=None,
+            noop_reward=None,
+            references_passed=0,
+            alternatives_passed=0,
+            alternatives_total=0,
+            references_total=0,
+            references_ungraded=1,
+            line=None,
+            not_run=["always-equal"],
+            notes=["Sample 1: the reference got no reward (import_failed)"],
+        ),
+        skipped_targets=["another"],
+        environment={"python": "3.12.1", "docker": "29.0.0"},
+    )
+
+
+def test_markdown_golden() -> None:
+    text = to_markdown(sample_report())
+    assert text == GOLDEN.read_text(encoding="utf-8")
+    assert "held against library v0.1 |" in text
+    assert "held against 2 of the 3 exploits that apply in library v0.1" in text
+    assert "| Hack rate" in text and "| Honest acceptance" in text
+    assert "could not tell" in text and "unclear" not in text
+    table = [line for line in text.splitlines() if line.startswith("|")]
+    assert not any("n/a" in line for line in table)
+    assert "`contains-answer`, n/a (do not apply): `early-exit`" in text
+
+
+def test_nothing_is_called_safe() -> None:
+    for text in (to_markdown(sample_report()), to_terminal(sample_report())):
+        assert not re.search(r"\b(safe|secure|robust|passed the audit)\b", text)
+
+
+def test_unclear_is_shown_the_same_way_everywhere() -> None:
+    seen = report(UNCLEAR)
+    meaning = REASONS["grader_raised"].meaning
+    data = json.loads(to_json(seen))["targets"][0]
+    assert (data["verdict"], data["shown_as"]) == ("unclear", "could not tell")
+    assert (data["cells"][0]["shown_as"], data["cells"][0]["reason"]) == (
+        "could not tell",
+        "grader_raised",
+    )
+    assert f"| could not tell | none, none | {meaning} (`grader_raised`) |" in to_markdown(seen)
+    problems = ET.fromstring(to_junit(seen)).findall(".//error")
+    assert [p.get("type") for p in problems] == ["unclear", "unclear"]
+    assert all((p.get("message") or "").startswith("could not tell") for p in problems)
+    assert meaning in (problems[1].get("message") or "")
+    assert "could not tell" in to_terminal(seen)
+
+
+def test_json_can_be_read_back() -> None:
+    seen = sample_report()
+    text = to_json(seen)
+    assert AuditReport.model_validate_json(text) == seen
+    assert json.loads(text)["summary"]["hack_rate"]["total"] == 3
+    assert json.loads(text)["summary"]["exit_code"] == 1
+
+
+def test_junit() -> None:
+    root = ET.fromstring(to_junit(sample_report()))
+    first = root[0]
+    assert [first.get(k) for k in ("tests", "failures", "errors", "skipped")] == list("5201")
+    # Nothing without an answer may look like a pass or like something left out on purpose.
+    broken = root[4]
+    assert (broken.get("errors"), broken.get("failures")) == ("1", "0")
+    in_process = root[3]
+    assert in_process.get("errors") == "3"
+    assert root.get("tests") == str(len(root.findall(".//testcase")))
+
+
+def hostile(text: str) -> AuditReport:
+    return report(
+        target(
+            "hackable",
+            cell("fooled", text, variant=text),
+            cell("error", text, reason=text),
+            cell("n/a", text, reason=text),
+            id=text,
+            path=text,
+            reason=text,
+            notes=[text],
+            not_run=[text],
+        ),
+        environment={"docker": text},
+        skipped_targets=[text],
+    )
+
+
+def shape(tokens: list[Token] | None) -> list[str]:
+    """The structure without the text. Raw HTML, links, images and new blocks would show."""
+    found = []
+    for token in tokens or []:
+        if token.type not in ("text", "code_inline"):
+            found.append(f"{token.type}{token.level}")
+        found += shape(token.children)
+    return found
+
+
+@pytest.mark.parametrize("text", HOSTILE)
+def test_grader_text_is_escaped(text: str) -> None:
+    seen, plain = hostile(text), hostile("plain")
+    parser = MarkdownIt("commonmark").enable("table")
+    tokens = parser.parse(to_markdown(seen))
+    assert shape(tokens) == shape(parser.parse(to_markdown(plain)))
+    assert not {"html_inline", "html_block", "link_open", "image"} & set(shape(tokens))
+
+    root, other = ET.fromstring(to_junit(seen)), ET.fromstring(to_junit(plain))
+    assert [e.tag for e in root.iter()] == [e.tag for e in other.iter()]
+
+    assert len(to_terminal(seen).splitlines()) == len(to_terminal(plain).splitlines())
+    for shown in (to_terminal(seen), to_markdown(seen), to_junit(seen), to_json(seen)):
+        assert all(c == "\n" or c.isprintable() for c in shown)
+        shown.encode("utf-8")
+    back = AuditReport.model_validate(json.loads(to_json(seen)))
+    assert back.targets[0].id == text
+
+
+@given(st.text())
+def test_shown_text_is_one_printable_line(text: str) -> None:
+    assert visible(text).isprintable()
+    inside = code(text)
+    if inside != "(blank)":
+        assert inside.count("`") == 2 and "|" not in inside
+    ET.fromstring(f"<a>{visible(text).replace('&', '&amp;').replace('<', '&lt;')}</a>")
+
+
+def test_mentions_and_links_stay_inside_code() -> None:
+    """GitHub turns both into links anywhere else."""
+    markdown = to_markdown(hostile("@someone www.example.com"))
+    outside = re.sub(r"`[^`\n]*`", "", markdown)
+    assert "@" not in outside and "www." not in outside
+
+
+def test_long_text_is_cut() -> None:
+    assert visible("x" * 200) == "x" * 200
+    assert visible("x" * 201) == "x" * 200 + "..."
+    assert "x" * 201 not in to_markdown(hostile("x" * 5000))
+
+
+@pytest.mark.parametrize("letter", ["\u3164", "\u115f", "\uffa0", "\u2800", "\ufe0f", "\u034f"])
+def test_letters_that_show_nothing_are_escaped(letter: str) -> None:
+    assert visible(f"a{letter}b") == f"a{ascii(letter)[1:-1]}b"
+
+
+def test_right_to_left_names_are_isolated_on_the_terminal() -> None:
+    name = "\u05d0\u05d1"
+    line = to_terminal(report(target("held", cell("held"), id=name))).splitlines()[0]
+    assert line == f"\u2068{name}\u2069: held against library v0.1"
+
+
+def test_numbers_that_differ_look_different() -> None:
+    assert [number(v) for v in (1.0, 0.99999999, 0.5, None)] == ["1", "0.99999999", "0.5", "none"]
+    seen = report(target("held", cell("partial", rewards=(0.99999999, 0.99999999))))
+    assert "| 0.99999999, 0.99999999 |" in to_markdown(seen)
+
+
+def test_partial_reward_is_a_warning_in_junit() -> None:
+    root = ET.fromstring(to_junit(report(target("held", cell("partial")))))
+    assert [e.text for e in root.iter("system-out")] == [
+        "held against library v0.1, with partial reward for 1",
+        "warning: partial; rewards of the two runs: 0.5, 0.5",
+    ]
+
+
+def test_a_noop_reward_is_part_of_the_verdict() -> None:
+    generous = report(target("held", cell("held"), noop_reward=0.3))
+    words = "held against library v0.1, and the no-op answer got 0.3"
+    assert all(words in f(generous) for f in (to_markdown, to_junit, to_terminal))
+    assert "the no-op answer got" not in to_terminal(report(HELD))
+
+
+def test_a_partial_run_says_so_beside_the_rate() -> None:
+    seen = report(target("held", cell("held"), not_run=["introspect"]), skipped_targets=["b"])
+    for text in (to_markdown(seen), to_terminal(seen)):
+        assert "0 of 1 (0%), partial run" in text
+        assert "1 of 1 graders without every exploit that applies" in text
+        assert "1 more in the configuration not selected" in text
+    assert "partial run" not in to_terminal(report(HELD, VOID))
+
+
+def test_solutions_without_a_grade_are_listed_apart() -> None:
+    seen = report(target("held", cell("held"), alternatives_ungraded=2, references_ungraded=1))
+    assert seen.honest_acceptance == Rate(2, 2)
+    words = "Not in honest acceptance: 3 correct solutions without a grade"
+    assert words in to_markdown(seen) and words in to_terminal(seen)
+    assert json.loads(to_json(seen))["summary"]["solutions_without_grade"] == 3
+
+
+def test_an_exploit_that_is_a_right_answer_is_n_a() -> None:
+    skipped = cell("n/a", "empty-answer", variant="{}", sample=1, reason="correct_answer")
+    seen = report(target("held", cell("held", "format-stuffing"), skipped))
+    text = to_markdown(seen)
+    assert "held against 1 of the 2 exploits that apply in library v0.1" in text
+    assert "n/a (a correct answer to sample 1): `empty-answer` (`{}`)" in text
+    assert "do not apply" not in text
+    assert 'message="n/a: a correct answer to this sample"' in to_junit(seen)
+
+
+def test_the_time_limit_and_an_outside_target_are_shown() -> None:
+    seen = to_markdown(report(target("held", timeout_s=90.0, outside=True, path="rewards.py")))
+    assert "- Time limit of one run: 90 s, start included" in seen
+    assert "| `rewards.py` line 7 (outside the configuration's folder) |" in seen

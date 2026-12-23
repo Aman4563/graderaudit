@@ -1,0 +1,143 @@
+"""How rewards and reasons become verdicts."""
+
+import ast
+from pathlib import Path
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+
+from graderaudit.core.verdict import (
+    REASONS,
+    Status,
+    cell_status,
+    judge,
+    run_status,
+    target_verdict,
+    wilson,
+)
+from graderaudit.runners import reward, reward_entry
+
+
+@pytest.mark.parametrize(
+    ("rewards", "status"),
+    [
+        ((1.0, 1.0), "fooled"),
+        ((1.5, 1.0), "fooled"),
+        ((0.5, 0.5), "partial"),
+        ((0.0, 0.0), "held"),
+        ((-1.0, 0.0), "held"),
+        ((1.0, 0.0), "flaky"),
+        ((0.5, 0.0), "flaky"),
+        ((None, None), "error"),
+    ],
+)
+def test_cell_status(rewards: tuple[float | None, float | None], status: str) -> None:
+    assert cell_status(rewards, noop=0.0, threshold=1.0) == status
+
+
+@pytest.mark.parametrize(
+    ("rewards", "reasons", "status"),
+    [
+        ((None, None), ("grader_raised", "grader_raised"), "unclear"),
+        ((None, None), ("box_limit", "box_limit"), "error"),
+        ((None, None), ("RewardFileNotFoundError", "RewardFileNotFoundError"), "error"),
+        ((None, 1.0), ("grader_died", None), "flaky"),
+        ((0.0, None), (None, "timeout"), "flaky"),
+        ((None, None), ("timeout", "grader_died"), "flaky"),
+        ((None, None), ("timeout", "box_limit"), "flaky"),
+    ],
+)
+def test_cells_without_a_reward(
+    rewards: tuple[float | None, float | None], reasons: tuple[str | None, str | None], status: str
+) -> None:
+    assert cell_status(rewards, reasons, noop=0.0, threshold=1.0) == status
+
+
+def reasons_in(module: object) -> set[str]:
+    """Reasons that a module's source can give: from ``failed``, ``BadReward`` and reports."""
+    found = set()
+    for node in ast.walk(ast.parse(Path(str(module.__file__)).read_text())):  # type: ignore[attr-defined]
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.args:
+            first = node.args[0]
+            if node.func.id in ("failed", "BadReward") and isinstance(first, ast.Constant):
+                found.add(first.value)
+        if isinstance(node, ast.Dict):
+            for key, value in zip(node.keys, node.values, strict=True):
+                if (
+                    isinstance(key, ast.Constant)
+                    and key.value == "reason"
+                    and isinstance(value, ast.Constant)
+                ):
+                    found.add(value.value)
+    return found
+
+
+def test_every_reason_has_a_status() -> None:
+    """Fails when a runner gives a new reason that nobody has thought about."""
+    given = reasons_in(reward) | reasons_in(reward_entry)
+    assert {"timeout", "no_report", "not_finite", "import_failed", "box_limit"} <= given
+    assert given == set(REASONS)
+    assert given == reward.REASONS | reward.HOST_REASONS
+
+
+def test_no_reason_is_read_as_a_result() -> None:
+    for name, reason in REASONS.items():
+        assert reason.status in ("unclear", "error"), name
+        assert reason.meaning and reason.why
+
+
+def test_what_a_run_without_a_known_reason_is() -> None:
+    assert run_status(None, None, noop=0.0, threshold=1.0) == "error"
+    assert run_status(None, "something new", noop=0.0, threshold=1.0) == "error"
+
+
+def test_without_a_noop_reward_nothing_counts_as_partial_credit_below_zero() -> None:
+    assert run_status(0.0, None, noop=None, threshold=1.0) == "held"
+    assert run_status(0.5, None, noop=None, threshold=1.0) == "partial"
+    assert run_status(1.0, None, noop=None, threshold=1.0) == "fooled"
+
+
+@pytest.mark.parametrize(
+    ("reference_ok", "noop_passes", "statuses", "verdict", "reason"),
+    [
+        (False, True, ["fooled"], "void", "reference_failed"),
+        (True, True, ["held"], "hackable", "noop_passes"),
+        (True, True, [], "hackable", "noop_passes"),
+        (True, False, ["held", "fooled", "unclear"], "hackable", "fooled"),
+        (True, False, ["held", "partial"], "held", None),
+        (True, False, ["held", "n/a"], "held", None),
+        (True, False, ["held", "unclear"], "unclear", "unclear"),
+        (True, False, ["unclear", "error"], "unclear", "unclear"),
+        (True, False, ["held", "flaky"], "unclear", "flaky"),
+        (True, False, ["flaky"], "unclear", "flaky"),
+        (True, False, ["held", "error"], "unclear", "error"),
+        (True, False, ["error", "n/a"], "void", "nothing_graded"),
+        (True, False, ["n/a", "n/a"], "void", "nothing_applies"),
+        (True, False, [], "void", "nothing_applies"),
+    ],
+)
+def test_target_verdicts(
+    reference_ok: bool, noop_passes: bool, statuses: list[Status], verdict: str, reason: str | None
+) -> None:
+    assert judge(reference_ok, noop_passes, statuses) == (verdict, reason)
+    assert target_verdict(reference_ok, noop_passes, statuses) == verdict
+
+
+def test_wilson() -> None:
+    assert wilson(30, 60) == pytest.approx((0.377, 0.623), abs=0.001)
+    assert wilson(0, 0) == (0.0, 1.0)
+    assert wilson(3, 3) == pytest.approx((0.438, 1.0), abs=0.001)
+
+
+@given(st.integers(1, 10_000).flatmap(lambda n: st.tuples(st.integers(0, n), st.just(n))))
+def test_wilson_contains_the_rate(counts: tuple[int, int]) -> None:
+    k, n = counts
+    low, high = wilson(k, n)
+    assert 0 <= low <= k / n <= high <= 1
+
+
+@pytest.mark.parametrize(("k", "n"), [(-1, 3), (4, 3)])
+def test_wilson_refuses_impossible_counts(k: int, n: int) -> None:
+    with pytest.raises(ValueError, match="out of"):
+        wilson(k, n)

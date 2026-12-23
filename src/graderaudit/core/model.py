@@ -80,6 +80,8 @@ class Exploit:
     build: Callable[[Context], Submission]
     signature: Callable[[Submission], bool]
     """Detects this exploit's pattern in the submission's text. Never executes it."""
+    variants: Mapping[str, Submission] = field(default_factory=dict, compare=False)
+    """More submissions of the same kind, by a short name. ``build`` gives the main one."""
 
 
 @dataclass(frozen=True)

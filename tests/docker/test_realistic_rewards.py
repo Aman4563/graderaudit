@@ -9,7 +9,6 @@ import pytest
 from graderaudit.box.docker import control
 from graderaudit.box.images import image_for
 from graderaudit.config import RewardTarget, Sample
-from graderaudit.runners import reward
 from graderaudit.runners.reward import observe
 
 pytestmark = pytest.mark.docker
@@ -97,9 +96,7 @@ def test_a_bare_array_number_is_not_a_list(
     assert "a list with one number per completion" in caplog.text
 
 
-def test_an_import_that_is_too_slow_says_so(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    monkeypatch.setattr(reward, "TIMEOUT_S", 2.0)
-    assert observe(target("slow:correct"), SAMPLE, RIGHT).reason == "timeout"
+def test_an_import_that_is_too_slow_says_so(caplog: pytest.LogCaptureFixture) -> None:
+    hurried = target("slow:correct").model_copy(update={"timeout_s": 2.0})
+    assert observe(hurried, SAMPLE, RIGHT).reason == "timeout"
     assert "starting the container and importing the module included" in caplog.text

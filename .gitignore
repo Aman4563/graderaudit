@@ -1,5 +1,6 @@
 # Run store, staged tasks, withheld findings and disclosure drafts
 .graderaudit/
+graderaudit-report/
 # Local environment and secrets
 .env*
 .venv/

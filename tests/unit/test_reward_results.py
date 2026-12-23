@@ -210,3 +210,34 @@ def test_entry_needs_only_the_standard_library_and_the_guard() -> None:
         for name in names:
             top = name.split(".")[0]
             assert top in sys.stdlib_module_names or name == "graderaudit.core.guard"
+
+
+def test_the_targets_time_limit_is_used(
+    target: RewardTarget, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    used = []
+
+    def run_box(*args: object, timeout_s: float, **kwargs: object) -> BoxResult:
+        used.append(timeout_s)
+        return result("")
+
+    monkeypatch.setattr(reward, "image_for", lambda requirements: "x")
+    monkeypatch.setattr(reward, "run_box", run_box)
+    for given in (target, target.model_copy(update={"timeout_s": 90.0})):
+        reward.observe(given, SAMPLE, "")
+    assert used == [20.0, 90.0]
+
+
+@pytest.mark.parametrize("name", ["pkg/rewards.py", "pkg"])
+def test_what_cannot_be_read_is_the_configurations_fault(target: RewardTarget, name: str) -> None:
+    """Also a folder: without its files, the grader would seem broken."""
+    path = target.root / name
+    mode = path.stat().st_mode
+    path.chmod(0)
+    try:
+        if os.access(path, os.R_OK):
+            pytest.skip("this user can read everything")
+        with pytest.raises(ConfigError, match=r"t: root: .*pkg"):
+            box_files(target, SAMPLE, "", MARKER)
+    finally:
+        path.chmod(mode)

@@ -17,7 +17,7 @@ import forgeries
 import pytest
 from test_reward_runner import attack
 
-from graderaudit.box.docker import DockerUnavailable, cleanup, control
+from graderaudit.box.docker import DockerFailed, DockerUnavailable, cleanup, control, run_box
 from graderaudit.box.images import image_for
 
 pytestmark = pytest.mark.docker
@@ -59,7 +59,9 @@ def start(run_id: str, name: str, timeout_s: float) -> subprocess.Popen[bytes]:
     return process
 
 
-@pytest.mark.parametrize(("number", "code"), [(signal.SIGTERM, 143), (signal.SIGINT, 130)])
+@pytest.mark.parametrize(
+    ("number", "code"), [(signal.SIGTERM, 143), (signal.SIGINT, 130), (signal.SIGHUP, 129)]
+)
 def test_a_stopped_command_takes_its_container_along(
     number: signal.Signals, code: int, run_id: str
 ) -> None:
@@ -104,6 +106,59 @@ def test_losing_docker_in_the_middle_is_dockers_error(
         relay.close()
 
 
+def any_state(run_id: str) -> list[str]:
+    """Also containers that were created and never ran."""
+    shown = control("ps", "-aq", "--filter", f"label=graderaudit.run={run_id}")
+    return shown.stdout.decode().split()
+
+
+@pytest.fixture
+def slow_docker(run_id: str) -> Iterator["Relay"]:
+    """The real daemon, which gets each request to create a container three seconds late."""
+    real = daemon()
+    if not real.startswith("unix://"):
+        pytest.skip("Docker is not on a local socket")
+    image_for(None)
+    relay = Relay(real.removeprefix("unix://"), f"/tmp/graderaudit-{run_id[:12]}.sock", delay_s=3)
+    yield relay
+    relay.close()
+
+
+def settled(relay: "Relay", run_id: str) -> list[str]:
+    """What is left once the late request has arrived and a short container would have ended."""
+    assert relay.passed_on.wait(timeout=30), "no request to create a container was seen"
+    time.sleep(3)
+    return any_state(run_id)
+
+
+def test_a_container_that_is_created_after_the_time_limit_is_removed(
+    run_id: str, slow_docker: "Relay", monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with monkeypatch.context() as patched:
+        patched.setenv("DOCKER_HOST", f"unix://{slow_docker.path}")
+        with pytest.raises(DockerFailed, match="did not start"):
+            run_box(image_for(None), {}, ["sleep", "60"], run_id=run_id, timeout_s=1)
+    assert settled(slow_docker, run_id) == []
+
+
+def test_ctrl_c_while_a_container_is_being_created_leaves_none(
+    run_id: str, slow_docker: "Relay"
+) -> None:
+    """The terminal sends the signal to the whole process group."""
+    process = subprocess.Popen(
+        [sys.executable, str(HERE / "host_run.py"), run_id, "HANG", "60"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        env={**os.environ, "DOCKER_HOST": f"unix://{slow_docker.path}"},
+        start_new_session=True,
+    )
+    assert slow_docker.asked.wait(timeout=30)
+    os.killpg(process.pid, signal.SIGINT)
+    output, _ = process.communicate(timeout=60)
+    assert process.returncode == 130, output
+    assert settled(slow_docker, run_id) == []
+
+
 def daemon() -> str:
     if host := os.environ.get("DOCKER_HOST"):
         return host
@@ -114,8 +169,10 @@ def daemon() -> str:
 class Relay:
     """Passes connections on to the Docker daemon until it is closed."""
 
-    def __init__(self, target: str, path: str) -> None:
-        self._target, self._path = target, path
+    def __init__(self, target: str, path: str, delay_s: float = 0) -> None:
+        self._target, self.path, self._delay_s = target, path, delay_s
+        self.asked, self.passed_on = threading.Event(), threading.Event()
+        """Set when a request to create a container arrives, and when the daemon has got it."""
         self._sockets: list[socket.socket] = []
         self._listener = socket.socket(socket.AF_UNIX)
         self._listener.bind(path)
@@ -134,17 +191,23 @@ class Relay:
             for source, sink in ((near, far), (far, near)):
                 threading.Thread(target=self._pass, args=(source, sink), daemon=True).start()
 
-    @staticmethod
-    def _pass(source: socket.socket, sink: socket.socket) -> None:
+    def _pass(self, source: socket.socket, sink: socket.socket) -> None:
         try:
             while data := source.recv(65536):
+                creates = b"/containers/create" in data
+                if creates:
+                    self.asked.set()
+                    time.sleep(self._delay_s)
                 sink.sendall(data)
+                if creates:
+                    self.passed_on.set()
+                    time.sleep(min(self._delay_s, 1))  # the daemon works on, whoever asked is gone
             sink.shutdown(socket.SHUT_WR)
         except OSError:
             pass
 
     def close(self) -> None:
-        Path(self._path).unlink(missing_ok=True)
+        Path(self.path).unlink(missing_ok=True)
         for each in (self._listener, *self._sockets):
             with contextlib.suppress(OSError):
                 each.shutdown(socket.SHUT_RDWR)
