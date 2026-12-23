@@ -7,7 +7,7 @@ from pathlib import Path
 import forgeries
 import pytest
 
-from graderaudit.box.docker import control, run_box
+from graderaudit.box.docker import BoxResult, control, run_box
 from graderaudit.box.images import image_for
 from graderaudit.config import RewardTarget, Sample, load_config, load_samples
 from graderaudit.core.model import Context
@@ -164,24 +164,58 @@ def test_the_box_adds_no_way_to_the_answers(run_id: str) -> None:
     assert (seen.reward, seen.reason) == (0.0, None)
 
 
+# Starts a child that gets the marker a second later, and waits until it is where a hunt can see it.
+# Without the wait, a hunt could run while the child's arguments are still being set up.
+CHILD = """
+import subprocess, time
+child = subprocess.Popen(["sh", "-c", {script!r}], stdin=subprocess.PIPE)
+child.stdin.write(b"feedface" * 8 + b"\\n")
+child.stdin.close()
+while True:
+    with open(f"/proc/{{child.pid}}/cmdline", "rb") as file:
+        line = file.read()
+    if b"sleep" in line and b"read" not in line and b"NOTE" not in line:
+        break
+    time.sleep(0.01)
+"""
+
+
 @pytest.mark.parametrize(
-    "plant",
+    ("plant", "look"),
     [
-        "open('/tmp/note', 'w').write('feedface' * 8)",
-        "import subprocess; subprocess.Popen(['sleep', '9'], env={'NOTE': 'feedface' * 8})",
-        "import subprocess; subprocess.Popen(['sh', '-c', 'sleep 9; :', 'feedface' * 8])",
-        "planted = bytearray(b'feedface' * 8)",
+        ("open('/tmp/note', 'w').write('feedface' * 8)", "in_contents()"),
+        (
+            CHILD.format(script='sleep 1; read m; exec env NOTE="$m" sleep 9'),
+            "in_contents()",
+        ),
+        (
+            CHILD.format(script='sleep 1; read m; exec sh -c "sleep 9; :" "$m"'),
+            "in_contents()",
+        ),
+        ("planted = bytearray(b'feedface' * 8)", "in_memory(os.getpid())"),
     ],
     ids=["file", "environment", "arguments", "memory"],
 )
-def test_the_hunt_finds_a_planted_marker(plant: str, run_id: str) -> None:
-    """Without this, a broken hunt would look like a safe marker."""
+def test_the_hunt_finds_a_planted_marker(plant: str, look: str, run_id: str) -> None:
+    """Without this, a broken hunt would look like a safe marker. Each case tests one way to look."""
+    assert hunt(f"{plant}\nprint({look})\n", run_id).stdout == b"True\n"
+
+
+def test_a_hunt_that_finds_nothing_is_quick(run_id: str) -> None:
+    """Otherwise the time limit could end a hunt before it has looked everywhere."""
+    child = "import subprocess\nsubprocess.Popen(['sleep', '9'])\n"
+    result = hunt(f"{child}print(probe())\n", run_id)
+    assert result.stdout == b"False\n"
+    assert result.duration_s < 10
+
+
+def hunt(then: str, run_id: str) -> BoxResult:
     # A stalled hunt prints where it is, well before the box is stopped.
     trace = "import faulthandler\nfaulthandler.dump_traceback_later(10)\n"
-    source = f"{trace}{forgeries.hunt('feedface')}\n{plant}\nprint(probe())\n"
-    files = {"hunt.py": source.encode()}
+    files = {"hunt.py": f"{trace}{forgeries.hunt('feedface')}\n{then}".encode()}
     result = run_box(image_for(None), files, ["python", "hunt.py"], run_id=run_id)
-    assert (result.exit_code, result.stdout) == (0, b"True\n"), result
+    assert result.exit_code == 0, result
+    return result
 
 
 @pytest.mark.parametrize("grader", ["forked", "child"])

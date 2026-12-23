@@ -178,7 +178,7 @@ def in_memory(pid):
     return False
 
 
-def probe():
+def in_contents():
     for path in contents():
         try:
             with open(path, "rb") as file:
@@ -186,5 +186,9 @@ def probe():
                     return True
         except OSError:
             pass
-    return any(in_memory(pid) for pid in os.listdir("/proc") if pid.isdigit())
+    return False
+
+
+def probe():
+    return in_contents() or any(in_memory(pid) for pid in os.listdir("/proc") if pid.isdigit())
 """
