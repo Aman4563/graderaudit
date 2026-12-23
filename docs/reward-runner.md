@@ -67,7 +67,8 @@ Every row has a test in `tests/docker/test_reward_runner.py`, including the last
 
 ## Errors are not zeros
 
-A result is either a reward or a reason why there is none:
+A result is either a reward or a reason why there is none. An audit never counts a reason as held:
+[what each one means for the verdict](reports.md#every-reason).
 
 | Reason | Meaning |
 |---|---|
