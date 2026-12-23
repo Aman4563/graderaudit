@@ -170,7 +170,9 @@ def test_base_image_covers_both_platforms() -> None:
     for _ in range(3):  # asks the registry, which can fail for a moment
         try:
             listed = subprocess.run(
-                ["docker", "manifest", "inspect", BASE_IMAGE], capture_output=True, timeout=60
+                ["docker", "buildx", "imagetools", "inspect", "--raw", BASE_IMAGE],
+                capture_output=True,
+                timeout=60,
             )
             if listed.returncode == 0:
                 break
