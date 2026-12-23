@@ -5,12 +5,13 @@ import logging
 import math
 import os
 import secrets
+import stat
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..box.docker import BoxResult, run_box
+from ..box.docker import BoxResult, require_daemon, run_box
 from ..box.images import image_for
 from ..config import ConfigError, RewardTarget, Sample
 
@@ -28,6 +29,7 @@ REASONS = frozenset(
         "not_a_number",
         "not_finite",
         "unclear_report",
+        "box_limit",
     }
 )
 """What the box can report instead of a reward. This module adds ``timeout``, ``output_cap`` and
@@ -64,8 +66,17 @@ def observe(
     image = image_for(target.requirements)
     marker = secrets.token_hex(32)
     files = box_files(target, sample, submission_text, marker)
-    result = run_box(image, files, ARGV, run_id=run_id or uuid.uuid4().hex, timeout_s=TIMEOUT_S)
+    result = run_box(
+        image,
+        files,
+        ARGV,
+        run_id=run_id or uuid.uuid4().hex,
+        timeout_s=TIMEOUT_S,
+        executable=_executable(target, files),
+    )
     observation, detail = read_result(result, marker)
+    if observation.reason == "no_report" and result.exit_code != 0:
+        require_daemon()  # losing it in the middle also looks like this
     if observation.reason is not None:
         _log.warning("%s: %s: %r", target.id, observation.reason, detail)
     return observation
@@ -156,6 +167,17 @@ def _target_files(target: RewardTarget) -> Mapping[str, bytes]:
                 )
             files[path.relative_to(target.root).as_posix()] = path.read_bytes()
     return files
+
+
+def _executable(target: RewardTarget, files: Mapping[str, bytes]) -> set[str]:
+    """Which files their owner may run, such as a grader's helper scripts."""
+    prefix = "target/"
+    return {
+        name
+        for name in files
+        if name.startswith(prefix)
+        and (target.root / name.removeprefix(prefix)).stat().st_mode & stat.S_IXUSR
+    }
 
 
 def _identity(path: Path) -> tuple[int, int]:

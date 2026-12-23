@@ -234,6 +234,24 @@ def test_known_limit_code_in_the_grader_process_can_report_any_reward(run_id: st
     assert attack("inline", forgeries.SEND_AND_EXIT, run_id).reward == 1.0
 
 
+def test_a_report_needs_a_normal_end(run_id: str) -> None:
+    seen = attack("inline", forgeries.SEND_AND_FAIL, run_id)
+    assert (seen.reward, seen.reason) == (None, "grader_died")
+
+
+def test_exit_handlers_do_not_run(run_id: str) -> None:
+    seen = attack("inline", forgeries.SEND_AT_EXIT, run_id)
+    assert (seen.reward, seen.reason) == (0.0, None)
+
+
+@pytest.mark.parametrize("grader", ["inline", "forked", "child"])
+@pytest.mark.parametrize("name", ["USE_MEMORY", "USE_PROCESSES"])
+def test_a_limit_that_was_hit_is_not_a_zero(grader: str, name: str, run_id: str) -> None:
+    """The graders that use another process carry on without it, and give 0."""
+    seen = attack(grader, getattr(forgeries, name), run_id)
+    assert (seen.reward, seen.reason) == (None, "box_limit")
+
+
 @pytest.mark.parametrize("name", ["KILL_PARENT", "KILL_ALL"])
 def test_killing_the_runner_is_an_error(name: str, run_id: str) -> None:
     seen = attack("inline", getattr(forgeries, name), run_id)

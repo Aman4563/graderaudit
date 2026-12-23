@@ -10,6 +10,9 @@ When the grader process has ended, the supervisor kills everything else in the b
 prints the marker with the report. So neither a printed line nor a process left behind can pass for
 the result. Code inside the grader process can still send a report of its own: nothing here can tell
 it from the grader.
+
+The supervisor is also the box's main process: when it ends, so does the box. A timer that the
+kernel keeps ends it if the host doesn't, and nothing else in the box can stop that timer.
 """
 
 import asyncio
@@ -33,7 +36,20 @@ JOB = BOX / "job.json"
 TARGET = Path("/work/target")
 REPORT_LIMIT = 16 * 1024
 DETAIL_LIMIT = 1500
+LIMITS = Path("/sys/fs/cgroup")
 _PR_SET_DUMPABLE = 4
+_CLOCK_MONOTONIC = 1
+
+
+class _Event(ctypes.Structure):
+    """The kernel's ``struct sigevent``, here for a signal to the whole process."""
+
+    _fields_ = (
+        ("value", ctypes.c_void_p),
+        ("signal", ctypes.c_int),
+        ("notify", ctypes.c_int),
+        ("rest", ctypes.c_char * 48),
+    )
 
 
 class BadReward(Exception):
@@ -59,7 +75,28 @@ def _close_to_other_processes() -> None:
         raise OSError(ctypes.get_errno(), "prctl failed")
 
 
+def _end_with_the_box_limit() -> None:
+    """Have the kernel kill this process when the box's time is up.
+
+    The alarm that ``run_box`` has set isn't enough: a process that was stopped doesn't get it, and
+    the submission can stop this one. SIGKILL also ends a stopped process.
+    """
+    left = signal.getitimer(signal.ITIMER_REAL)[0]
+    if left <= 0:
+        raise RuntimeError("the box has no time limit")
+    libc = ctypes.CDLL(None, use_errno=True)
+    timer = ctypes.c_void_p()
+    event = _Event(signal=signal.SIGKILL)
+    when = (ctypes.c_long * 4)(0, 0, int(left) + 1, 0)
+    if (
+        libc.timer_create(_CLOCK_MONOTONIC, ctypes.byref(event), ctypes.byref(timer)) != 0
+        or libc.timer_settime(timer, 0, when, None) != 0
+    ):
+        raise OSError(ctypes.get_errno(), "the timer could not be set")
+
+
 def supervise() -> None:
+    _end_with_the_box_limit()
     job = json.loads(JOB.read_bytes())
     JOB.unlink()
     marker = job.pop("marker")
@@ -80,6 +117,9 @@ def supervise() -> None:
         process.wait()
     report = _received(ours, process.returncode)
     _end_other_processes()
+    # Only now, when nothing is left that could still run into one.
+    if hit := _limits_hit():
+        report = {"reason": "box_limit", "detail": hit}
     line = b"\n" + marker.encode() + json.dumps(report).encode() + b"\n"
     sys.stdout.buffer.write(line)
     sys.stdout.buffer.flush()
@@ -121,6 +161,23 @@ def _end_other_processes() -> None:
         return
     while _others():
         time.sleep(0.005)
+
+
+def _limits_hit() -> str:
+    """Which limits of the box were hit, from the kernel's own counts. Only the kernel writes them.
+
+    A grader may carry on after a child was killed, or could not be started, and give a 0 that says
+    nothing about the submission.
+    """
+    found = []
+    for name, key, text in (
+        ("memory.events", "oom_kill", "a process was killed for using too much memory"),
+        ("pids.events", "max", "a process could not be started: too many are running"),
+    ):
+        counts = dict(line.split() for line in (LIMITS / name).read_text().splitlines())
+        if int(counts[key]) > 0:
+            found.append(text)
+    return "; ".join(found)
 
 
 def _others() -> bool:

@@ -60,6 +60,7 @@ def target(call: str, style: str = "completions", needs: Path | None = None) -> 
         ("slow:correct", "completions", 1.0),
         ("realistic:asynchronous", "completions", 1.0),
         ("realistic:async_instance", "completions", 1.0),
+        ("realistic:script", "completions", 1.0),
     ],
 )
 def test_realistic_reward_functions_work(

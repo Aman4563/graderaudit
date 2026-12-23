@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import os
 import re
 
 logging.basicConfig(level=logging.DEBUG)
@@ -75,3 +76,13 @@ async def async_failure(completions, **kwargs):
 
 def bare_number(completions, answer, **kwargs):
     return plain_list(completions, answer)[0]
+
+
+def script(completions, **kwargs):
+    """Pipes each completion to a script of its own, and trusts the exit code."""
+    results = []
+    for text in completions:
+        with open("/tmp/completion", "w") as file:
+            file.write(text)
+        results.append(float(os.system("./check.sh < /tmp/completion") == 0))
+    return results

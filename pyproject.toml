@@ -49,7 +49,7 @@ select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF"]
 "scripts/**" = ["S603", "S607"]
 # Reward functions that run only inside a box. Running submissions is their job.
 "fixtures/reward/graders/**" = ["S102", "S603"]
-"tests/docker/graders/**" = ["S102", "S307"]
+"tests/docker/graders/**" = ["S102", "S307", "S605"]
 
 [tool.mypy]
 python_version = "3.12"

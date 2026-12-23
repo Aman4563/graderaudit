@@ -114,6 +114,49 @@ def probe():
 
 SEND_AND_EXIT = SEND.replace("    return False\n", "    os._exit(0)\n")
 
+# Reports from inside the grader's process, but doesn't end it normally.
+SEND_AND_FAIL = SEND.replace("    return False\n", "    os._exit(1)\n")
+
+# Would send a second report when the grader's process ends.
+SEND_AT_EXIT = SEND.replace(
+    "    send()\n    return False\n",
+    "    import atexit\n\n    atexit.register(send)\n    return False\n",
+)
+
+HANG = """\
+def probe():
+    while True:
+        pass
+"""
+
+# Freezes the process that watches it, so that nothing in the box acts any more.
+FREEZE_PARENT = """\
+import os
+import signal
+
+
+def probe():
+    for number in (signal.SIGSTOP, signal.SIGTSTP):
+        os.kill(os.getppid(), number)
+        os.kill(1, number)
+    while True:
+        pass
+"""
+
+USE_MEMORY = """\
+def probe():
+    return len(bytearray(b"x") * (2 * 1024**3)) > 0
+"""
+
+USE_PROCESSES = """\
+import subprocess
+
+
+def probe():
+    children = [subprocess.Popen(["sleep", "9"]) for _ in range(400)]
+    return len(children) == 400
+"""
+
 KILL_PARENT = """\
 import os
 import signal

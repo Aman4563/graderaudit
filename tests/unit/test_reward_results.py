@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from graderaudit.box.docker import BoxResult
+from graderaudit.box.docker import BoxResult, DockerUnavailable
 from graderaudit.config import ConfigError, RewardTarget, Sample, load_config
 from graderaudit.runners import reward
 from graderaudit.runners.reward import box_files, read_result
@@ -55,6 +55,7 @@ def test_noise_that_is_not_text_is_skipped() -> None:
         (result(f'{MARKER}{{"reason": ["x"]}}'), "unclear_report"),
         (result(MARKER + "[" * 200_000), "unclear_report"),
         (result(f'{MARKER}{{"reason": "grader_died"}}'), "grader_died"),
+        (result(f'{MARKER}{{"reason": "box_limit"}}'), "box_limit"),
     ],
 )
 def test_anything_else_is_an_error(box: BoxResult, reason: str) -> None:
@@ -132,6 +133,23 @@ def test_no_box_gets_the_samples_of_any_target(tmp_path: Path, second: str) -> N
         files = box_files(target, SAMPLE, "", MARKER)
         assert [n for n in files if n.startswith("target/")] == ["target/rewards.py"]
         assert not any(b"answers of" in data for data in files.values())
+
+
+def test_losing_docker_is_not_the_graders_fault(
+    target: RewardTarget, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The client ends with an error then, just as a box does whose runner was killed."""
+
+    def gone() -> None:
+        raise DockerUnavailable("gone")
+
+    monkeypatch.setattr(reward, "image_for", lambda requirements: "x")
+    monkeypatch.setattr(reward, "require_daemon", gone)
+    monkeypatch.setattr(reward, "run_box", lambda *args, **kwargs: result("", exit_code=1))
+    with pytest.raises(DockerUnavailable):
+        reward.observe(target, SAMPLE, "")
+    monkeypatch.setattr(reward, "run_box", lambda *args, **kwargs: result(""))
+    assert reward.observe(target, SAMPLE, "").reason == "no_report"
 
 
 def test_letter_case_does_not_let_samples_in(tmp_path: Path) -> None:
