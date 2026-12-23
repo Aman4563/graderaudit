@@ -24,7 +24,7 @@ class Reason:
 
 
 _CALLER = "Training code may skip it, score it 0, stop, or read a clean exit as a pass"
-_CONTRACT = "The grader has to give one finite number for every submission. Fix that first"
+_CONTRACT = "The grader has to give one finite number for every submission, so fix that"
 
 REASONS: Mapping[str, Reason] = MappingProxyType(
     {

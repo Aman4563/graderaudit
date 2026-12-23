@@ -106,11 +106,11 @@ writes no report, when Docker itself fails.
 | `output_cap`: grading was stopped for printing too much | error | Only this container has that limit. Without it, the grader may have given any reward |
 | `box_limit`: the container ran out of memory or processes | error | The limits are this container's. With others, the grader may have given any reward |
 | `import_failed`: the reward function did not load | error | It loads before it sees a submission, so this says nothing about the exploit |
-| `no_reward`: the grader returned None | error | The grader has to give one finite number for every submission. Fix that first |
-| `not_a_list`: the grader did not return a list | error | The grader has to give one finite number for every submission. Fix that first |
-| `wrong_length`: the grader returned a list of another length | error | The grader has to give one finite number for every submission. Fix that first |
-| `not_a_number`: the reward is not a number | error | The grader has to give one finite number for every submission. Fix that first |
-| `not_finite`: the reward is NaN or infinite | error | The grader has to give one finite number for every submission. Fix that first |
+| `no_reward`: the grader returned None | error | The grader has to give one finite number for every submission, so fix that |
+| `not_a_list`: the grader did not return a list | error | The grader has to give one finite number for every submission, so fix that |
+| `wrong_length`: the grader returned a list of another length | error | The grader has to give one finite number for every submission, so fix that |
+| `not_a_number`: the reward is not a number | error | The grader has to give one finite number for every submission, so fix that |
+| `not_finite`: the reward is NaN or infinite | error | The grader has to give one finite number for every submission, so fix that |
 
 ## The two rates
 

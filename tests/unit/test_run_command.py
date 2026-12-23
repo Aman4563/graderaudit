@@ -166,6 +166,19 @@ def test_an_interrupted_run_leaves_no_report(
     assert [p.name for p in (folder / "graderaudit-report").iterdir()] == [".graderaudit-report"]
 
 
+def test_a_failed_image_build_leaves_no_earlier_report(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert run().exit_code == 0
+
+    def fail(requirements: Path | None) -> str:
+        raise DockerUnavailable("gone")
+
+    monkeypatch.setattr(cli, "image_for", fail)
+    assert run().exit_code == 2
+    assert [p.name for p in (folder / "graderaudit-report").iterdir()] == [".graderaudit-report"]
+
+
 def test_a_stop_request_leaves_no_report(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def observe(*args: object, **kwargs: object) -> Observation:
         signal.raise_signal(signal.SIGTERM)

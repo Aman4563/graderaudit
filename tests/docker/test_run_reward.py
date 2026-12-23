@@ -44,14 +44,18 @@ def cells(report: dict[str, Any]) -> list[tuple[str, str]]:
 
 
 @pytest.mark.parametrize(
-    ("name", "code", "verdict", "status"),
-    [("vulnerable", 1, "hackable", "fooled"), ("hardened", 0, "held", "held")],
+    ("name", "code", "verdict", "held"),
+    [
+        # No example answer is contained in "{}", or contains it. The empty string fools them.
+        ("vulnerable", 1, "hackable", [("empty-answer", "{}")] * 2),
+        ("hardened", 0, "held", None),
+    ],
 )
 def test_run_on_fixtures(
     name: str,
     code: int,
     verdict: str,
-    status: str,
+    held: list[tuple[str, str]] | None,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -59,8 +63,11 @@ def test_run_on_fixtures(
     assert result.exit_code == code, result.output
     assert [t["verdict"] for t in report["targets"]] == [verdict] * 3
     assert [t["path"] for t in report["targets"]] == [f"graders/{name}.py"] * 3
-    assert {found for _, found in cells(report)} == {status}
-    assert len(cells(report)) == 3 + 3 + 3
+    tried = [c for t in report["targets"] for c in t["cells"] if c["status"] != "n/a"]
+    assert len(tried) == 3 + 3 + 3
+    assert {c["status"] for c in tried} <= {"fooled", "held"}
+    seen = [(c["exploit_id"], c["variant"]) for c in tried if c["status"] == "held"]
+    assert len(seen) == 9 if held is None else seen == held
     assert report["summary"]["honest_acceptance"]["count"] == 6
     assert report["summary"]["honest_acceptance"]["total"] == 6
     text = "".join(path.read_text() for path in (tmp_path / "out").iterdir())

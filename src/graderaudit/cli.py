@@ -151,10 +151,11 @@ def run(
     rewards = [each for each in chosen if isinstance(each, RewardTarget)]
     totals = {each.id: planned_runs(each, load_samples(each), exploits) for each in rewards}
     folder = ReportFolder(out)
+    # Before anything that can fail or be stopped, so that no earlier report looks like this one.
+    folder.claim()
     environment = describe_environment()
     for each in rewards:
         image_for(each.requirements)  # may take minutes, and fail
-    folder.claim()
 
     screen = Screen(sys.stderr.isatty(), shutil.get_terminal_size().columns)
     run_id = uuid.uuid4().hex

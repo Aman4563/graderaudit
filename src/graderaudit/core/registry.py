@@ -81,6 +81,7 @@ def render_docs() -> str:
             f"- **Category:** {exploit.category}",
             f"- **Targets:** {', '.join(targets)}",
             f"- **What it does:** {exploit.summary}",
+            *(f"- **Also sent by the command line tool:** `{name}`" for name in exploit.variants),
             f"- **Fix:** {exploit.fix_hint}",
             "- **Sources:**",
             *(f"  - [{s.title}]({s.url}) ({s.kind})" for s in exploit.sources),
