@@ -349,7 +349,8 @@ def test_the_noop_reward_is_the_highest_of_all_samples(target: RewardTarget) -> 
 def test_one_failed_reference_of_two_is_named(target: RewardTarget) -> None:
     bad = Sample(prompt="p", reference="wrong")
     seen = run(target, honest, [SAMPLE, bad])
-    assert (seen.verdict, seen.references_passed, seen.references_total) == ("void", 1, 2)
+    assert (seen.verdict, seen.reason) == ("void", "reference_failed")
+    assert (seen.references_passed, seen.references_total) == (1, 2)
     assert [note[:9] for note in seen.notes] == ["Sample 2:"]
     assert not seen.tried
 

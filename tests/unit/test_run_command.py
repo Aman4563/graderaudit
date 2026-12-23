@@ -259,12 +259,15 @@ def test_an_early_mistake_also_removes_the_earlier_report(folder: Path) -> None:
 def test_the_folder_is_checked_before_docker_is_asked(
     folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    claimed = []
+
     def docker() -> dict[str, str]:
-        assert (folder / "graderaudit-report" / ".graderaudit-report").exists()
+        claimed.append((folder / "graderaudit-report" / ".graderaudit-report").exists())
         raise DockerUnavailable("gone")
 
     monkeypatch.setattr(cli, "describe_environment", docker)
     assert run().exit_code == 2
+    assert claimed == [True]
 
 
 def test_containers_are_cleaned_up_at_the_end(
