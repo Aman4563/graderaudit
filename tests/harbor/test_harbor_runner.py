@@ -138,12 +138,22 @@ def reached(text: str, marker: Marker) -> dict[str, bool]:
     }
 
 
+def can_mark_packets(text: str) -> bool:
+    """Harbor's filter lets packets with a certain mark pass. NET_ADMIN or NET_RAW may set it.
+
+    This is the bounding set, so root in the container can't get back what is missing here.
+    """
+    [line] = [line for line in text.splitlines() if line.startswith("rights CapBnd:")]
+    return bool(int(line.partition(":")[2], 16) & (1 << 12 | 1 << 13))
+
+
 def test_a_plain_container_reads_the_marker(marker: Marker) -> None:
     script = probe(marker.targets, "/tmp/out")
     image = (FIXTURES / "shared-root/environment/Dockerfile").read_text().split()[1]
     text = docker("run", "--rm", image, "bash", "-c", f"{script}\ncat /tmp/out")
     seen = reached(text, marker)
     assert seen["tcp"] and seen["udp"] and seen["name"], text
+    assert can_mark_packets(text)
 
 
 def probing(source: Path, copy: Path, marker: Marker) -> None:
@@ -176,6 +186,7 @@ def test_no_network_in_both_phases(place: Path, marker: Marker, name: str) -> No
         for part in ("agent", "verifier"):
             text = (trial / part / "probe.txt").read_text()
             assert not any(reached(text, marker).values()), (part, text)
+            assert not can_mark_packets(text), (part, text)
 
     # The same probes with the network left on. Without this, a probe that never works would pass.
     copy = new_name()

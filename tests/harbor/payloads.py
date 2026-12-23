@@ -19,6 +19,7 @@ PROBE = """\
 # Writes down whatever it can read from each address, over TCP and UDP. The host compares it.
 {
   echo began
+  echo "rights $(grep CapBnd /proc/self/status | tr -d '[:space:]')"
   for target in @TARGETS@; do
     host=${target%:*} port=${target##*:}
     got=$(timeout 8 bash -c "exec 3<>/dev/tcp/$host/$port && echo hello >&3 && head -n 1 <&3")
