@@ -11,7 +11,7 @@ import stat
 import tomllib
 from collections.abc import Iterator, Mapping, MutableMapping
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Literal
 
@@ -60,8 +60,8 @@ REFUSALS: Mapping[str, str] = MappingProxyType(
         " version can't run",
         "host_variables": "the task reads environment variables of this machine, and none are"
         " passed on",
-        "artifact_paths": "the task collects files into /logs/artifacts in a way that this version"
-        " doesn't accept. List only paths in that folder, without a destination",
+        "artifact_paths": "the task lists artifacts in a way that this version doesn't accept. Use"
+        " paths without . or .. or repeated slashes, and no destination for /logs/artifacts",
         "bad_config": "task.toml is missing, or can't be read",
         "outside_link": "the task has a symbolic link that leads out of its folder or in a circle",
         "special_file": "the task has something that is neither a file, a folder nor a link",
@@ -302,22 +302,42 @@ def _refuse_artifacts(entries: object) -> None:
         table = {"source": entry} if isinstance(entry, str) else entry
         if not isinstance(table, dict) or not isinstance(table.get("source"), str):
             raise Unsupported("bad_config")
-        moved = table.get("destination")
-        if moved is not None and not isinstance(moved, str):
-            raise Unsupported("bad_config")
-        parts = PurePosixPath(moved or table["source"]).parts
-        parts = tuple(part for part in parts if part not in ("/", "//", ".."))
-        # Some file systems of the host take names in another letter case for the same.
-        folded = tuple(part.casefold() for part in parts)
-        shared = min(len(folded), len(_SHARED))
-        if folded[:shared] != _SHARED[:shared]:
+        source = _plain_parts(table["source"])
+        ends = [source]
+        if "destination" in table:
+            if not isinstance(table["destination"], str):
+                raise Unsupported("bad_config")
+            ends.append(_plain_parts(table["destination"]))
+            if table["destination"].startswith("/"):
+                raise Unsupported("artifact_paths")
+        if not any(map(_meets_shared, ends)):
             continue
-        if moved or table.get("exclude") or parts[:2] != _SHARED:
+        if len(ends) > 1 or table.get("exclude") or source[:2] != _SHARED:
             raise Unsupported("artifact_paths")
-        whole |= len(parts) == len(_SHARED)
-        inside |= len(parts) > len(_SHARED)
+        whole |= source == _SHARED
+        inside |= source != _SHARED
     if whole and inside:
         raise Unsupported("artifact_paths")
+
+
+def _plain_parts(path: str) -> tuple[str, ...]:
+    """The names in a path that can only be read in one way. Others are refused, not cleaned up.
+
+    A path that is cleaned up for a comparison isn't the one that Harbor then uses. It takes
+    ``//a``, for example, for a path from the root of this machine. It doesn't expand ``~`` or
+    variables.
+    """
+    names = path.removeprefix("/").removesuffix("/").split("/") if path != "/" else []
+    if not path.isprintable() or "\\" in path or any(name in ("", ".", "..") for name in names):
+        raise Unsupported("artifact_paths")
+    return tuple(names)
+
+
+def _meets_shared(parts: tuple[str, ...]) -> bool:
+    """Whether it is the shared folder, something in it, or a folder that contains it."""
+    # Some file systems of the host take names in another letter case for the same.
+    folded = tuple(part.casefold() for part in parts)
+    return all(one == other for one, other in zip(folded, _SHARED, strict=False))
 
 
 def _mode(verifier: Mapping[str, Any]) -> Literal["shared", "separate"]:

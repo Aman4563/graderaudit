@@ -26,7 +26,7 @@ from graderaudit.runners.harbor import (
     new_name,
     observe_harbor,
 )
-from graderaudit.runners.harbor_stage import Staged, stage
+from graderaudit.runners.harbor_stage import Staged, _plain_parts, stage
 from graderaudit.runners.reward import Observation
 
 pytestmark = pytest.mark.harbor
@@ -265,3 +265,16 @@ def test_every_failure_that_harbor_knows_has_a_reason() -> None:
     known = {name for name, policy in ERROR_POLICIES.items() if not policy.has_valid_reward}
     assert known <= set(HARBOR_REASONS)
     assert {HARBOR_REASONS[name] for name in known} <= set(REASONS)
+
+
+@pytest.mark.parametrize("path", ["/app/a", "/app/a/", "a", "~/a", "/$HOME/a", "/${HOME}/a", " /a"])
+@pytest.mark.parametrize("field", ["source", "destination"])
+def test_harbor_reads_accepted_artifact_paths_like_the_check(field: str, path: str) -> None:
+    from harbor.models.task.config import ArtifactConfig
+    from harbor.trial.artifact_handler import artifact_host_path
+
+    if field == "destination":
+        path = path.removeprefix("/")
+    artifact = ArtifactConfig(**{"source": "/x", field: path})
+    base = Path("/job/artifacts")
+    assert artifact_host_path(base, artifact) == base.joinpath(*_plain_parts(path))

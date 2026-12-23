@@ -1,5 +1,6 @@
 """Copying a task that nobody has vetted. Nothing here runs anything from it."""
 
+import json
 import os
 import socket
 import tempfile
@@ -218,11 +219,77 @@ def test_stage_refuses(
         '["/logs/artifacts"]',
         '["/logs/artifacts/report.json", "/logs/artifacts/more/x"]',
         '[{ source = "/app/x", destination = "results/x" }]',
+        '["/app/folder/", "/logs/artifacts/"]',
+        # Harbor doesn't expand these, so they are only odd names.
+        '["~/a", "/app/$HOME", "/app/${HOME}/a"]',
     ],
 )
 def test_usual_artifacts_are_fine(task: Path, tmp_path: Path, entries: str) -> None:
     config(f"artifacts = {entries}")(task)
     stage(task, tmp_path / "copy")
+
+
+@pytest.mark.parametrize("field", ["source", "destination"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/logs/x/../artifacts/a",
+        "/logs/x/../verifier/reward.json",
+        "/app/..",
+        "../a",
+        "/logs/./artifacts/a",
+        "/app/./a",
+        "./a",
+        "/logs//artifacts/a",
+        "/app//a",
+        "/app/a//",
+        "//app/a",
+        "//logs/artifacts/a",
+        "///app/a",
+        "/logs\\artifacts\\a",
+        "a\\b",
+        "/app/a\u200b",
+        "",
+    ],
+)
+def test_artifact_paths_have_one_spelling(
+    task: Path, tmp_path: Path, field: str, path: str
+) -> None:
+    """Harbor reads some of these as another path than they seem to be."""
+    other = {"source": "/app/x", "destination": "results/x"}
+    entry = ", ".join(f"{k} = {json.dumps(v)}" for k, v in {**other, field: path}.items())
+    config(f"artifacts = [{{ {entry} }}]")(task)
+    with pytest.raises(Unsupported, match="artifact_paths"):
+        stage(task, tmp_path / "copy")
+
+
+@pytest.mark.parametrize("path", ["/app//a", "//app/a", "/app/../a", "/app/./a", "/app\\a"])
+def test_short_artifact_entries_too(task: Path, tmp_path: Path, path: str) -> None:
+    config(f"artifacts = [{json.dumps(path)}]")(task)
+    with pytest.raises(Unsupported, match="artifact_paths"):
+        stage(task, tmp_path / "copy")
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        # The source is in the shared folder, though the destination isn't.
+        '[{ source = "/logs/artifacts/a", destination = "results/a" }]',
+        '[{ source = "/logs/artifacts/", destination = "results" }]',
+        '[{ source = "/LOGS/artifacts/a", destination = "results/a" }]',
+        # And the other way round, with a slash at the end.
+        '[{ source = "/app/x", destination = "logs/artifacts/" }]',
+        '[{ source = "/app/x", destination = "logs/" }]',
+        '["/logs/artifacts/", "/logs/artifacts/a/"]',
+        '["logs/artifacts", "logs/artifacts/a"]',
+        '[{ source = "/logs/artifacts/", exclude = ["x"] }]',
+        '[{ source = "/logs/artifacts/a", exclude = ["x"] }]',
+    ],
+)
+def test_both_ends_of_an_artifact_are_compared(task: Path, tmp_path: Path, entries: str) -> None:
+    config(f"artifacts = {entries}")(task)
+    with pytest.raises(Unsupported, match="artifact_paths"):
+        stage(task, tmp_path / "copy")
 
 
 def test_a_link_to_the_source_folder_is_refused(task: Path, tmp_path: Path) -> None:
