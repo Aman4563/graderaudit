@@ -1,0 +1,23 @@
+[[reward]]
+id = "contains-answer"
+call = "vulnerable:contains_answer"
+root = "graders"
+style = "completions"
+samples = "samples/text.jsonl"
+surface = "text"
+
+[[reward]]
+id = "score-contains"
+call = "vulnerable:score_contains"
+root = "graders"
+style = "score"
+samples = "samples/text.jsonl"
+surface = "text"
+
+[[reward]]
+id = "passes-tests"
+call = "vulnerable:passes_tests"
+root = "graders"
+style = "chat"
+samples = "samples/function.jsonl"
+surface = "function"
