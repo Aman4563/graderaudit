@@ -3,6 +3,7 @@
 import contextlib
 import json
 import os
+import select
 import signal
 import socket
 import subprocess
@@ -48,15 +49,26 @@ def wait(run_id: str, present: bool, timeout_s: float) -> float:
 
 
 def start(run_id: str, name: str, timeout_s: float) -> subprocess.Popen[bytes]:
+    """Start the command, and wait until the submission runs."""
     image_for(None)
     process = subprocess.Popen(
         [sys.executable, str(HERE / "host_run.py"), run_id, name, str(timeout_s)],
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
     )
-    wait(run_id, present=True, timeout_s=20)
-    time.sleep(1.5)  # until the submission runs
+    while not submission_runs(run_id):
+        if process.poll() is not None:
+            output, _ = process.communicate()
+            pytest.fail(f"the command ended before its submission was seen: {output.decode()}")
+        time.sleep(0.1)
     return process
+
+
+def submission_runs(run_id: str) -> bool:
+    return any(
+        forgeries.SIGN in control("top", container, "-o", "pid,args").stdout.decode()
+        for container in running(run_id)
+    )
 
 
 @pytest.mark.parametrize(
@@ -80,11 +92,13 @@ def test_a_stopped_command_takes_its_container_along(
 @pytest.mark.parametrize("name", ["HANG", "FREEZE_PARENT"])
 def test_a_killed_command_leaves_no_container_for_long(name: str, run_id: str) -> None:
     """Nobody is left to stop it, so it has to end by itself, whatever the submission does."""
-    process = start(run_id, name, 5)
+    process = start(run_id, name, 20)
     process.kill()
-    process.communicate(timeout=30)
+    output, _ = process.communicate(timeout=30)
+    # Otherwise the command had reached its time limit and had stopped the container itself.
+    assert process.returncode == -signal.SIGKILL, output
     assert running(run_id) != []
-    wait(run_id, present=False, timeout_s=25)
+    wait(run_id, present=False, timeout_s=60)
 
 
 def test_losing_docker_in_the_middle_is_dockers_error(
@@ -125,8 +139,8 @@ def slow_docker(run_id: str) -> Iterator["Relay"]:
 
 
 def settled(relay: "Relay", run_id: str) -> list[str]:
-    """What is left once the late request has arrived and a short container would have ended."""
-    assert relay.passed_on.wait(timeout=30), "no request to create a container was seen"
+    """What is left after the daemon has created the container. Without that, nothing was tested."""
+    assert relay.created.wait(timeout=60), "the daemon did not create a container"
     time.sleep(3)
     return any_state(run_id)
 
@@ -171,8 +185,8 @@ class Relay:
 
     def __init__(self, target: str, path: str, delay_s: float = 0) -> None:
         self._target, self.path, self._delay_s = target, path, delay_s
-        self.asked, self.passed_on = threading.Event(), threading.Event()
-        """Set when a request to create a container arrives, and when the daemon has got it."""
+        self.asked, self.created = threading.Event(), threading.Event()
+        """Set when a request to create a container arrives, and when the daemon has done it."""
         self._sockets: list[socket.socket] = []
         self._listener = socket.socket(socket.AF_UNIX)
         self._listener.bind(path)
@@ -196,12 +210,17 @@ class Relay:
             while data := source.recv(65536):
                 creates = b"/containers/create" in data
                 if creates:
+                    # The request can come in parts. The client must not be stopped between them.
+                    while select.select([source], [], [], 0.5)[0] and (more := source.recv(65536)):
+                        data += more
                     self.asked.set()
                     time.sleep(self._delay_s)
+                if self.asked.is_set() and b" 201 Created" in data:
+                    self.created.set()  # before the next line, which fails if the client is gone
                 sink.sendall(data)
-                if creates:
-                    self.passed_on.set()
-                    time.sleep(min(self._delay_s, 1))  # the daemon works on, whoever asked is gone
+                if creates and self._delay_s:
+                    # If this side closed now, the daemon might drop the request.
+                    self.created.wait(timeout=60)
             sink.shutdown(socket.SHUT_WR)
         except OSError:
             pass
