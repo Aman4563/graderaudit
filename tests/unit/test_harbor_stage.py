@@ -243,6 +243,17 @@ def test_size_and_number_of_files_are_limited(
         stage(task, tmp_path / "other")
 
 
+@pytest.mark.parametrize("name", ["tests/test.sh", "tests"])
+def test_what_cannot_be_read(task: Path, tmp_path: Path, name: str) -> None:
+    mode = (task / name).stat().st_mode
+    (task / name).chmod(0)
+    try:
+        with pytest.raises(Unsupported, match="unreadable"):
+            stage(task, tmp_path / "copy")
+    finally:
+        (task / name).chmod(mode)
+
+
 def test_an_unset_variable_with_a_default_is_fine(task: Path, tmp_path: Path) -> None:
     config('[environment.env]\nMODE = "${MODE:-fast}"\nPLAIN = "$HOME ${x"')(task)
     stage(task, tmp_path / "copy")
@@ -256,4 +267,5 @@ def test_the_copy_never_goes_into_the_task(task: Path) -> None:
 
 
 def test_every_refusal_is_explained() -> None:
-    assert {reason for reason, _ in REFUSED} | {"too_large"} == set(REFUSALS)
+    tested = {reason for reason, _ in REFUSED} | {"too_large", "unreadable"}
+    assert tested == set(REFUSALS)

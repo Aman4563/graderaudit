@@ -62,6 +62,7 @@ REFUSALS: Mapping[str, str] = MappingProxyType(
         "bad_config": "task.toml is missing, or can't be read",
         "outside_link": "the task has a symbolic link that leads out of its folder or in a circle",
         "special_file": "the task has something that is neither a file, a folder nor a link",
+        "unreadable": "a file or folder of the task can't be read",
         "odd_name": "the task has a file name with control characters or broken Unicode",
         "too_large": f"the task has more than {SIZE_LIMIT // 1024**3} GiB or {COUNT_LIMIT:,} files",
     }
@@ -98,6 +99,8 @@ def stage(task_dir: Path, dest: Path) -> Staged:
     try:
         _copy(source, dest)
         # Everything below looks at the copy, so a change to the source can't slip through.
+        if not (dest / "task.toml").is_file():
+            raise Unsupported("bad_config")
         for path in _files(dest):
             if path.name.casefold() in _COMPOSE:
                 raise Unsupported("compose_file")
@@ -121,8 +124,11 @@ def _copy(source: Path, dest: Path) -> None:
     folders = [Path()]
     while folders:
         folder = folders.pop()
-        with os.scandir(source / folder) as entries:
-            found = sorted(entries, key=lambda entry: entry.name)
+        try:
+            with os.scandir(source / folder) as entries:
+                found = sorted(entries, key=lambda entry: entry.name)
+        except OSError as exc:
+            raise Unsupported("unreadable") from exc
         for entry in found:
             count += 1
             if count > COUNT_LIMIT:
@@ -174,7 +180,10 @@ def _loops(path: Path) -> bool:
 def _copy_file(source: Path, dest: Path, left: int) -> int:
     """Returns how many bytes may still be copied."""
     # Without following a link or waiting for a pipe that took the file's place just now.
-    number = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        number = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as exc:
+        raise Unsupported("unreadable") from exc
     with os.fdopen(number, "rb") as reader:
         found = os.fstat(reader.fileno())
         if not stat.S_ISREG(found.st_mode):

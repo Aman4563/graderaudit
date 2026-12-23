@@ -5,7 +5,6 @@ folder that a container can write to, but what they quote is untrusted.
 """
 
 import contextlib
-import importlib.util
 import json
 import logging
 import math
@@ -19,9 +18,10 @@ import sys
 import time
 import tomllib
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from importlib import metadata
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Literal
@@ -170,30 +170,43 @@ class HarborRun:
     """Instead of ``script``: a file in the task's ``solution`` folder."""
 
 
-def available() -> bool:
-    return importlib.util.find_spec("harbor") is not None
+def installed_version() -> str | None:
+    """None if the ``harbor`` extra isn't there."""
+    try:
+        return metadata.version("harbor")
+    except metadata.PackageNotFoundError:
+        return None
+
+
+@contextlib.contextmanager
+def staged_copy(target: HarborTarget) -> Iterator[Staged]:
+    """The task, copied to ``.graderaudit`` for one audit. Raises ``Unsupported``."""
+    name = new_name()
+    work = work_folder(target) / name
+    try:
+        yield stage(target.path, work / "task" / name)
+    finally:
+        shutil.rmtree(work / "task", ignore_errors=True)
+        with contextlib.suppress(OSError):
+            work.rmdir()  # only if there are no logs in it
 
 
 def observe_harbor(
     target: HarborTarget,
     runs: Sequence[HarborRun],
     *,
-    staged: Staged | None = None,
+    staged: Staged,
     work: Path | None = None,
     progress: Callable[[int], None] = lambda done: None,
 ) -> dict[str, list[Observation]]:
     """Run and grade each of ``runs`` twice. Raises ``DockerError`` if Docker itself fails.
 
-    Without ``staged``, the task is copied now, which may raise ``Unsupported``. Harbor's logs stay
-    in ``.graderaudit`` in the current folder.
+    Harbor's logs stay in ``work``. By default, that is the folder that ``staged_copy`` made.
     """
-    name = new_name()
-    work = work or work_folder(target) / name
-    if staged is None:
-        staged = stage(target.path, work / "task" / name)
-    elif not _NAME.fullmatch(staged.dir.name):
-        raise ValueError(f"containers couldn't be found by this name: {staged.dir.name!r}")
     name = staged.dir.name
+    if not _NAME.fullmatch(name):
+        raise ValueError(f"containers couldn't be found by this name: {name!r}")
+    work = work or staged.dir.parents[1]
     if control("image", "inspect", PROBE_IMAGE).returncode != 0:
         pulled = control("pull", "--quiet", PROBE_IMAGE, timeout_s=_SPARE_S)
         if pulled.returncode != 0:

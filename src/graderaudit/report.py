@@ -16,7 +16,7 @@ from pydantic import (
 
 from .core.verdict import Status, TargetVerdict, wilson
 
-ENVIRONMENT_FIELDS = ("python", "system", "docker", "docker_platform", "image")
+ENVIRONMENT_FIELDS = ("python", "system", "docker", "docker_platform", "image", "harbor")
 """All that a report says about the machine. No paths, user names, host names or variables."""
 
 COULD_NOT_TELL = "could not tell"
