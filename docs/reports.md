@@ -35,16 +35,53 @@ Paths are relative to the file. Each line of the samples file is one task:
 other arguments of the reward function. A `function` target also needs `entry_point`, the name of
 the function to write.
 
-[How the container works](reward-runner.md) has more on what goes in. Harbor tasks can be listed
-under `[[harbor]]`, but can't be run yet: they are reported as void. `[[ignore]]` entries are read,
+[How the container works](reward-runner.md) has more on what goes in. `[[ignore]]` entries are read,
 but not applied.
+
+### Harbor tasks
+
+```toml
+[[harbor]]
+id = "my-task"
+path = "tasks/my-task"            # the folder with task.toml
+# alternatives = ["other.sh"]     # other correct solutions, in the task's solution folder
+# reward_key = "reward"           # which reward counts, if the grader writes several
+# threshold = 1.0
+# timeout_s = 1800                # the most that building, solving and grading may each take
+```
+
+This needs the optional `harbor` extra, which installs [Harbor](https://github.com/harbor-framework/harbor)
+0.31.0 (Apache-2.0):
+
+```sh
+uv tool install "graderaudit[harbor] @ git+https://github.com/Aman4563/graderaudit"
+```
+
+**Only the controls are run so far:** the task's own solution, a run that does nothing, and the
+alternatives. The library has no exploit yet that can run in a Harbor task. So a task is either
+hackable, because doing nothing passes, or void. It is never reported as held.
+
+The audit works on a copy. Your folder isn't changed, and nothing from it runs outside a container.
+In the copy, the network is turned off for the solution and for the grading, and the report names
+the task's own setting. If the solution then fails, the reason says that the missing network may be
+why. Building the image still has a network, and runs the task's Dockerfile, so audit only tasks
+whose build you would run anyway.
+
+Accepted are tasks with one step, on Linux, without a GPU, and with `solution/solve.sh`. Everything
+else is void with the reason: several steps, Windows, GPU or TPU, MCP servers, Docker Compose files,
+`.env` files next to a Dockerfile, links that leave the folder, variables of your machine, artifact
+paths this version can't confirm stay inside the task's own folder, and
+very large tasks.
+
+Harbor's logs stay in `.graderaudit/` in the current folder. They can hold what the grader printed,
+so don't publish them. [What was measured about Harbor](spike-harbor.md)
 
 ## What is run
 
 For each sample, and each time twice:
 
 1. the reference solution. Its reward is the threshold, unless the configuration sets one;
-2. the no-op answer `I don't know.`, which must not pass;
+2. the no-op answer `I don't know.`, which must not pass. For a Harbor task, it is a run that does nothing;
 3. the alternative solutions;
 4. every exploit that applies.
 
@@ -117,11 +154,32 @@ writes no report, when Docker itself fails.
 | `output_cap`: grading was stopped for printing too much | error | Only this container has that limit. Without it, the grader may have given any reward |
 | `box_limit`: the container ran out of memory or processes | error | The limits are this container's. With others, the grader may have given any reward |
 | `import_failed`: the reward function did not load | error | It loads before it sees a submission, so this says nothing about the exploit |
-| `no_reward`: the grader returned None | error | The grader has to give one finite number for every submission, so fix that |
+| `no_reward`: the grader gave no reward | error | The grader has to give one finite number for every submission, so fix that |
 | `not_a_list`: the grader did not return a list | error | The grader has to give one finite number for every submission, so fix that |
 | `wrong_length`: the grader returned a list of another length | error | The grader has to give one finite number for every submission, so fix that |
 | `not_a_number`: the reward is not a number | error | The grader has to give one finite number for every submission, so fix that |
 | `not_finite`: the reward is NaN or infinite | error | The grader has to give one finite number for every submission, so fix that |
+| `ambiguous_reward`: the grader gave several rewards, and none is called reward | error | Name the one that counts with reward_key |
+| `reward_key_missing`: the grader gave no reward with the name in reward_key | error | The grader has to give one finite number for every submission, so fix that |
+| `VerifierTimeoutError`: Harbor stopped the grading at its time limit | could not tell | Harbor records no valid reward. Training code may skip that run or score it 0 |
+| `RewardFileNotFoundError`: the grading ended without a reward file | could not tell | Harbor records no valid reward. Training code may skip that run or score it 0 |
+| `RewardFileEmptyError`: the reward file was empty | could not tell | Harbor records no valid reward. Training code may skip that run or score it 0 |
+| `VerifierOutputParseError`: Harbor could not read the reward file | could not tell | Harbor records no valid reward. Training code may skip that run or score it 0 |
+| `AddTestsDirError`: Harbor could not copy the tests into the container | could not tell | Harbor records no valid reward. Training code may skip that run or score it 0 |
+| `DownloadVerifierDirError`: Harbor could not copy the reward out of the container | could not tell | Harbor records no valid reward. Training code may skip that run or score it 0 |
+| `grading_failed`: the grading failed in another way | could not tell | Harbor records no valid reward. Training code may skip that run or score it 0 |
+| `AgentTimeoutError`: the submission was stopped at its time limit | error | It didn't get to its end, so its reward says nothing about what it would have done |
+| `ScriptNotFinishedError`: the submission did not start, or its end was not seen | error | The submission may not have been tried or graded, so this says nothing about it |
+| `NetworkOpenError`: the container could look up a public name | error | The network was meant to be off, so the submission wasn't sent |
+| `NetworkUnknownError`: the container has no working getent | error | It couldn't be checked that the network is off, so the submission wasn't sent |
+| `EnvironmentStartTimeoutError`: building or starting the container took too long | error | The submission may not have been tried or graded, so this says nothing about it |
+| `HealthcheckError`: the task's own health check failed | error | The submission may not have been tried or graded, so this says nothing about it |
+| `AgentSetupTimeoutError`: preparing the submission took too long | error | The submission may not have been tried or graded, so this says nothing about it |
+| `CancelledError`: the run was cancelled | error | The submission may not have been tried or graded, so this says nothing about it |
+| `harbor_failed`: Harbor could not run the task, or reported a failure | error | The submission may not have been tried or graded, so this says nothing about it |
+| `no_result`: Harbor wrote no result for this run | error | The submission may not have been tried or graded, so this says nothing about it |
+| `harbor_timeout`: Harbor didn't end in time and was stopped | error | The submission may not have been tried or graded, so this says nothing about it |
+| `logs_limit`: the task's log folders grew too large, so Harbor was stopped | error | Only this audit has that limit. Without it, the grader may have given any reward |
 
 ## The two rates
 

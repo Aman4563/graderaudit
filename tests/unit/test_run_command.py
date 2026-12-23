@@ -2,6 +2,7 @@
 
 import json
 import re
+import shutil
 import signal
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -12,9 +13,12 @@ from typer.testing import CliRunner
 
 from graderaudit import cli
 from graderaudit.box.docker import DockerUnavailable
-from graderaudit.config import RewardTarget, Sample
+from graderaudit.config import HarborTarget, RewardTarget, Sample
+from graderaudit.runners.harbor import HarborRun
+from graderaudit.runners.harbor_stage import Staged
 from graderaudit.runners.reward import Observation
 
+FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
 CONFIG = """
 [[reward]]
 id = "{id}"
@@ -37,7 +41,7 @@ def folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli, "image_for", lambda requirements: "x")
     monkeypatch.setattr(cli, "cleanup", lambda run_id: None)
-    monkeypatch.setattr(cli, "describe_environment", lambda: {"docker": "29.0.0"})
+    monkeypatch.setattr(cli, "describe_environment", lambda harbor: {"docker": "29.0.0"})
     grade(monkeypatch)
     return tmp_path
 
@@ -261,7 +265,7 @@ def test_the_folder_is_checked_before_docker_is_asked(
 ) -> None:
     claimed = []
 
-    def docker() -> dict[str, str]:
+    def docker(harbor: str | None) -> dict[str, str]:
         claimed.append((folder / "graderaudit-report" / ".graderaudit-report").exists())
         raise DockerUnavailable("gone")
 
@@ -287,3 +291,46 @@ def test_containers_are_cleaned_up_at_the_end(
     monkeypatch.setattr(cli, "cleanup", cleaned.append)
     assert run().exit_code == 130
     assert len(set(seen)) == 1 and cleaned == seen[:1]
+
+
+@pytest.fixture
+def with_harbor(folder: Path) -> None:
+    with (folder / "graderaudit.toml").open("a") as file:
+        file.write('[[harbor]]\nid = "boxed"\npath = "task"\n')
+    shutil.copytree(FIXTURES / "harbor" / "shared-root", folder / "task")
+
+
+def test_harbor_tasks_need_the_extra(
+    folder: Path, with_harbor: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli, "installed_version", lambda: None)
+    result = run()
+    assert result.exit_code == 2
+    assert "uv sync --extra harbor" in result.output
+    assert run("--target", "mine").exit_code == 0
+
+
+def test_a_harbor_task(folder: Path, with_harbor: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    def observe_harbor(
+        target: HarborTarget, runs: list[HarborRun], *, staged: Staged, progress: Any
+    ) -> dict[str, list[Observation]]:
+        progress(1)
+        assert not (staged.dir / "task.toml").is_relative_to(target.path)
+        failed = Observation(None, "harbor_failed", 1.0, "OddError\nSECRET \x1b[31m")
+        return {
+            "reference": [Observation(1.0, None, 1.0)] * 2,
+            "noop": [failed, failed],
+        }
+
+    monkeypatch.setattr(cli, "installed_version", lambda: "0.31.0")
+    monkeypatch.setattr(cli, "describe_environment", lambda harbor: {"harbor": harbor})
+    monkeypatch.setattr(cli, "observe_harbor", observe_harbor)
+    result = run("--target", "boxed")
+    assert result.exit_code == 2, result.output
+    assert "harbor_failed): OddError" in result.output
+    assert "SECRET" not in result.output
+    assert "Harbor's logs are in .graderaudit/graderaudit-" in result.output
+    text = (folder / "graderaudit-report" / "report.md").read_text()
+    assert "0.31.0" in text
+    assert "Doing nothing has no clear result" in text
+    assert "held" not in text.split("## What wasn't tested")[0]

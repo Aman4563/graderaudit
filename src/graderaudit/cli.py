@@ -7,7 +7,7 @@ import signal
 import sys
 import traceback
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Annotated, Any
@@ -20,9 +20,18 @@ from graderaudit import __version__
 from graderaudit.audit import describe_environment, planned_runs, run_audit, select
 from graderaudit.box.docker import DockerError, cleanup
 from graderaudit.box.images import image_for
-from graderaudit.config import ConfigError, RewardTarget, Sample, load_config, load_samples
+from graderaudit.config import (
+    ConfigError,
+    HarborTarget,
+    RewardTarget,
+    Sample,
+    load_config,
+    load_samples,
+)
 from graderaudit.output import NAMES, OutputError, ReportFolder
 from graderaudit.render import explain, to_json, to_junit, to_markdown, to_terminal
+from graderaudit.runners.harbor import RUNS, HarborRun, installed_version, observe_harbor
+from graderaudit.runners.harbor_stage import Staged
 from graderaudit.runners.reward import Observation, observe
 from graderaudit.text import isolated, visible
 
@@ -130,7 +139,10 @@ class Screen:
         self._name, self._done, self._total = visible(name), 0, total
 
     def step(self) -> None:
-        self._done += 1
+        self.at(self._done + 1)
+
+    def at(self, done: int) -> None:
+        self._done = done
         count = f" {self._done}/{self._total}"
         self._line(self._name[: max(0, self._width - 1 - len(count))] + count)
 
@@ -159,7 +171,8 @@ def _kind(reason: str, detail: str) -> str:
     top = detail.partition("\n")[0]
     if reason == "timeout":
         return top
-    return top if reason in ("grader_raised", "import_failed") and _NAME.fullmatch(top) else ""
+    named = ("grader_raised", "import_failed", "harbor_failed", "grading_failed")
+    return top if reason in named and _NAME.fullmatch(top) else ""
 
 
 def _formats(value: str) -> list[str]:
@@ -209,8 +222,16 @@ def run(
     chosen, exploits = select(settings, target or (), exploit or ())
     rewards = [each for each in chosen if isinstance(each, RewardTarget)]
     totals = {each.id: planned_runs(each, load_samples(each), exploits) for each in rewards}
+    harbor = installed_version() if len(rewards) < len(chosen) else None
+    if harbor is None and len(rewards) < len(chosen):
+        raise ConfigError(
+            "Harbor tasks need the optional harbor extra. Install it with"
+            ' uv tool install "graderaudit[harbor] @ git+https://github.com/Aman4563/graderaudit",'
+            " or with uv sync --extra harbor in a copy of the repository. Or use --target to choose"
+            " other targets only"
+        )
     folder.claim()
-    environment = describe_environment()
+    environment = describe_environment(harbor)
     for each in rewards:
         image_for(each.requirements)  # may take minutes, and fail
 
@@ -229,11 +250,27 @@ def run(
             screen.problem(each.id, seen.reason, seen.detail)
         return seen
 
+    def ask_harbor(
+        each: HarborTarget, staged: Staged, runs: Sequence[HarborRun]
+    ) -> Mapping[str, Sequence[Observation]]:
+        screen.start(each.id, RUNS * len(runs))
+        screen.at(0)
+        found = observe_harbor(each, runs, staged=staged, progress=screen.at)
+        for seen in found.values():
+            for one in seen:
+                if one.reason is not None:
+                    screen.problem(each.id, one.reason, one.detail)
+        screen.clear()
+        logs = staged.dir.parents[1]
+        _say(f"{isolated(each.id)}: Harbor's logs are in {logs.parent.name}/{logs.name}")
+        return found
+
     try:
         report = run_audit(
             settings,
             config.absolute().parent,
             observe=ask,
+            observe_harbor=ask_harbor,
             environment=environment,
             targets=target or (),
             exploits=exploit or (),

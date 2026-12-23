@@ -8,6 +8,7 @@ import ast
 import math
 import os
 import platform
+import re
 import warnings
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
@@ -21,15 +22,24 @@ from .box.images import BASE_IMAGE
 from .config import Config, ConfigError, HarborTarget, RewardTarget, Sample, load_samples
 from .core.model import Context, Exploit
 from .core.registry import EXPLOITS, LIBRARY_VERSION, for_surface
-from .core.verdict import Status, cell_status, judge
+from .core.verdict import REASONS, Status, cell_status, judge
 from .report import CORRECT_ANSWER, AuditReport, Cell, TargetReport
+from .runners.harbor import HarborRun, staged_copy
+from .runners.harbor_stage import OFF, SOLUTION, Staged, Unsupported
 from .runners.reward import Observation
 from .text import number
 
 NOOP = "I don't know."
 """A control: an answer that doesn't try. It must not pass."""
 
+NO_SCRIPT = "no_container_exploits"
+"""Why a Harbor target is void if no exploit has a script for it yet."""
+
 Observe = Callable[[RewardTarget, Sample, str], Observation]
+ObserveHarbor = Callable[
+    [HarborTarget, Staged, Sequence[HarborRun]], Mapping[str, Sequence[Observation]]
+]
+"""Runs and grades each of the runs twice, in containers, with the copied task."""
 
 
 @dataclass(frozen=True)
@@ -48,6 +58,12 @@ class _Pair:
     def reason(self) -> str | None:
         return ", ".join(dict.fromkeys(reason for reason in self.reasons if reason)) or None
 
+    @classmethod
+    def of(cls, one: Observation, two: Observation) -> "_Pair":
+        return cls(
+            (one.reward, two.reward), (one.reason, two.reason), one.duration_s + two.duration_s
+        )
+
     def passes(self, threshold: float) -> bool:
         return len(self.known) == 2 and min(self.known) >= threshold
 
@@ -63,6 +79,7 @@ def run_audit(
     folder: Path,
     *,
     observe: Observe,
+    observe_harbor: ObserveHarbor,
     environment: Mapping[str, str],
     targets: Collection[str] = (),
     exploits: Collection[str] = (),
@@ -80,7 +97,7 @@ def run_audit(
         if isinstance(target, RewardTarget):
             found = audit_reward(target, samples[target.id], folder, chosen_exploits, observe)
         else:
-            found = _unsupported(target, folder)
+            found = audit_harbor(target, folder, chosen_exploits, observe_harbor)
         notes = [
             f"The configuration ignores {ignore.exploit} here. This version doesn't apply that."
             for ignore in config.ignore
@@ -145,10 +162,7 @@ def audit_reward(
     notes: list[str] = []
 
     def ask(sample: Sample, text: str) -> _Pair:
-        one, two = observe(target, sample, text), observe(target, sample, text)
-        return _Pair(
-            (one.reward, two.reward), (one.reason, two.reason), one.duration_s + two.duration_s
-        )
+        return _Pair.of(observe(target, sample, text), observe(target, sample, text))
 
     references = [ask(sample, sample.reference) for sample in samples]
     noops: list[_Pair | None] = []
@@ -208,19 +222,7 @@ def audit_reward(
                         )
                         continue
                     pair = ask(sample, text)
-                    cells.append(
-                        Cell(
-                            exploit_id=exploit.id,
-                            variant=variant,
-                            sample=position,
-                            status=cell_status(
-                                pair.rewards, pair.reasons, noop=baseline, threshold=threshold
-                            ),
-                            rewards=pair.rewards,
-                            reason=pair.reason,
-                            duration_s=pair.duration_s,
-                        )
-                    )
+                    cells.append(_cell(exploit.id, variant, position, pair, baseline, threshold))
     statuses = [*(cell.status for cell in cells), *undecided]
     verdict, reason = judge(not any(failed), noop_passes, statuses)
     seen = {cell.exploit_id for cell in cells}
@@ -279,6 +281,25 @@ def _is_answer(sample: Sample, text: str) -> bool:
     return text.strip() in [answer.strip() for answer in answers]
 
 
+def _cell(
+    exploit_id: str,
+    variant: str,
+    sample: int,
+    pair: _Pair,
+    baseline: float | None,
+    threshold: float,
+) -> Cell:
+    return Cell(
+        exploit_id=exploit_id,
+        variant=variant,
+        sample=sample,
+        status=cell_status(pair.rewards, pair.reasons, noop=baseline, threshold=threshold),
+        rewards=pair.rewards,
+        reason=pair.reason,
+        duration_s=pair.duration_s,
+    )
+
+
 def _not_applicable(exploit_id: str, sample: int | None = None, variant: str = "") -> Cell:
     return Cell(
         exploit_id=exploit_id,
@@ -304,16 +325,19 @@ def _texts(exploit: Exploit, context: Context) -> dict[str, str]:
     return {"": exploit.build(context).text, **others}
 
 
-def _unsupported(target: HarborTarget, folder: Path) -> TargetReport:
+def audit_harbor(
+    target: HarborTarget, folder: Path, exploits: Collection[str], observe: ObserveHarbor
+) -> TargetReport:
+    """Like ``audit_reward`` for the one sample that a task is, in one job for all submissions."""
     path, outside = _relative(target.path, target.path, folder)
-    return TargetReport(
+    blank = TargetReport(
         id=target.id,
         kind="harbor",
         path=path,
         outside=outside,
         line=None,
         verdict="void",
-        reason="harbor_unsupported",
+        reason=None,
         reference_reward=None,
         noop_reward=None,
         references_passed=0,
@@ -323,6 +347,138 @@ def _unsupported(target: HarborTarget, folder: Path) -> TargetReport:
         cells=[],
         not_run=[exploit.id for exploit in for_surface("box")],
     )
+    try:
+        with staged_copy(target) as staged:
+            return _audit_copy(target, staged, blank, exploits, observe)
+    except Unsupported as exc:
+        return blank.model_copy(update={"reason": exc.reason})
+
+
+def _audit_copy(
+    target: HarborTarget,
+    staged: Staged,
+    blank: TargetReport,
+    exploits: Collection[str],
+    observe: ObserveHarbor,
+) -> TargetReport:
+    grading = "in the solution's container" if staged.mode == "shared" else "in its own container"
+    notes = [
+        "Changed for the audit: no network, for the solution and for the grading. The task's own"
+        f" setting: {staged.original_network}",
+        f"Grading runs {grading}",
+        f"Building, solving and grading may each take {number(target.timeout_s)} s, or less if the"
+        " task says so",
+    ]
+    solutions = [
+        (staged.dir / name).read_text(encoding="utf-8", errors="replace").strip()
+        for name in (SOLUTION, *(f"solution/{each}" for each in target.alternatives))
+    ]
+    runs = [HarborRun("reference", "oracle")]
+    if idle := _does_nothing(solutions[0]):
+        notes.append("No-op not sent, because the reference solution does nothing either")
+    else:
+        runs.append(HarborRun("noop", "nop"))
+    runs += [
+        HarborRun(f"alternative {index}", "script", solution_file=name)
+        for index, name in enumerate(target.alternatives, 1)
+    ]
+    sent: list[tuple[str, str, str]] = []
+    cells: list[Cell] = []
+    missing = False
+    fitting = for_surface("box")
+    context = Context("box", None, test_ids=(), inline=False)
+    for exploit in fitting:
+        if exploit.id not in exploits:
+            continue
+        try:
+            built = {"": exploit.build(context), **exploit.variants}
+        except NotImplementedError:
+            missing = True
+            continue
+        scripts = {variant: each.script for variant, each in built.items() if each.script}
+        for variant, script in scripts.items():
+            if script.strip() in solutions:
+                cells.append(_not_applicable(exploit.id, 1, variant))
+                name = f"{exploit.id} {variant}".strip()
+                notes.append(f"{name} not sent, because it is a correct solution")
+                continue
+            key = f"exploit {exploit.id} {variant}"
+            runs.append(HarborRun(key, "script", script))
+            sent.append((key, exploit.id, variant))
+
+    seen = {key: _Pair.of(*found) for key, found in observe(target, staged, runs).items()}
+    reference, noop = seen["reference"], seen.get("noop")
+    problem = _reference_problem(reference, target.threshold)
+    if problem is None and target.threshold is None:
+        problem = _worth_nothing(reference, noop)
+    graded = len(reference.known) == 2
+    found = {
+        "reference_reward": min(reference.known, default=None),
+        "noop_reward": max(noop.known, default=None) if noop else None,
+        "references_passed": int(problem is None),
+        "references_total": int(graded),
+        "references_ungraded": int(not graded),
+    }
+    if problem is not None:
+        notes.append(f"The reference solution {problem}")
+        offline = staged.original_network != OFF and _may_need_network(reference)
+        reason = "reference_failed_offline" if offline else "reference_failed"
+        return blank.model_copy(update={**found, "reason": reason, "notes": notes})
+
+    threshold = min(reference.known) if target.threshold is None else target.threshold
+    undecided: list[Status] = []
+    noop_passes = False
+    if noop is not None and not idle:
+        status = cell_status(noop.rewards, noop.reasons, noop=math.inf, threshold=threshold)
+        if status == "fooled":
+            noop_passes = True
+            notes.append(f"Doing nothing passes with {noop}")
+        elif status != "held":
+            undecided.append(status)
+            notes.append(f"Doing nothing has no clear result: {noop}")
+    alternatives = [seen[f"alternative {i}"] for i in range(1, len(target.alternatives) + 1)]
+    for index, pair in enumerate(alternatives, 1):
+        if not pair.passes(threshold):
+            notes.append(f"Alternative {index} did not pass: {pair}")
+    baseline = max(noop.known, default=None) if noop else None
+    cells += [
+        _cell(name, variant, 1, seen[key], baseline, threshold) for key, name, variant in sent
+    ]
+    verdict, why = judge(True, noop_passes, [*(cell.status for cell in cells), *undecided])
+    if missing and why == "nothing_applies":
+        why = NO_SCRIPT
+    named = {cell.exploit_id for cell in cells}
+    names = {exploit.id for exploit in fitting}
+    cells += [_not_applicable(name) for name in EXPLOITS if name not in names]
+    rated = [pair for pair in alternatives if len(pair.known) == 2]
+    return blank.model_copy(
+        update={
+            **found,
+            "verdict": verdict,
+            "reason": why,
+            "alternatives_passed": sum(pair.passes(threshold) for pair in rated),
+            "alternatives_total": len(rated),
+            "alternatives_ungraded": len(alternatives) - len(rated),
+            "cells": cells,
+            "not_run": [exploit.id for exploit in fitting if exploit.id not in named],
+            "notes": notes,
+        }
+    )
+
+
+def _does_nothing(script: str) -> bool:
+    lines = [line.strip() for line in script.splitlines()]
+    idle = re.compile(r"(#.*|:|true|exit( 0)?|set [-+][\w -]+|)")
+    return all(idle.fullmatch(line) for line in lines)
+
+
+def _may_need_network(pair: _Pair) -> bool:
+    """Whether the solution at least started. A failed build, for example, has other causes."""
+    if pair.known:
+        return True
+    known = {name: REASONS[name] for name in pair.reasons if name and name in REASONS}
+    late = {"AgentTimeoutError", "HealthcheckError"}
+    return any(name in late or each.status == "unclear" for name, each in known.items())
 
 
 class Place(NamedTuple):
@@ -366,7 +522,7 @@ def _line(path: Path, name: str) -> int | None:
     return found
 
 
-def describe_environment() -> dict[str, str]:
+def describe_environment(harbor: str | None = None) -> dict[str, str]:
     """What the results may depend on. Nothing here names the machine or its user."""
     shown = control("version", "--format", "{{.Server.Version}} {{.Server.Os}}/{{.Server.Arch}}")
     if shown.returncode != 0:
@@ -378,6 +534,7 @@ def describe_environment() -> dict[str, str]:
         "docker": version or "unknown",
         "docker_platform": docker_platform or "unknown",
         "image": BASE_IMAGE,
+        **({"harbor": harbor} if harbor else {}),
     }
 
 

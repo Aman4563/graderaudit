@@ -88,7 +88,11 @@ class HarborTarget(_Model):
     alternatives: list[str] = []
     """Scripts, relative to the task's ``solution/`` folder."""
     reward_key: Text | None = None
+    """Which of several rewards counts. By default ``reward``, or the only one."""
     threshold: FiniteFloat | None = None
+    timeout_s: Annotated[FiniteFloat, Field(ge=1, le=86400)] = 1800.0
+    """The most that building, the solution, and the grading may each take. The task's own limits
+    apply too."""
 
     @model_validator(mode="after")
     def _alternatives_exist(self) -> Self:

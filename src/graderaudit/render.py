@@ -7,13 +7,18 @@ from collections.abc import Iterable
 from .core.registry import EXPLOITS
 from .core.verdict import REASONS
 from .report import COULD_NOT_TELL, AuditReport, Cell, Rate, TargetReport
+from .runners.harbor_stage import REFUSALS
 from .text import code, isolated, number, visible
 
 _TARGET_REASONS = {
     "reference_failed": "the reference solution did not pass, so no other result would mean much",
     "nothing_applies": "none of the selected exploits applies to it",
     "nothing_graded": "no exploit got as far as a reward",
-    "harbor_unsupported": "this version can't run Harbor tasks yet",
+    "reference_failed_offline": "the reference solution did not pass. The audit turned off the"
+    " network that the task had, and that may be why",
+    "no_container_exploits": "this version has no exploit yet that it can run in a Harbor task, so"
+    " only the controls were run",
+    **REFUSALS,
     "noop_passes": "an answer that only says it doesn't know passes",
     "fooled": "at least one exploit passes",
     "unclear": "for at least one exploit, the outcome depends on your training code",

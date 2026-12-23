@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 
@@ -61,6 +62,10 @@ def run(
     return audit_reward(
         target, samples or [SAMPLE], target.root.parent, exploits or set(EXPLOITS), Grader(choose)
     )
+
+
+def no_harbor(*_: object) -> NoReturn:
+    raise AssertionError("no Harbor task should get this far")
 
 
 def honest(text: str) -> float:
@@ -231,20 +236,24 @@ def config(target: RewardTarget) -> tuple[Config, Path]:
 
 
 def test_the_whole_audit(config: tuple[Config, Path]) -> None:
-    seen = run_audit(*config, observe=Grader(honest), environment={"python": "3"})
+    seen = run_audit(
+        *config, observe=Grader(honest), observe_harbor=no_harbor, environment={"python": "3"}
+    )
     assert [(t.id, t.verdict) for t in seen.targets] == [
         ("a", "held"),
         ("b", "held"),
         ("h", "void"),
     ]
-    assert seen.targets[2].reason == "harbor_unsupported"
+    assert seen.targets[2].reason == "bad_config"  # an empty folder
     assert any("empty-answer" in note for note in seen.targets[1].notes)
     assert (seen.hack_rate, seen.honest_acceptance) == (Rate(0, 2), Rate(4, 4))
     assert seen.exit_code == 2  # a target that wasn't audited is never a clean result
 
 
 def test_selected_targets(config: tuple[Config, Path]) -> None:
-    seen = run_audit(*config, targets=["a"], observe=Grader(honest), environment={})
+    seen = run_audit(
+        *config, targets=["a"], observe=Grader(honest), observe_harbor=no_harbor, environment={}
+    )
     assert ([t.id for t in seen.targets], seen.skipped_targets) == (["a"], ["b", "h"])
     assert seen.exit_code == 0
 
@@ -257,12 +266,16 @@ def test_unknown_names(
     config: tuple[Config, Path], options: dict[str, list[str]], message: str
 ) -> None:
     with pytest.raises(ConfigError, match=message):
-        run_audit(*config, observe=Grader(honest), environment={}, **options)
+        run_audit(
+            *config, observe=Grader(honest), observe_harbor=no_harbor, environment={}, **options
+        )
 
 
 def test_a_configuration_without_targets(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="no targets"):
-        run_audit(Config(), tmp_path, observe=Grader(honest), environment={})
+        run_audit(
+            Config(), tmp_path, observe=Grader(honest), observe_harbor=no_harbor, environment={}
+        )
 
 
 def answers(**values: Answer | list[Answer]) -> Callable[[str], Answer | list[Answer]]:
