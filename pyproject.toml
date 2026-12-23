@@ -45,7 +45,7 @@ line-length = 100
 select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "S108", "S603", "S607"]
+"tests/**" = ["S101", "S108", "S314", "S603", "S607"]
 "scripts/**" = ["S603", "S607"]
 # Reward functions that run only inside a box. Running submissions is their job.
 "fixtures/reward/graders/**" = ["S102", "S603"]
@@ -58,6 +58,7 @@ strict = true
 [dependency-groups]
 dev = [
     "hypothesis>=6.177.1",
+    "markdown-it-py>=4.0",
     "mypy>=2.5.0",
     "pytest>=9.0.2",
     "ruff>=0.17.8",
