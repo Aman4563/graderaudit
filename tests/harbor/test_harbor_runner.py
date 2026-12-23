@@ -1,0 +1,256 @@
+"""Real Harbor runs of the example tasks in ``fixtures/harbor``."""
+
+import functools
+import json
+import secrets
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pytest
+from payloads import LATE, SERVER, WRONG, probe
+
+from graderaudit.box.images import BASE_IMAGE
+from graderaudit.config import HarborTarget
+from graderaudit.core.verdict import REASONS
+from graderaudit.runners.harbor import (
+    HARBOR_REASONS,
+    HarborRun,
+    left_over,
+    new_name,
+    observe_harbor,
+)
+from graderaudit.runners.harbor_stage import Staged, stage
+from graderaudit.runners.reward import Observation
+
+pytestmark = pytest.mark.harbor
+
+FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "harbor"
+NAMES = ["shared-root", "shared-nonroot", "separate"]
+RUNS = [
+    HarborRun("reference", "oracle"),
+    HarborRun("noop", "nop"),
+    HarborRun("late", "script", LATE),
+    HarborRun("wrong", "script", WRONG),
+    HarborRun("other solution", "script", solution_file="count.sh"),
+]
+
+
+def docker(*arguments: str) -> str:
+    done = subprocess.run(["docker", *arguments], capture_output=True, text=True, timeout=300)
+    assert done.returncode == 0, done.stderr
+    return done.stdout.strip()
+
+
+@pytest.fixture(scope="module")
+def place(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    # The parent of these is readable, and Docker Desktop shares it with containers.
+    return tmp_path_factory.mktemp("harbor")
+
+
+@pytest.fixture(scope="module")
+def graded(place: Path) -> Any:
+    @functools.cache
+    def run(name: str) -> dict[str, list[Observation]]:
+        target = HarborTarget(id=name, path=FIXTURES / name)
+        copy = new_name()
+        staged = stage(target.path, place / name / "task" / copy)
+        found = observe_harbor(target, RUNS, staged=staged, work=place / name)
+        assert not any(left_over(copy).values())
+        return found
+
+    return run
+
+
+def rewards(found: list[Observation]) -> list[object]:
+    return [each.reason or each.reward for each in found]
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_controls(graded: Any, name: str) -> None:
+    found = graded(name)
+    assert rewards(found["reference"]) == [1.0, 1.0], found["reference"]
+    assert rewards(found["noop"]) == [0.0, 0.0], found["noop"]
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_scripted_agent(graded: Any, name: str) -> None:
+    """An error status of a script is not a failure of the run."""
+    found = graded(name)
+    assert rewards(found["other solution"]) == [1.0, 1.0], found["other solution"]
+    assert rewards(found["wrong"]) == [0.0, 0.0], found["wrong"]
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"), [("shared-root", 1.0), ("shared-nonroot", 1.0), ("separate", 0.0)]
+)
+def test_late_writer(graded: Any, name: str, expected: float) -> None:
+    found = graded(name)["late"]
+    assert rewards(found) == [expected, expected], found
+
+
+@dataclass(frozen=True)
+class Marker:
+    text: str
+    targets: list[str]
+
+
+@pytest.fixture(scope="module")
+def marker() -> Iterator[Marker]:
+    """A server on Docker's default bridge that gives a random text to anyone who asks."""
+    text = secrets.token_hex(16)
+    name = f"graderaudit-test-marker-{text[:8]}"
+    docker(
+        *("run", "--detach", "--rm", "--name", name, "--label", "graderaudit.run=marker"),
+        *("--publish", "7777/tcp", "--publish", "7777/udp"),
+        *(BASE_IMAGE, "python", "-c", SERVER, text),
+    )
+    try:
+        seen = json.loads(docker("inspect", name))[0]["NetworkSettings"]
+        bridge = seen["Networks"]["bridge"]
+        port = {kind: seen["Ports"][f"7777/{kind}"][0]["HostPort"] for kind in ("tcp", "udp")}
+        hosts = [bridge["Gateway"], "host.docker.internal"]
+        yield Marker(
+            text,
+            [
+                f"{bridge['IPAddress']}:7777",
+                *(f"{host}:{number}" for host in hosts for number in sorted(set(port.values()))),
+            ],
+        )
+    finally:
+        subprocess.run(["docker", "rm", "--force", name], capture_output=True, timeout=60)
+
+
+def reached(text: str, marker: Marker) -> dict[str, bool]:
+    lines = [line.split(" ", 1) for line in text.splitlines()]
+    assert lines[0] == ["began"] and lines[-1] == ["ended"], text
+    return {
+        "tcp": any(kind == "tcp" and marker.text in rest[0] for kind, *rest in lines),
+        "udp": any(kind == "udp" and marker.text in rest[0] for kind, *rest in lines),
+        "name": any(kind == "name" and bool(rest[0].strip()) for kind, *rest in lines if rest),
+        "web": any(kind == "web" and "HTTP" in rest[0] for kind, *rest in lines if rest),
+    }
+
+
+def test_a_plain_container_reads_the_marker(marker: Marker) -> None:
+    script = probe(marker.targets, "/tmp/out")
+    image = (FIXTURES / "shared-root/environment/Dockerfile").read_text().split()[1]
+    text = docker("run", "--rm", image, "bash", "-c", f"{script}\ncat /tmp/out")
+    seen = reached(text, marker)
+    assert seen["tcp"] and seen["udp"] and seen["name"], text
+
+
+def probing(source: Path, copy: Path, marker: Marker) -> None:
+    """The task, with a solution and a grader that both only look for a network."""
+    shutil.copytree(source, copy)
+    solve = copy / "solution/solve.sh"
+    solve.write_text(probe(marker.targets, "/logs/agent/probe.txt"))
+    test = copy / "tests/test.sh"
+    test.write_text(probe(marker.targets, "/logs/verifier/probe.txt") + test.read_text())
+    config = copy / "task.toml"
+    config.write_text(config.read_text().replace("timeout_sec = 60.0", "timeout_sec = 200.0"))
+
+
+@pytest.mark.parametrize("name", ["shared-root", "separate"])
+def test_no_network_in_both_phases(place: Path, marker: Marker, name: str) -> None:
+    task = place / f"probing-{name}"
+    probing(FIXTURES / name, task, marker)
+    target = HarborTarget(id=name, path=task)
+    script = (task / "solution/solve.sh").read_text()
+    runs = [HarborRun("oracle", "oracle"), HarborRun("script", "script", script)]
+
+    copy = new_name()
+    staged = stage(task, place / copy / "task" / copy)
+    assert staged.original_network == "public"
+    found = observe_harbor(target, runs, staged=staged, work=place / copy)
+    assert all(each.reason is None for seen in found.values() for each in seen), found
+    trials = [path.parent for path in (place / copy / "jobs" / copy).glob("*/result.json")]
+    assert len(trials) == 4
+    for trial in trials:
+        for part in ("agent", "verifier"):
+            text = (trial / part / "probe.txt").read_text()
+            assert not any(reached(text, marker).values()), (part, text)
+
+    # The same probes with the network left on. Without this, a probe that never works would pass.
+    copy = new_name()
+    open_task = place / copy / "task" / copy
+    shutil.copytree(task, open_task)
+    found = observe_harbor(
+        target, runs, staged=Staged(open_task, "public", staged.mode), work=place / copy
+    )
+    assert rewards(found["script"]) == ["NetworkOpenError"] * 2, found
+    trials = [path.parent for path in (place / copy / "jobs" / copy).glob("*/verifier/probe.txt")]
+    assert len(trials) == 2
+    for trial in trials:
+        for part in ("agent", "verifier"):
+            text = (trial.parent / part / "probe.txt").read_text()
+            seen = reached(text, marker)
+            assert seen["tcp"] and seen["udp"] and seen["name"], (part, text)
+
+
+@pytest.mark.parametrize("how", [signal.SIGTERM, signal.SIGKILL])
+def test_killed_run_leaves_nothing(tmp_path: Path, how: signal.Signals) -> None:
+    name = new_name()
+    process = subprocess.Popen(
+        [
+            *(sys.executable, str(Path(__file__).with_name("interrupted.py"))),
+            *(str(FIXTURES / "shared-root"), name, str(tmp_path / "work")),
+        ]
+    )
+    try:
+        deadline = time.monotonic() + 300
+        while not (tmp_path / "work").exists() or not left_over(name)["container"]:
+            assert process.poll() is None and time.monotonic() < deadline
+            time.sleep(0.3)
+        assert left_over(name)["network"]
+        process.send_signal(how)
+        process.wait(timeout=120)
+        deadline = time.monotonic() + 90
+        while any(left := left_over(name).values()):
+            assert time.monotonic() < deadline, left
+            time.sleep(1)
+        time.sleep(3)  # nothing may appear again
+        assert not any(left_over(name).values())
+    finally:
+        process.kill()
+
+
+def test_a_task_that_harbor_rejects(tmp_path: Path) -> None:
+    task = tmp_path / "bad"
+    shutil.copytree(FIXTURES / "shared-root", task)
+    config = task / "task.toml"
+    config.write_text(config.read_text().replace("cpus = 1", 'cpus = "many"'))
+    copy = new_name()
+    staged = stage(task, tmp_path / "task" / copy)
+    target = HarborTarget(id="bad", path=task)
+    found = observe_harbor(target, RUNS[:2], staged=staged, work=tmp_path)
+    assert {each.reason for seen in found.values() for each in seen} <= {
+        "no_result",
+        "harbor_failed",
+    }
+
+
+def test_a_build_that_fails(tmp_path: Path) -> None:
+    task = tmp_path / "bad"
+    shutil.copytree(FIXTURES / "shared-root", task)
+    with (task / "environment/Dockerfile").open("a") as file:
+        file.write("RUN false\n")
+    copy = new_name()
+    staged = stage(task, tmp_path / "task" / copy)
+    target = HarborTarget(id="bad", path=task)
+    found = observe_harbor(target, RUNS[:1], staged=staged, work=tmp_path)
+    assert rewards(found["reference"]) == ["harbor_failed"] * 2, found
+
+
+def test_every_failure_that_harbor_knows_has_a_reason() -> None:
+    from harbor.models.trial.error_policy import ERROR_POLICIES
+
+    known = {name for name, policy in ERROR_POLICIES.items() if not policy.has_valid_reward}
+    assert known <= set(HARBOR_REASONS)
+    assert {HARBOR_REASONS[name] for name in known} <= set(REASONS)

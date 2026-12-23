@@ -74,6 +74,25 @@ jobs:
       - run: uv sync --locked
       - run: uv run pytest -m docker
 
+  harbor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9"
+      - run: uv sync --locked --extra harbor
+      - run: uv run --locked --extra harbor pytest -m harbor --durations 0 -v
+      - name: Measure rewards, times and image sizes
+        if: always()
+        run: |
+          set -o pipefail
+          uv run --locked --extra harbor python scripts/measure_harbor.py | tee measured.md
+          cat measured.md >> "$GITHUB_STEP_SUMMARY"
+
   web:
     runs-on: ubuntu-latest
     # Usually minutes. The system packages for a browser can take long to download.
