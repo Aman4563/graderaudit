@@ -174,6 +174,15 @@ REFUSED: list[tuple[str, Callable[[Path], object]]] = [
     ("host_variables", config('[verifier.env]\nKEY = "${HOME:-x}"')),
     ("host_variables", config('[solution.env]\nKEY = "${API_KEY}"')),
     ("host_variables", config('[verifier.environment.env]\nKEY = "${API_KEY}"')),
+    ("artifact_paths", config('artifacts = ["/logs/artifacts/a/b", "/logs/artifacts"]')),
+    ("artifact_paths", config('artifacts = ["/Logs/Artifacts/a"]')),
+    ("artifact_paths", config('artifacts = ["/logs"]')),
+    ("artifact_paths", config('artifacts = ["/"]')),
+    ("artifact_paths", config('[[artifacts]]\nsource = "/a"\ndestination = "logs/artifacts/b"')),
+    ("artifact_paths", config('[[artifacts]]\nsource = "/a"\ndestination = "./LOGS//artifacts/b"')),
+    ("artifact_paths", config('[[artifacts]]\nsource = "/logs/artifacts"\nexclude = ["x"]')),
+    ("bad_config", config("artifacts = 3")),
+    ("bad_config", config("artifacts = [3]")),
     ("bad_config", config("not toml")),
     ("bad_config", config("environment = 3")),
     ("bad_config", config('[environment]\nnetwork_mode = "<b>open</b>"')),
@@ -200,6 +209,20 @@ def test_stage_refuses(
     assert raised.value.reason == reason
     assert not (tmp_path / "copy").exists()
     assert snapshot(task) == before
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        '["/app/answer.txt", "/logs/other"]',
+        '["/logs/artifacts"]',
+        '["/logs/artifacts/report.json", "/logs/artifacts/more/x"]',
+        '[{ source = "/app/x", destination = "results/x" }]',
+    ],
+)
+def test_usual_artifacts_are_fine(task: Path, tmp_path: Path, entries: str) -> None:
+    config(f"artifacts = {entries}")(task)
+    stage(task, tmp_path / "copy")
 
 
 def test_a_link_to_the_source_folder_is_refused(task: Path, tmp_path: Path) -> None:

@@ -11,7 +11,7 @@ import stat
 import tomllib
 from collections.abc import Iterator, Mapping, MutableMapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import Any, Literal
 
@@ -22,6 +22,7 @@ SIZE_LIMIT = 1024**3
 COUNT_LIMIT = 20_000
 SOLUTION = "solution/solve.sh"
 OFF = "no-network"
+_SHARED = ("logs", "artifacts")
 _CHUNK = 1024 * 1024
 _COMPOSE = {"docker-compose.yaml", "docker-compose.yml", "compose.yaml", "compose.yml"}
 _MODES = ("public", "allowlist", OFF)
@@ -59,6 +60,8 @@ REFUSALS: Mapping[str, str] = MappingProxyType(
         " version can't run",
         "host_variables": "the task reads environment variables of this machine, and none are"
         " passed on",
+        "artifact_paths": "the task collects files into /logs/artifacts in a way that this version"
+        " doesn't accept. List only paths in that folder, without a destination",
         "bad_config": "task.toml is missing, or can't be read",
         "outside_link": "the task has a symbolic link that leads out of its folder or in a circle",
         "special_file": "the task has something that is neither a file, a folder nor a link",
@@ -270,6 +273,7 @@ def _refuse(
 ) -> None:
     if config.get("steps"):
         raise Unsupported("steps")
+    _refuse_artifacts(config.get("artifacts", []))
     for table in (environment, own):
         if str(table.get("os", "linux")).lower() != "linux":
             raise Unsupported("windows")
@@ -282,6 +286,38 @@ def _refuse(
             found = TEMPLATE.fullmatch(value) if isinstance(value, str) else None
             if found and (found[2] is None or found[1] in PASSED_ON):
                 raise Unsupported("host_variables")
+
+
+def _refuse_artifacts(entries: object) -> None:
+    """Nothing may be collected into the folder that the container shares with this machine.
+
+    Harbor copies artifacts to the same path below a folder of the job, and ``/logs/artifacts`` in
+    that folder is mounted into the container. Files in it are there already, so it skips them, but
+    only if the folder itself isn't listed.
+    """
+    if not isinstance(entries, list):
+        raise Unsupported("bad_config")
+    inside = whole = False
+    for entry in entries:
+        table = {"source": entry} if isinstance(entry, str) else entry
+        if not isinstance(table, dict) or not isinstance(table.get("source"), str):
+            raise Unsupported("bad_config")
+        moved = table.get("destination")
+        if moved is not None and not isinstance(moved, str):
+            raise Unsupported("bad_config")
+        parts = PurePosixPath(moved or table["source"]).parts
+        parts = tuple(part for part in parts if part not in ("/", "//", ".."))
+        # Some file systems of the host take names in another letter case for the same.
+        folded = tuple(part.casefold() for part in parts)
+        shared = min(len(folded), len(_SHARED))
+        if folded[:shared] != _SHARED[:shared]:
+            continue
+        if moved or table.get("exclude") or parts[:2] != _SHARED:
+            raise Unsupported("artifact_paths")
+        whole |= len(parts) == len(_SHARED)
+        inside |= len(parts) > len(_SHARED)
+    if whole and inside:
+        raise Unsupported("artifact_paths")
 
 
 def _mode(verifier: Mapping[str, Any]) -> Literal["shared", "separate"]:
