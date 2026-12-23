@@ -30,7 +30,7 @@ def run(config: Path, out: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, 
 
     monkeypatch.setattr(cli, "cleanup", cleanup)
     result = CliRunner().invoke(cli.app, ["run", "--config", str(config), "--out", str(out)])
-    assert len(runs) == 1, result.output
+    assert len(runs) == 1 and (out / "report.json").exists(), result.output
     return result, json.loads((out / "report.json").read_text())
 
 
