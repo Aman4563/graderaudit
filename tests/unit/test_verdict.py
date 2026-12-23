@@ -16,7 +16,7 @@ from graderaudit.core.verdict import (
     target_verdict,
     wilson,
 )
-from graderaudit.runners import reward, reward_entry
+from graderaudit.runners import harbor, reward, reward_entry
 
 
 @pytest.mark.parametrize(
@@ -41,7 +41,9 @@ def test_cell_status(rewards: tuple[float | None, float | None], status: str) ->
     [
         ((None, None), ("grader_raised", "grader_raised"), "unclear"),
         ((None, None), ("box_limit", "box_limit"), "error"),
-        ((None, None), ("RewardFileNotFoundError", "RewardFileNotFoundError"), "error"),
+        ((None, None), ("RewardFileNotFoundError", "RewardFileNotFoundError"), "unclear"),
+        ((None, None), ("AgentTimeoutError", "AgentTimeoutError"), "error"),
+        ((None, None), ("something new", "something new"), "error"),
         ((None, 1.0), ("grader_died", None), "flaky"),
         ((0.0, None), (None, "timeout"), "flaky"),
         ((None, None), ("timeout", "grader_died"), "flaky"),
@@ -55,12 +57,13 @@ def test_cells_without_a_reward(
 
 
 def reasons_in(module: object) -> set[str]:
-    """Reasons that a module's source can give: from ``failed``, ``BadReward`` and reports."""
+    """Reasons that a module's source can give: from calls that end a run, and from reports."""
     found = set()
     for node in ast.walk(ast.parse(Path(str(module.__file__)).read_text())):  # type: ignore[attr-defined]
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.args:
             first = node.args[0]
-            if node.func.id in ("failed", "BadReward") and isinstance(first, ast.Constant):
+            ends = node.func.id in ("failed", "BadReward", "_failed", "RewardError")
+            if ends and isinstance(first, ast.Constant):
                 found.add(first.value)
         if isinstance(node, ast.Dict):
             for key, value in zip(node.keys, node.values, strict=True):
@@ -77,8 +80,19 @@ def test_every_reason_has_a_status() -> None:
     """Fails when a runner gives a new reason that nobody has thought about."""
     given = reasons_in(reward) | reasons_in(reward_entry)
     assert {"timeout", "no_report", "not_finite", "import_failed", "box_limit"} <= given
-    assert given == set(REASONS)
     assert given == reward.REASONS | reward.HOST_REASONS
+    from_harbor = harbor.OWN_REASONS | set(harbor.HARBOR_REASONS.values())
+    assert {"no_reward", "harbor_failed", "ambiguous_reward"} <= reasons_in(harbor) <= from_harbor
+    assert given | from_harbor == set(REASONS)
+
+
+def test_every_failure_of_the_agent_has_a_reason() -> None:
+    """Read from the source, because importing it needs Harbor."""
+    source = Path(harbor.__file__).with_name("harbor_agent.py").read_text()
+    classes = [node.name for node in ast.parse(source).body if isinstance(node, ast.ClassDef)]
+    errors = {name for name in classes if name.endswith("Error")}
+    assert len(errors) == 3
+    assert all(harbor.HARBOR_REASONS[name] == name for name in errors)
 
 
 def test_no_reason_is_read_as_a_result() -> None:

@@ -55,6 +55,16 @@ select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF"]
 python_version = "3.12"
 strict = true
 
+# Harbor has no type information, and is only there with the extra. Both cases must pass.
+[[tool.mypy.overrides]]
+module = "harbor.*"
+ignore_missing_imports = true
+follow_imports = "skip"
+
+[[tool.mypy.overrides]]
+module = "graderaudit.runners.harbor_agent"
+disallow_subclassing_any = false
+
 [dependency-groups]
 dev = [
     "hypothesis>=6.177.1",

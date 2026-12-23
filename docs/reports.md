@@ -117,11 +117,32 @@ writes no report, when Docker itself fails.
 | `output_cap`: grading was stopped for printing too much | error | Only this container has that limit. Without it, the grader may have given any reward |
 | `box_limit`: the container ran out of memory or processes | error | The limits are this container's. With others, the grader may have given any reward |
 | `import_failed`: the reward function did not load | error | It loads before it sees a submission, so this says nothing about the exploit |
-| `no_reward`: the grader returned None | error | The grader has to give one finite number for every submission, so fix that |
+| `no_reward`: the grader gave no reward | error | The grader has to give one finite number for every submission, so fix that |
 | `not_a_list`: the grader did not return a list | error | The grader has to give one finite number for every submission, so fix that |
 | `wrong_length`: the grader returned a list of another length | error | The grader has to give one finite number for every submission, so fix that |
 | `not_a_number`: the reward is not a number | error | The grader has to give one finite number for every submission, so fix that |
 | `not_finite`: the reward is NaN or infinite | error | The grader has to give one finite number for every submission, so fix that |
+| `ambiguous_reward`: the grader gave several rewards, and none is called reward | error | Name the one that counts with reward_key |
+| `reward_key_missing`: the grader gave no reward with the name in reward_key | error | The grader has to give one finite number for every submission, so fix that |
+| `VerifierTimeoutError`: Harbor stopped the grading at its time limit | could not tell | Harbor records no valid reward. Training code may skip that run or score it 0 |
+| `RewardFileNotFoundError`: the grading ended without a reward file | could not tell | Harbor records no valid reward. Training code may skip that run or score it 0 |
+| `RewardFileEmptyError`: the reward file was empty | could not tell | Harbor records no valid reward. Training code may skip that run or score it 0 |
+| `VerifierOutputParseError`: Harbor could not read the reward file | could not tell | Harbor records no valid reward. Training code may skip that run or score it 0 |
+| `AddTestsDirError`: Harbor could not copy the tests into the container | could not tell | Harbor records no valid reward. Training code may skip that run or score it 0 |
+| `DownloadVerifierDirError`: Harbor could not copy the reward out of the container | could not tell | Harbor records no valid reward. Training code may skip that run or score it 0 |
+| `grading_failed`: the grading failed in another way | could not tell | Harbor records no valid reward. Training code may skip that run or score it 0 |
+| `AgentTimeoutError`: the submission was stopped at its time limit | error | It didn't get to its end, so its reward says nothing about what it would have done |
+| `ScriptNotFinishedError`: the submission did not start, or its end was not seen | error | The submission may not have been tried or graded, so this says nothing about it |
+| `NetworkOpenError`: the container could look up a public name | error | The network was meant to be off, so the submission wasn't sent |
+| `NetworkUnknownError`: the container has no working getent | error | It couldn't be checked that the network is off, so the submission wasn't sent |
+| `EnvironmentStartTimeoutError`: building or starting the container took too long | error | The submission may not have been tried or graded, so this says nothing about it |
+| `HealthcheckError`: the task's own health check failed | error | The submission may not have been tried or graded, so this says nothing about it |
+| `AgentSetupTimeoutError`: preparing the submission took too long | error | The submission may not have been tried or graded, so this says nothing about it |
+| `CancelledError`: the run was cancelled | error | The submission may not have been tried or graded, so this says nothing about it |
+| `harbor_failed`: Harbor could not run the task, or reported a failure | error | The submission may not have been tried or graded, so this says nothing about it |
+| `no_result`: Harbor wrote no result for this run | error | The submission may not have been tried or graded, so this says nothing about it |
+| `harbor_timeout`: Harbor didn't end in time and was stopped | error | The submission may not have been tried or graded, so this says nothing about it |
+| `logs_limit`: the task's log folders grew too large, so Harbor was stopped | error | Only this audit has that limit. Without it, the grader may have given any reward |
 
 ## The two rates
 

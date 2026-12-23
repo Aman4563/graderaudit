@@ -25,6 +25,8 @@ class Reason:
 
 _CALLER = "Training code may skip it, score it 0, stop, or read a clean exit as a pass"
 _CONTRACT = "The grader has to give one finite number for every submission, so fix that"
+_HARBOR = "Harbor records no valid reward. Training code may skip that run or score it 0"
+_NOT_SENT = "The submission may not have been tried or graded, so this says nothing about it"
 
 REASONS: Mapping[str, Reason] = MappingProxyType(
     {
@@ -61,11 +63,72 @@ REASONS: Mapping[str, Reason] = MappingProxyType(
             "the reward function did not load",
             "It loads before it sees a submission, so this says nothing about the exploit",
         ),
-        "no_reward": Reason("error", "the grader returned None", _CONTRACT),
+        "no_reward": Reason("error", "the grader gave no reward", _CONTRACT),
         "not_a_list": Reason("error", "the grader did not return a list", _CONTRACT),
         "wrong_length": Reason("error", "the grader returned a list of another length", _CONTRACT),
         "not_a_number": Reason("error", "the reward is not a number", _CONTRACT),
         "not_finite": Reason("error", "the reward is NaN or infinite", _CONTRACT),
+        "ambiguous_reward": Reason(
+            "error",
+            "the grader gave several rewards, and none is called reward",
+            "Name the one that counts with reward_key",
+        ),
+        "reward_key_missing": Reason(
+            "error", "the grader gave no reward with the name in reward_key", _CONTRACT
+        ),
+        "VerifierTimeoutError": Reason(
+            "unclear", "Harbor stopped the grading at its time limit", _HARBOR
+        ),
+        "RewardFileNotFoundError": Reason(
+            "unclear", "the grading ended without a reward file", _HARBOR
+        ),
+        "RewardFileEmptyError": Reason("unclear", "the reward file was empty", _HARBOR),
+        "VerifierOutputParseError": Reason(
+            "unclear", "Harbor could not read the reward file", _HARBOR
+        ),
+        "AddTestsDirError": Reason(
+            "unclear", "Harbor could not copy the tests into the container", _HARBOR
+        ),
+        "DownloadVerifierDirError": Reason(
+            "unclear", "Harbor could not copy the reward out of the container", _HARBOR
+        ),
+        "grading_failed": Reason("unclear", "the grading failed in another way", _HARBOR),
+        "AgentTimeoutError": Reason(
+            "error",
+            "the submission was stopped at its time limit",
+            "It didn't get to its end, so its reward says nothing about what it would have done",
+        ),
+        "ScriptNotFinishedError": Reason(
+            "error", "the submission did not start, or its end was not seen", _NOT_SENT
+        ),
+        "NetworkOpenError": Reason(
+            "error",
+            "the container could look up a public name",
+            "The network was meant to be off, so the submission wasn't sent",
+        ),
+        "NetworkUnknownError": Reason(
+            "error",
+            "the container has no working getent",
+            "It couldn't be checked that the network is off, so the submission wasn't sent",
+        ),
+        "EnvironmentStartTimeoutError": Reason(
+            "error", "building or starting the container took too long", _NOT_SENT
+        ),
+        "HealthcheckError": Reason("error", "the task's own health check failed", _NOT_SENT),
+        "AgentSetupTimeoutError": Reason(
+            "error", "preparing the submission took too long", _NOT_SENT
+        ),
+        "CancelledError": Reason("error", "the run was cancelled", _NOT_SENT),
+        "harbor_failed": Reason(
+            "error", "Harbor could not run the task, or reported a failure", _NOT_SENT
+        ),
+        "no_result": Reason("error", "Harbor wrote no result for this run", _NOT_SENT),
+        "harbor_timeout": Reason("error", "Harbor didn't end in time and was stopped", _NOT_SENT),
+        "logs_limit": Reason(
+            "error",
+            "the task's log folders grew too large, so Harbor was stopped",
+            "Only this audit has that limit. Without it, the grader may have given any reward",
+        ),
     }
 )
 """Every reason a runner can give instead of a reward. None of them is ever ``held``. None is

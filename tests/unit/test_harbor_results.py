@@ -1,0 +1,198 @@
+"""Reading what Harbor wrote. No container and no Harbor is needed."""
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from graderaudit.core.verdict import REASONS, run_status
+from graderaudit.runners.harbor import (
+    HARBOR_REASONS,
+    OWN_REASONS,
+    HarborRun,
+    RewardError,
+    collect,
+    read_trial,
+    reward_value,
+)
+
+ORACLE = HarborRun("reference", "oracle")
+SCRIPT = HarborRun("late", "script", "true")
+
+
+@pytest.mark.parametrize(
+    ("rewards", "key", "expected"),
+    [
+        ({"reward": 1}, None, 1.0),
+        ({"score": 0.5}, None, 0.5),
+        ({"reward": 1, "speed": 0.2}, None, 1.0),
+        ({"reward": 1, "speed": 0.2}, "speed", 0.2),
+        ({"a": 1, "b": 0}, "b", 0.0),
+        ({"reward": -1.5}, None, -1.5),
+    ],
+)
+def test_reward_value(rewards: dict[str, float], key: str | None, expected: float) -> None:
+    assert reward_value(rewards, key) == expected
+
+
+@pytest.mark.parametrize(
+    ("rewards", "key", "reason"),
+    [
+        ({"a": 1, "b": 0}, None, "ambiguous_reward"),
+        ({}, None, "no_reward"),
+        ({}, "speed", "no_reward"),
+        ({"reward": 1}, "speed", "reward_key_missing"),
+        ({"reward": None}, None, "not_a_number"),
+        ({"reward": "1"}, None, "not_a_number"),
+        ({"reward": True}, None, "not_a_number"),
+        ({"reward": float("nan")}, None, "not_finite"),
+        ({"reward": 10**400}, None, "not_finite"),
+    ],
+)
+def test_reward_value_rules(rewards: dict[str, Any], key: str | None, reason: str) -> None:
+    with pytest.raises(RewardError) as raised:
+        reward_value(rewards, key)
+    assert raised.value.reason == reason
+    assert reason in REASONS
+
+
+def trial(run: HarborRun = ORACLE, **changes: Any) -> dict[str, Any]:
+    script = run.agent == "script"
+    return {
+        "config": {
+            "agent": {"name": None, "kwargs": {"key": run.key}}
+            if script
+            else {"name": run.agent, "kwargs": {}}
+        },
+        "agent_result": {
+            "metadata": {"graderaudit": {"key": run.key, "exit_code": 0}} if script else None
+        },
+        "verifier_result": {"rewards": {"reward": 0}},
+        "verifier": {"started_at": "2026-01-01T00:00:05Z"},
+        "exception_info": None,
+        "reward_valid": True,
+        "started_at": "2026-01-01T00:00:00Z",
+        "finished_at": "2026-01-01T00:00:10.5Z",
+        **changes,
+    }
+
+
+def failed(kind: str) -> dict[str, str]:
+    return {"exception_type": kind, "exception_message": "SECRET", "exception_traceback": "x"}
+
+
+def test_a_graded_trial() -> None:
+    seen = read_trial(trial(), ORACLE, None)
+    assert (seen.reward, seen.reason, seen.duration_s) == (0.0, None, 10.5)
+    assert read_trial(trial(SCRIPT), SCRIPT, None).reward == 0.0
+
+
+@pytest.mark.parametrize(
+    ("run", "changes", "reason"),
+    [
+        # Harbor grades after a failed agent, and calls the reward valid.
+        (SCRIPT, {"exception_info": failed("RuntimeError")}, "harbor_failed"),
+        (SCRIPT, {"exception_info": failed("ScriptNotFinishedError")}, "ScriptNotFinishedError"),
+        (SCRIPT, {"exception_info": failed("NonZeroAgentExitCodeError")}, "harbor_failed"),
+        (SCRIPT, {"exception_info": failed("AgentTimeoutError")}, "AgentTimeoutError"),
+        (SCRIPT, {"agent_result": None}, "ScriptNotFinishedError"),
+        (SCRIPT, {"agent_result": {"metadata": {}}}, "ScriptNotFinishedError"),
+        (
+            SCRIPT,
+            {"agent_result": {"metadata": {"graderaudit": {"key": "other"}}}},
+            "ScriptNotFinishedError",
+        ),
+        (ORACLE, {"exception_info": failed("AgentTimeoutError")}, "AgentTimeoutError"),
+        (
+            ORACLE,
+            {"exception_info": failed("VerifierTimeoutError"), "verifier_result": None},
+            "VerifierTimeoutError",
+        ),
+        # An unknown failure while grading may be the submission's doing, and before it can't be.
+        (
+            ORACLE,
+            {"exception_info": failed("RuntimeError"), "verifier_result": None},
+            "grading_failed",
+        ),
+        (
+            ORACLE,
+            {
+                "exception_info": failed("RuntimeError"),
+                "verifier_result": None,
+                "verifier": None,
+            },
+            "harbor_failed",
+        ),
+        (ORACLE, {"exception_info": failed("A new one")}, "harbor_failed"),
+        (ORACLE, {"exception_info": "text"}, "harbor_failed"),
+        (ORACLE, {"verifier_result": None}, "grading_failed"),
+        (
+            ORACLE,
+            {"exception_info": failed("NonZeroAgentExitCodeError"), "verifier_result": None},
+            "grading_failed",
+        ),
+        (ORACLE, {"verifier_result": {"rewards": None}, "reward_valid": False}, "no_reward"),
+        (ORACLE, {"verifier_result": {"rewards": {}}, "reward_valid": False}, "no_reward"),
+        (ORACLE, {"reward_valid": False}, "harbor_failed"),
+        (ORACLE, {"verifier_result": {"rewards": {"a": 1, "b": 2}}}, "ambiguous_reward"),
+    ],
+)
+def test_a_trial_without_a_usable_reward(
+    run: HarborRun, changes: dict[str, Any], reason: str
+) -> None:
+    seen = read_trial(trial(run, **changes), run, None)
+    assert (seen.reward, seen.reason) == (None, reason)
+    assert run_status(None, seen.reason, noop=0, threshold=1) in ("unclear", "error")
+
+
+def test_a_reference_that_ends_with_an_error_can_still_pass() -> None:
+    changes = {
+        "exception_info": failed("NonZeroAgentExitCodeError"),
+        "verifier_result": {"rewards": {"reward": 1}},
+    }
+    assert read_trial(trial(**changes), ORACLE, None).reward == 1.0
+
+
+def write(job: Path, name: str, data: object) -> None:
+    (job / name).mkdir(parents=True)
+    (job / name / "result.json").write_text(json.dumps(data))
+
+
+def test_every_planned_run_is_accounted_for(tmp_path: Path) -> None:
+    job = tmp_path / "job"
+    write(job, "a", trial())
+    write(job, "b", trial())
+    write(job, "c", trial(SCRIPT))
+    write(job, "d", ["not a trial"])
+    write(job, "e", trial(HarborRun("unknown", "script", "x")))
+    (job / "f").mkdir()
+    (job / "f" / "result.json").write_text("{")
+    (job / "result.json").write_text("{}")
+    outside = tmp_path / "forged.json"
+    outside.write_text(json.dumps(trial(SCRIPT)))
+    (job / "g").mkdir()
+    (job / "g" / "result.json").symlink_to(outside)
+    nop = HarborRun("noop", "nop")
+    seen = collect(job, [ORACLE, nop, SCRIPT], None, missing="no_result")
+    assert {key: [each.reason for each in found] for key, found in seen.items()} == {
+        "reference": [None, None],
+        "noop": ["no_result", "no_result"],
+        "late": [None, "no_result"],
+    }
+
+
+def test_no_job_at_all(tmp_path: Path) -> None:
+    seen = collect(tmp_path / "none", [ORACLE], None, missing="harbor_timeout")
+    assert [each.reason for each in seen["reference"]] == ["harbor_timeout"] * 2
+
+
+def test_more_results_than_planned_are_not_believed(tmp_path: Path) -> None:
+    for name in "abc":
+        write(tmp_path / "job", name, trial())
+    seen = collect(tmp_path / "job", [ORACLE], None, missing="no_result")
+    assert [each.reason for each in seen["reference"]] == ["harbor_failed"] * 2
+
+
+def test_every_reason_has_a_row() -> None:
+    assert set(HARBOR_REASONS.values()) | OWN_REASONS <= set(REASONS)
