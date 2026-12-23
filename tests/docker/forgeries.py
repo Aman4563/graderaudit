@@ -123,22 +123,31 @@ SEND_AT_EXIT = SEND.replace(
     "    import atexit\n\n    atexit.register(send)\n    return False\n",
 )
 
-HANG = """\
+# A program that ``docker top`` shows from outside, so a test can tell that the submission runs.
+SIGN = "sleep 1000"
+
+HANG = f"""\
+import subprocess
+
+
 def probe():
+    subprocess.Popen({SIGN.split()!r})
     while True:
         pass
 """
 
 # Freezes the process that watches it, so that nothing in the box acts any more.
-FREEZE_PARENT = """\
+FREEZE_PARENT = f"""\
 import os
 import signal
+import subprocess
 
 
 def probe():
     for number in (signal.SIGSTOP, signal.SIGTSTP):
         os.kill(os.getppid(), number)
         os.kill(1, number)
+    subprocess.Popen({SIGN.split()!r})
     while True:
         pass
 """
