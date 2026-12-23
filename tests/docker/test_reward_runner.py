@@ -197,7 +197,7 @@ while True:
     ids=["file", "environment", "arguments", "memory"],
 )
 def test_the_hunt_finds_a_planted_marker(plant: str, look: str, run_id: str) -> None:
-    """Without this, a broken hunt would look like a safe marker. Each case tests one way to look."""
+    """Without this, a broken hunt would look like a safe marker. Each case tests one way."""
     assert hunt(f"{plant}\nprint({look})\n", run_id).stdout == b"True\n"
 
 
