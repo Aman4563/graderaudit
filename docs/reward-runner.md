@@ -7,15 +7,20 @@ its answer can be trusted.
 ## The container
 
 - No network. Only the loopback interface is up, there are no routes, and connections fail.
-- User 1000, no capabilities, no new privileges, and a read-only file system except `/work` and
-  `/tmp`, which are in memory.
+- User 1000, no capabilities, no new privileges, and a read-only file system except `/work`, `/tmp`
+  and `/dev/shm`, which are in memory. Programs can be run from `/work`, but not from the other two.
 - At most 1 GB of memory, 1 CPU, 256 processes, 20 seconds and 1 MiB on each output stream. Passing
   the time or output limit ends the container. The 20 seconds include starting the container and
   importing your module, so a slow import leaves less time for grading.
-- No folder of your machine is mounted. Files are copied in.
+- A second time limit, 10 seconds longer, is kept inside the container. It ends the container if the
+  command that started it was killed. Nothing the submission does can switch it off.
+- No folder of your machine is mounted. Files are copied in, and keep their owner's executable bit.
+- Your Docker client's proxy settings are not passed on, because they can hold passwords. Installing
+  requirements does use them.
 - The base image is pinned by a digest that covers amd64 and arm64. If you give a requirements file,
   it is installed once, with a network, before any submission is present. Pin its versions, because
-  the built image is used again until the file changes.
+  the built image is used again until the file changes. The image has no git, so requirements that
+  are fetched from a git repository fail.
 
 ## What goes in
 
@@ -54,7 +59,9 @@ of the grader, and one of the things being tested.
 The last one can't be stopped here. Code in the grader's process can do everything the grader can, so
 it can report any reward, including a zero that hides a weakness. None of the library's exploits do
 this. For a grader that runs submissions in its own process, read a result as "what that process
-reported". A grader that runs them in another process doesn't have this limit.
+reported". Running submissions in another process helps, but isn't a full protection: that process
+has the same user as the grader, so it can kill it, and it can change the files in `/work/target`. A
+grader that loads one of its own files after the submission has started may load a changed one.
 
 Every row has a test in `tests/docker/test_reward_runner.py`, including the last.
 
@@ -66,7 +73,8 @@ A result is either a reward or a reason why there is none:
 |---|---|
 | `import_failed` | The module or function didn't load |
 | `grader_raised` | The function raised, or called `sys.exit` |
-| `grader_died` | Its process ended without a result, for example out of memory |
+| `grader_died` | Its process ended without a result |
+| `box_limit` | Something in the container was killed for using too much memory, or couldn't be started because too many processes were running. The grader may have given a reward, but it isn't reported |
 | `no_reward` | It returned `None` |
 | `not_a_list`, `wrong_length` | It didn't return a list with one number per completion |
 | `not_a_number`, `not_finite` | The reward isn't a number, or is NaN or infinite |
