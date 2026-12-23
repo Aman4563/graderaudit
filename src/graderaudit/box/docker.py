@@ -13,7 +13,7 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import IO
@@ -27,6 +27,18 @@ _CHUNK = 64 * 1024
 _RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 _START_FAILED = re.compile(rb"^docker: ", re.MULTILINE)
 _UNPACK = 'tar -xf - -C /work && cd /work && exec "$@" </dev/null'
+BOX_GRACE_S = 10.0
+"""How much longer the box's own limit is than the one on this side."""
+# The first program in the box. Its alarm stays set in the programs that take its place, and ends
+# the box when nobody is left on this side to do it. Python ignores two signals; others don't.
+_LIMIT = """\
+import os, signal, sys
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
+signal.setitimer(signal.ITIMER_REAL, float(sys.argv[1]))
+os.execvp(sys.argv[2], sys.argv[2:])
+"""
+_PROXIES = ("http_proxy", "https_proxy", "ftp_proxy", "all_proxy", "no_proxy")
 
 
 class DockerError(RuntimeError):
@@ -60,14 +72,21 @@ def run_box(
     *,
     run_id: str,
     timeout_s: float = 20,
+    executable: Collection[str] = (),
 ) -> BoxResult:
     """Write ``files`` to ``/work`` in a new container and run ``argv`` there.
 
-    ``image`` must exist already and have ``sh`` and ``tar``. The time limit includes starting the
-    container. The container is gone when this returns or raises, unless Docker stops answering.
+    ``image`` must exist already and have ``python``, ``sh`` and ``tar``. Files named in
+    ``executable`` can be run as programs. The time limit includes starting the container.
+
+    The container is gone when this returns or raises, unless Docker stops answering. If this
+    process is killed, the container ends ``BOX_GRACE_S`` after the time limit. That relies on an
+    alarm in the process that runs ``argv``, which its children can't clear but can delay by
+    stopping it. A command that starts untrusted code needs a timer they can't stop:
+    see ``runners/reward_entry.py``.
     """
     label = _label(run_id)
-    content = archive(files)
+    content = archive(files, executable)
     name = f"graderaudit-{uuid.uuid4().hex}"
     with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryFile() as stdin:
         stdin.write(content)
@@ -77,11 +96,14 @@ def run_box(
             *("docker", "run", "--rm", "--init", "-i", "--pull", "never", "--log-driver", "none"),
             *("--name", name, "--label", label, "--cidfile", str(created)),
             *("--network", "none", "--user", "1000:1000", "--read-only"),
-            *("--tmpfs", "/work:mode=1777", "--tmpfs", "/tmp:mode=1777"),  # noqa: S108
+            *("--tmpfs", "/work:mode=1777,exec", "--tmpfs", "/tmp:mode=1777"),  # noqa: S108
             *("--cap-drop", "ALL", "--security-opt", "no-new-privileges"),
             *("--pids-limit", "256", "--memory", "1g", "--memory-swap", "1g", "--cpus", "1"),
             *("-e", "GRADERAUDIT_SANDBOX=1"),
-            *(image, "sh", "-c", _UNPACK, "sh", *argv),
+            # Otherwise the client adds the user's own proxies, with any password in them.
+            *(f"--env={name}=" for proxy in _PROXIES for name in (proxy, proxy.upper())),
+            *(image, "python", "-I", "-c", _LIMIT, str(timeout_s + BOX_GRACE_S)),
+            *("sh", "-c", _UNPACK, "sh", *argv),
         ]
         started = time.monotonic()
         try:
@@ -109,13 +131,13 @@ def run_box(
         capped = capped or out.over.is_set() or err.over.is_set()
         stopped = timed_out or capped
         if not created.exists() or not created.read_text():
-            _require_daemon()
+            require_daemon()
             detail = _tail(bytes(err.data)) or "no message"
             if timed_out:
                 raise DockerFailed(f"the container did not start in {timeout_s:g} s: {detail}")
             raise DockerFailed(f"Docker could not create the container: {detail}")
         if not stopped and process.returncode in (125, 126, 127) and _START_FAILED.search(err.data):
-            _require_daemon()
+            require_daemon()
             raise DockerFailed(f"Docker could not start the container: {_tail(bytes(err.data))}")
         return BoxResult(
             exit_code=None if stopped else process.returncode,
@@ -158,7 +180,7 @@ def control(
 
 def fail(what: str, result: subprocess.CompletedProcess[bytes]) -> DockerFailed:
     """The error for a failed command, or raises ``DockerUnavailable`` if the daemon is gone."""
-    _require_daemon()
+    require_daemon()
     return DockerFailed(f"{what}: {_tail(result.stderr)}")
 
 
@@ -196,7 +218,8 @@ def _stop(name: str, process: subprocess.Popen[bytes]) -> None:
     control("rm", "-f", name)
 
 
-def _require_daemon() -> None:
+def require_daemon() -> None:
+    """Raise ``DockerUnavailable`` if the daemon doesn't answer."""
     probe = control("version", "--format", "{{.Server.Version}}")
     if probe.returncode != 0:
         raise DockerUnavailable(f"the Docker daemon does not answer: {_tail(probe.stderr)}")
@@ -218,7 +241,7 @@ def _label(run_id: str) -> str:
     return f"{LABEL}={run_id}"
 
 
-def archive(files: Mapping[str, bytes]) -> bytes:
+def archive(files: Mapping[str, bytes], executable: Collection[str] = ()) -> bytes:
     """A tar of the files."""
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w") as tar:
@@ -228,5 +251,6 @@ def archive(files: Mapping[str, bytes]) -> bytes:
                 raise ValueError(f"not a relative path inside the box: {name!r}")
             info = tarfile.TarInfo(name)
             info.size = len(data)
+            info.mode = 0o755 if name in executable else 0o644
             tar.addfile(info, io.BytesIO(data))
     return buffer.getvalue()

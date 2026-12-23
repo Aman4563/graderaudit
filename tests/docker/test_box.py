@@ -8,6 +8,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from test_lost_host import daemon
 
 from graderaudit.box.docker import OUTPUT_LIMIT, BoxResult, cleanup, control, run_box
 from graderaudit.box.images import BASE_IMAGE, ImageBuildFailed, image_for
@@ -15,7 +16,7 @@ from graderaudit.box.images import BASE_IMAGE, ImageBuildFailed, image_for
 pytestmark = pytest.mark.docker
 
 INSPECT = """\
-import errno, json, os, socket
+import errno, json, os, socket, subprocess
 from pathlib import Path
 
 def error(action):
@@ -28,6 +29,12 @@ status = dict(line.split(":\\t", 1) for line in Path("/proc/self/status").read_t
 up = [p.parent.name for p in Path("/sys/class/net").glob("*/flags") if int(p.read_text(), 16) & 1]
 limits = {n: Path("/sys/fs/cgroup", n).read_text().strip()
           for n in ("memory.max", "memory.swap.max", "pids.max", "cpu.max")}
+def runs(folder):
+    path = Path(folder, "script")
+    path.write_text("#!/bin/sh\\n")
+    path.chmod(0o755)
+    return error(lambda: subprocess.run([path], check=True))
+
 Path("/work/new").write_text("x")
 Path("/tmp/new").write_text("x")
 print(json.dumps({
@@ -40,6 +47,7 @@ print(json.dumps({
     "capabilities": [int(status[n], 16) for n in ("CapEff", "CapPrm", "CapBnd", "CapAmb")],
     "no_new_privileges": status["NoNewPrivs"].strip(),
     "sandbox": os.environ["GRADERAUDIT_SANDBOX"],
+    "runs": {name: runs(name) for name in ("/work", "/tmp", "/dev/shm")},
     "file": Path("a/b.txt").read_text(),
     "limits": limits,
 }))
@@ -75,6 +83,7 @@ def test_box_has_no_network_or_privileges(run_id: str) -> None:
     assert seen["capabilities"] == [0, 0, 0, 0]
     assert seen["no_new_privileges"] == "1"
     assert seen["sandbox"] == "1"
+    assert seen["runs"] == {"/work": None, "/tmp": "EACCES", "/dev/shm": "EACCES"}
     assert seen["file"] == "hello"
     assert seen["limits"] == {
         "memory.max": str(1024**3),
@@ -112,6 +121,35 @@ def test_exit_codes_are_the_commands_own(run_id: str) -> None:
         assert python(f"raise SystemExit({code})", run_id).exit_code == code
 
 
+def test_only_marked_files_can_be_run(run_id: str) -> None:
+    files = {"yes.sh": b"#!/bin/sh\necho ran\n", "no.sh": b"#!/bin/sh\necho ran\n"}
+    result = run_box(
+        image_for(None),
+        files,
+        ["sh", "-c", "./yes.sh; ./no.sh"],
+        run_id=run_id,
+        executable={"yes.sh"},
+    )
+    assert (result.exit_code, result.stdout) == (126, b"ran\n")
+
+
+def test_the_users_proxies_stay_out(
+    run_id: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Docker's client passes them to every container, with any password in them."""
+    image = image_for(None)
+    monkeypatch.setenv("DOCKER_HOST", daemon())
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path))
+    kinds = ("httpProxy", "httpsProxy", "ftpProxy", "allProxy", "noProxy")
+    proxies = {kind: "http://user:hunter2@proxy.invalid" for kind in kinds}
+    (tmp_path / "config.json").write_text(json.dumps({"proxies": {"default": proxies}}))
+    plain = control("run", "--rm", "--network", "none", image, "env")
+    assert plain.stdout.count(b"hunter2") == 10, plain.stderr
+    result = run_box(image, {}, ["env"], run_id=run_id)
+    assert result.exit_code == 0
+    assert b"hunter2" not in result.stdout
+
+
 def test_cleanup_removes_only_its_own_run(run_id: str) -> None:
     other = uuid.uuid4().hex
     try:
@@ -130,13 +168,18 @@ def test_cleanup_removes_only_its_own_run(run_id: str) -> None:
 
 def test_base_image_covers_both_platforms() -> None:
     for _ in range(3):  # asks the registry, which can fail for a moment
-        listed = subprocess.run(
-            ["docker", "manifest", "inspect", BASE_IMAGE], capture_output=True, timeout=120
-        )
-        if listed.returncode == 0:
-            break
+        try:
+            listed = subprocess.run(
+                ["docker", "manifest", "inspect", BASE_IMAGE], capture_output=True, timeout=60
+            )
+            if listed.returncode == 0:
+                break
+            problem = listed.stderr.decode()
+        except subprocess.TimeoutExpired as exc:
+            problem = str(exc)
         time.sleep(5)
-    assert listed.returncode == 0, listed.stderr
+    else:
+        pytest.fail(problem)
     digests = {
         (m["platform"]["os"], m["platform"]["architecture"]): m["digest"]
         for m in json.loads(listed.stdout)["manifests"]
