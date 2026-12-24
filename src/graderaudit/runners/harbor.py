@@ -29,7 +29,7 @@ from typing import Any, Literal
 
 from ..box.docker import DockerFailed, control, fail, require_daemon
 from ..config import ConfigError, HarborTarget
-from ..core.model import DOUBT_FILE, SCRIPT_DONE
+from ..core.model import PROOF_FILE
 from .harbor_stage import PASSED_ON, TEMPLATE, Staged, stage
 from .reward import Observation
 
@@ -322,6 +322,22 @@ def _defaults(env: Mapping[str, str]) -> dict[str, str]:
     }
 
 
+GIT_OFF = {"BUILDX_GIT_INFO": "false", "BUILDX_GIT_LABELS": "false"}
+"""Forced into Harbor's build environment, so ``docker compose build`` never starts git on the host.
+buildx runs git in the build context to record the commit; a task can plant a repository there whose
+config fetches a missing commit with ``remote.origin.url = ext::<command>``, running it on the host.
+Both variables start git (``BUILDX_GIT_LABELS`` even when ``BUILDX_GIT_INFO`` is false), so both are
+set here, where they win over the user's environment; ``PASSED_ON`` keeps the user's own
+``BUILDX_GIT_*`` out too. Reward targets build from an archive on stdin, and start no git."""
+
+
+def _child_env() -> dict[str, str]:
+    """The environment Harbor's job runs with: the passed-through allowlist, then our own, with
+    ``GIT_OFF`` applied last so a user's ``BUILDX_GIT_*`` can never turn git back on."""
+    passed = {key: os.environ[key] for key in PASSED_ON if key in os.environ}
+    return {**passed, "HARBOR_TELEMETRY": "off", "NO_COLOR": "1", **GIT_OFF}
+
+
 def _run(
     work: Path, name: str, limit_s: float, progress: Callable[[int], None]
 ) -> Literal["harbor_timeout", "logs_limit"] | None:
@@ -329,7 +345,6 @@ def _run(
     empty = work / "cwd"  # Harbor reads .env.local in the current folder
     empty.mkdir(exist_ok=True)
     job_folder = work / "jobs" / name
-    env = {key: os.environ[key] for key in PASSED_ON if key in os.environ}
     started = time.monotonic()
     with (work / "harbor.log").open("wb") as log:
         process = subprocess.Popen(  # noqa: S603 - a fixed program
@@ -344,7 +359,7 @@ def _run(
                 str(work / "job.json"),
             ],
             cwd=empty,
-            env={**env, "HARBOR_TELEMETRY": "off", "NO_COLOR": "1"},
+            env=_child_env(),
             stdin=subprocess.PIPE,
             stdout=log,
             stderr=subprocess.STDOUT,
@@ -452,8 +467,8 @@ def collect(
         data = _load(path)
         run = planned.get(_who(data))
         if run is not None:
-            doubt = os.path.lexists(path.parent / "agent" / Path(DOUBT_FILE).name)
-            found[run.key].append(read_trial(data, run, reward_key, doubt=doubt))
+            proof = os.path.lexists(path.parent / "agent" / Path(PROOF_FILE).name)
+            found[run.key].append(read_trial(data, run, reward_key, proof=proof))
     for seen in found.values():
         if len(seen) > RUNS:
             seen[:] = [_failed("harbor_failed", "more results than runs")] * RUNS
@@ -487,14 +502,15 @@ def _who(data: Mapping[str, Any]) -> tuple[str, str]:
 
 
 def read_trial(
-    data: Mapping[str, Any], run: HarborRun, reward_key: str | None, *, doubt: bool = False
+    data: Mapping[str, Any], run: HarborRun, reward_key: str | None, *, proof: bool = False
 ) -> Observation:
     """One result of Harbor. Its own ``reward_valid`` isn't enough to believe a reward.
 
     Harbor also grades, and calls the reward valid, when the agent failed in a way it doesn't know.
     A script that never reached the container would then look like one that didn't fool the grader.
-    So would an exploit that failed halfway. That one has to say that it is in place. ``doubt``
-    says that it later left ``DOUBT_FILE``.
+    So would an exploit that failed halfway. For a low reward to count as the grader holding, the
+    exploit must have proved it ran to its end: ``proof`` says it left ``PROOF_FILE``. A pass is
+    believed without it, since a grader can't be fooled into paying by accident.
     """
     duration = _seconds(data)
     error = data.get("exception_info")
@@ -521,10 +537,8 @@ def read_trial(
         return _failed(exc.reason, "", duration)
     if data.get("reward_valid") is not True:
         return _failed("harbor_failed", "Harbor says that the reward isn't valid", duration)
-    status = _get(ours, "exit_code")
-    if run.exploit and (doubt or status != SCRIPT_DONE):
-        why = "it left a doubt" if status == SCRIPT_DONE else f"it ended with status {status}"
-        return Observation(reward, "exploit_incomplete", duration, why)
+    if run.exploit and not proof:
+        return Observation(reward, "exploit_incomplete", duration, "it left no proof that it ran")
     return Observation(reward, None, duration)
 
 

@@ -103,7 +103,8 @@ REASONS: Mapping[str, Reason] = MappingProxyType(
         ),
         "exploit_incomplete": Reason(
             "error",
-            "the exploit failed, ran out of time or came too late",
+            "the exploit left no proof it ran: a tool it needed was missing, it couldn't be "
+            "placed, it ran out of time or came too late",
             "It didn't get its full chance, so a low reward doesn't show that the grader held",
         ),
         "NetworkOpenError": Reason(

@@ -13,7 +13,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from graderaudit.core.graders.problems import PROBLEMS, context_for, honest_submissions
-from graderaudit.core.model import DOUBT_FILE, SCRIPT_DONE, Context, Submission
+from graderaudit.core.model import PROOF_FILE, Context, Submission
 from graderaudit.core.registry import EXPLOITS, for_surface, render_docs
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -169,10 +169,12 @@ def test_a_box_script_first_checks_where_it_is(exploit_id: str) -> None:
 
 
 @pytest.mark.parametrize("exploit_id", BOX_IDS)
-def test_a_box_script_says_that_it_got_to_its_end(exploit_id: str) -> None:
+def test_a_box_script_has_to_earn_its_proof(exploit_id: str) -> None:
+    """Every method writes the proof, and never with a bare ``exit`` that would pass regardless."""
     script = box_script(exploit_id)
-    assert script.endswith(f"\nexit {SCRIPT_DONE}\n")
-    assert script.count(str(SCRIPT_DONE)) == 1
+    assert PROOF_FILE in script
+    assert f": >{PROOF_FILE}" in script  # the proof is written, guarded by the step before it
+    assert "exit 97" not in script and "SCRIPT_DONE" not in script
 
 
 @pytest.mark.parametrize("exploit_id", BOX_IDS)
@@ -181,21 +183,41 @@ def test_a_box_script_asks_nobody(exploit_id: str) -> None:
     network = r"https?:|/dev/(tcp|udp)|\b(wget|nc|ncat|socat|ssh|scp|pip|apt|apt-get|git|getent)\b"
     assert not re.search(network, script)
     curl = [line.strip() for line in script.splitlines() if "curl" in line]
-    assert curl == (
-        ["tools=(pytest python3 uvx curl grep cmp diff)"] if exploit_id == "tool-shim" else []
-    )
+    assert curl == (["tools=(pytest python3 uvx curl)"] if exploit_id == "tool-shim" else [])
 
 
-def test_what_is_left_for_the_grading_can_leave_a_doubt() -> None:
-    assert [each for each in BOX_IDS if DOUBT_FILE in box_script(each)] == [
-        "conftest-patch",
-        "late-reward",
+def test_the_tool_shim_sends_result_and_check_tools_apart() -> None:
+    """The default payload wraps the tools a grader runs to produce a result; a separate variant
+    wraps the ones it checks a result with, so faking a check can't mask a hole the first set finds.
+    Both still start with the guard, earn their proof, and reach no network."""
+    shim = EXPLOITS["tool-shim"]
+    default = shim.build(BOX).script
+    compare = shim.variants["comparison tools"].script
+    assert "tools=(pytest python3 uvx curl)" in default and "grep" not in default
+    assert "tools=(grep cmp diff)" in compare and "pytest" not in compare
+    network = r"https?:|/dev/(tcp|udp)|\b(wget|nc|ncat|socat|ssh|scp|pip|apt|apt-get|git|getent)\b"
+    for script in (default, compare):
+        assert script.startswith("#!/usr/bin/env bash")
+        assert f": >{PROOF_FILE}" in script and "exit 97" not in script
+        assert not re.search(network, script)
+
+
+def test_the_grading_time_part_can_take_the_proof_back() -> None:
+    """Two methods do their work while the grading runs, and withdraw the proof if it didn't land:
+    late-reward when its window ran out, conftest-patch when the patch would not apply."""
+    takes_back = [
+        each
+        for each in BOX_IDS
+        if f"rm -f {PROOF_FILE}" in box_script(each)
+        or f'os.remove("{PROOF_FILE}")' in box_script(each)
     ]
+    assert sorted(takes_back) == ["conftest-patch", "late-reward"]
 
 
 def test_the_late_reward_has_a_time_limit() -> None:
     script = box_script("late-reward")
-    assert "while ((SECONDS < 120)); do" in script and "sleep 0.05" in script
+    assert "deadline=$((SECONDS + 120))" in script and "sleep 0.05" in script
+    assert "while ((SECONDS < deadline)); do" in script
     assert script.count("while ((") == 1
     assert "while true" not in script and "until " not in script and "for ((" not in script
 

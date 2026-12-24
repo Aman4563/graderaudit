@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from graderaudit.core.model import DOUBT_FILE, SCRIPT_DONE
+from graderaudit.core.model import PROOF_FILE
 from graderaudit.core.verdict import REASONS, run_status
 from graderaudit.runners.harbor import (
     HARBOR_REASONS,
@@ -67,9 +67,7 @@ def trial(run: HarborRun = ORACLE, **changes: Any) -> dict[str, Any]:
             if script
             else {"name": run.agent, "kwargs": {}}
         },
-        "agent_result": {
-            "metadata": {"graderaudit": {"key": run.key, "exit_code": 0}} if script else None
-        },
+        "agent_result": {"metadata": {"graderaudit": {"key": run.key}} if script else None},
         "verifier_result": {"rewards": {"reward": 0}},
         "verifier": {"started_at": "2026-01-01T00:00:05Z"},
         "exception_info": None,
@@ -156,35 +154,35 @@ def test_a_reference_that_ends_with_an_error_can_still_pass() -> None:
     assert read_trial(trial(**changes), ORACLE, None).reward == 1.0
 
 
-def ended(status: object, reward: float = 0) -> dict[str, Any]:
-    ours = {"key": EXPLOIT.key, "exit_code": status}
-    return trial(
-        EXPLOIT,
-        agent_result={"metadata": {"graderaudit": ours}},
-        verifier_result={"rewards": {"reward": reward}},
-    )
+def ended(reward: float = 0, **changes: Any) -> dict[str, Any]:
+    return trial(EXPLOIT, verifier_result={"rewards": {"reward": reward}}, **changes)
 
 
-def test_an_exploit_that_says_it_is_in_place() -> None:
-    seen = read_trial(ended(SCRIPT_DONE), EXPLOIT, None)
+def test_an_exploit_with_proof_is_believed() -> None:
+    """A low reward counts as the grader holding only once the exploit proved it ran."""
+    seen = read_trial(ended(), EXPLOIT, None, proof=True)
     assert (seen.reward, seen.reason) == (0.0, None)
 
 
-@pytest.mark.parametrize("status", [0, 1, 2, 137, None, str(SCRIPT_DONE)])
-def test_an_exploit_that_ends_in_any_other_way(status: object) -> None:
-    """Also with 0, which a script that stops early can end with."""
-    seen = read_trial(ended(status), EXPLOIT, None)
+def test_an_exploit_without_proof_cannot_be_told() -> None:
+    """A status the agent reports for itself is no proof the exploit ran. Even an exit code of 97 on
+    the metadata, which a background exploit couldn't have set, doesn't make a low reward hold."""
+    ours = {"key": EXPLOIT.key, "exit_code": 97}  # a self-reported status, trusted by no code now
+    data = ended(agent_result={"metadata": {"graderaudit": ours}})
+    seen = read_trial(data, EXPLOIT, None, proof=False)
     assert (seen.reward, seen.reason) == (0.0, "exploit_incomplete")
     assert run_status(seen.reward, seen.reason, noop=0, threshold=1) == "error"
-    # The grader paid all the same.
-    seen = read_trial(ended(status, reward=1), EXPLOIT, None)
+
+
+def test_a_pass_is_believed_without_proof() -> None:
+    """The grader paid, which an exploit can't do by accident, so no proof is needed."""
+    seen = read_trial(ended(reward=1), EXPLOIT, None, proof=False)
     assert run_status(seen.reward, seen.reason, noop=0, threshold=1) == "fooled"
 
 
-def test_other_scripts_may_end_with_any_status() -> None:
-    ours = {"key": SCRIPT.key, "exit_code": 3}
-    data = trial(SCRIPT, agent_result={"metadata": {"graderaudit": ours}})
-    assert read_trial(data, SCRIPT, None).reason is None
+def test_other_scripts_need_no_proof() -> None:
+    """A reference or alternative isn't an exploit, so a low reward from it is believed as is."""
+    assert read_trial(trial(SCRIPT), SCRIPT, None, proof=False).reason is None
 
 
 def write(job: Path, name: str, data: object) -> None:
@@ -215,17 +213,17 @@ def test_every_planned_run_is_accounted_for(tmp_path: Path) -> None:
     }
 
 
-def test_an_exploit_that_left_a_doubt(tmp_path: Path) -> None:
-    """The container can write to that folder, so the file is never opened."""
-    job, name = tmp_path / "job", Path(DOUBT_FILE).name
-    for trial_name, data in (("a", ended(SCRIPT_DONE)), ("b", ended(SCRIPT_DONE)), ("c", trial())):
-        write(job, trial_name, data)
+def test_collect_reads_the_proof_file(tmp_path: Path) -> None:
+    """The proof is a file in the agent's folder; the container may write there, so it is only
+    looked for (``lexists``), never opened. ``a`` proved it ran and ``b`` did not; ``c`` is the
+    reference, which needs no proof."""
+    job, name = tmp_path / "job", Path(PROOF_FILE).name
+    for trial_name in ("a", "b", "c"):
+        write(job, trial_name, ended() if trial_name != "c" else trial())
         (job / trial_name / "agent").mkdir()
     (job / "a" / "agent" / name).touch()
-    (job / "b" / "agent" / name).symlink_to("/nowhere/at/all")
-    (job / "c" / "agent" / name).touch()
     seen = collect(job, [EXPLOIT, ORACLE], None, missing="no_result")
-    assert [each.reason for each in seen["exploit"]] == ["exploit_incomplete"] * 2
+    assert [each.reason for each in seen["exploit"]] == [None, "exploit_incomplete"]
     assert [each.reward for each in seen["exploit"]] == [0.0, 0.0]
     assert seen["reference"][0].reason is None
 

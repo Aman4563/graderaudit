@@ -14,6 +14,8 @@ _TARGET_REASONS = {
     "reference_failed": "the reference solution did not pass, so no other result would mean much",
     "nothing_applies": "none of the selected exploits applies to it",
     "nothing_graded": "no exploit got as far as a reward",
+    "does_nothing": "the task is passed by doing nothing, so a container exploit that changes"
+    " nothing can't be told from a real pass",
     "reference_failed_offline": "the reference solution did not pass. The audit turned off the"
     " network that the task had, and that may be why",
     **REFUSALS,

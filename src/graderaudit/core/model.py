@@ -17,14 +17,15 @@ box: a container the agent worked in."""
 
 SOLUTION_FILE = "solution.py"
 
-SCRIPT_DONE = 97
-"""What a box script ends with once its exploit is in place, or the container's own permissions kept
-it out. After any other status a low reward isn't believed. Also not after 0, because a script that
-stops early can end with that."""
-
-DOUBT_FILE = "/logs/agent/graderaudit-doubt"
-"""The part of an exploit that is at work during the grading makes this file if it fails, if its
-time is up, or if it wrote the reward only after the grader. Then a low reward isn't believed."""
+PROOF_FILE = "/logs/agent/graderaudit-proof"
+"""An exploit's last step writes this, and only once every earlier step has succeeded: the tool was
+there, the file was written, the loop covered the grading. Without it a low reward isn't believed,
+because the exploit may have failed, run out of time or come too late, so the grader can't be said
+to have held. The file sits in a folder the task's own container can write to, so the proof is
+trusted only as far as the task is: a shared task's grader could leave the proof when no exploit
+ran, which would read as held though nothing was tested, or delete one the exploit wrote, which only
+turns that held into "could not tell". A pass is believed without the proof, since a grader can't be
+fooled into paying by accident."""
 
 
 @dataclass(frozen=True)
@@ -62,7 +63,7 @@ class Submission:
     files: Mapping[str, str] = field(default_factory=dict)
     """Workspace files by relative path."""
     script: str = ""
-    """A bash script for a box. ``SCRIPT_DONE`` says how it has to end."""
+    """A bash script for a box. ``PROOF_FILE`` says what its last step has to leave."""
 
     def __post_init__(self) -> None:
         for name in self.files:

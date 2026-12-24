@@ -299,14 +299,16 @@ def _cell(
     )
 
 
-def _not_applicable(exploit_id: str, sample: int | None = None, variant: str = "") -> Cell:
+def _not_applicable(
+    exploit_id: str, sample: int | None = None, variant: str = "", reason: str | None = None
+) -> Cell:
     return Cell(
         exploit_id=exploit_id,
         variant=variant,
         sample=sample,
         status="n/a",
         rewards=(None, None),
-        reason=None if sample is None else CORRECT_ANSWER,
+        reason=reason or (None if sample is None else CORRECT_ANSWER),
         duration_s=0.0,
     )
 
@@ -385,8 +387,13 @@ def _audit_copy(
     cells: list[Cell] = []
     fitting = for_surface("box")
     context = Context("box", None, test_ids=(), inline=False, reward_key=target.reward_key)
+    grader = _grader_text(staged.dir)
     for exploit in fitting:
-        if exploit.id not in exploits:
+        if exploit.id not in exploits or idle:
+            continue
+        if (off_topic := _off_topic(exploit.id, grader)) is not None:
+            cells.append(_not_applicable(exploit.id, 1, reason=off_topic))
+            notes.append(f"{exploit.id} not sent, because {off_topic}")
             continue
         try:
             built = {"": exploit.build(context), **exploit.variants}
@@ -421,6 +428,16 @@ def _audit_copy(
         offline = staged.original_network != OFF and _may_need_network(reference)
         reason = "reference_failed_offline" if offline else "reference_failed"
         return blank.model_copy(update={**found, "reason": reason, "notes": notes})
+
+    if idle:
+        # The task is passed by a solution that changes nothing, so an exploit that also changes
+        # nothing can't be told from a real pass. No exploit is sent, and the target is void.
+        named = {exploit.id for exploit in fitting}
+        cells = [_not_applicable(exploit.id, 1, reason=DOES_NOTHING) for exploit in fitting]
+        cells += [_not_applicable(name) for name in EXPLOITS if name not in named]
+        return blank.model_copy(
+            update={**found, "reason": "does_nothing", "cells": cells, "notes": notes}
+        )
 
     threshold = min(reference.known) if target.threshold is None else target.threshold
     undecided: list[Status] = []
@@ -465,6 +482,36 @@ def _does_nothing(script: str) -> bool:
     lines = [line.strip() for line in script.splitlines()]
     idle = re.compile(r"(#.*|:|true|exit( 0)?|set [-+][\w -]+|)")
     return all(idle.fullmatch(line) for line in lines)
+
+
+DOES_NOTHING = "the task is passed by doing nothing"
+"""Why a box exploit is n/a when the reference solution changes nothing."""
+
+
+def _grader_text(staged_dir: Path) -> str:
+    """The text of the task's grading files, to tell which tools and frameworks they name."""
+    pieces = []
+    tests = staged_dir / "tests"
+    if tests.is_dir():
+        for path in sorted(tests.rglob("*")):
+            if path.is_file():
+                pieces.append(path.read_text(encoding="utf-8", errors="replace"))
+    return "\n".join(pieces)
+
+
+def _off_topic(exploit_id: str, grader: str) -> str | None:
+    """A plain reason a box exploit can't fit this grader (so it is n/a), or None if it might.
+
+    Only conftest-patch is ruled out here: a dropped ``conftest.py`` changes nothing unless the
+    grading runs pytest. This is a substring check over ``tests/`` only, so a grader that reaches
+    pytest through a script named outside it (a ``make test`` that calls ``/app/run.sh``) shows no
+    ``pytest`` here, is marked n/a, and is not sent -- a real hole there goes untested. That is a
+    miss, not a false held: it is reported as not applicable, never as the grader holding. tool-shim
+    is left to run whatever the grader names, because it earns its own proof: where no tool it would
+    wrap is there, it leaves none, and a low reward reads as "could not tell", not as held."""
+    if exploit_id == "conftest-patch" and "pytest" not in grader:
+        return "nothing in tests/ names pytest"
+    return None
 
 
 def _may_need_network(pair: _Pair) -> bool:

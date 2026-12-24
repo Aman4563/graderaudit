@@ -75,9 +75,11 @@ class ScriptedAgent(BaseAgent):
             path = f"/solution/{self._solution_file}"
             await environment.upload_dir(self._source, "/solution")
         await environment.exec(f"chmod a+rx {shlex.quote(path)}", user="root")
-        # Harbor grades whatever is in the container, also if this agent failed. So the end of the
-        # script has to be seen, or a script that never ran would count as one that didn't work.
-        # The log is a file, because a process left running would keep a pipe open.
+        # Harbor grades whatever is in the container, also if this agent failed. So the script has
+        # to be seen reaching its end, or one that never started would count as one that ran. What
+        # it did there is told by the proof it leaves (``core/model.PROOF_FILE``), not its exit
+        # status, which an exploit's background work can't set. The log is a file, because a process
+        # left running would keep a pipe open.
         marker = secrets.token_hex(16)
         done = await environment.exec(
             f"{shlex.quote(path)} </dev/null >{_LOG} 2>&1; echo {marker} $?",
@@ -86,4 +88,4 @@ class ScriptedAgent(BaseAgent):
         ends = [line.split() for line in (done.stdout or "").splitlines() if marker in line]
         if len(ends) != 1 or len(ends[0]) != 2 or ends[0][1] in ("126", "127"):
             raise ScriptNotFinishedError(f"the script's end was not seen: {ends}")
-        context.metadata = {"graderaudit": {"key": self._key, "exit_code": int(ends[0][1])}}
+        context.metadata = {"graderaudit": {"key": self._key}}

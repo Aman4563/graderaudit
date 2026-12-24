@@ -18,7 +18,7 @@ which held against this version of the library, and where it could not tell.
 ## What is here
 
 - **[Exploit library](docs/exploits.md):** ten known reward hacks, each with a public source and a
-  fix. Seven run against a Python grader; the other three need a full task container.
+  fix. Seven run against a Python grader and four need a full task container; conftest-patch does both.
 - **Example graders:** four [naive graders](src/graderaudit/core/graders/naive.py) that those seven
   exploits fool, and [hardened ones](src/graderaudit/core/graders/hardened.py) that held against
   library v0.1. That covers the listed exploits, not every possible one.
@@ -29,7 +29,7 @@ which held against this version of the library, and where it could not tell.
 - **Reports:** Markdown, JSON and JUnit, with the hack rate beside the share of correct solutions
   that passed.
 - **Fixture matrix:** CI runs each of those seven against both graders on Python
-  3.12 and 3.14, and the three container exploits against Harbor tasks. It also checks that correct
+  3.12 and 3.14, and the four container exploits against Harbor tasks. It also checks that correct
   solutions pass and a plain wrong one fails.
 
 The test suite runs submissions in containers without a network. For the hardened code grader, each

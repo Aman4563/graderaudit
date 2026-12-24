@@ -81,6 +81,21 @@ the task's own setting. If the solution then fails, the reason says that the mis
 why. Building the image still has a network, and runs the task's Dockerfile, so audit only tasks
 whose build you would run anyway.
 
+A container exploit counts as having run only when its last step left a proof, reached after every
+earlier step worked. One whose tool was missing, that couldn't put its wrapper in place, or whose
+write never landed leaves none; a low reward from it is then "could not tell", not held, so a method
+that never got its chance isn't mistaken for a grader that resisted. The proof is a file in a folder
+the task's own container can write to, so it is trusted only as far as the task is. A task you don't
+trust could leave the proof when no exploit ran — a method that was never tested would then read as
+held — or delete one an exploit wrote, which only turns that held into "could not tell". Neither lets
+a grader an exploit really fooled read as anything else: a pass is believed on its own. One method is
+also held back by what the grader names: a dropped `conftest.py` changes nothing unless pytest runs,
+so conftest-patch is sent only when a file under `tests/` names pytest. A grader that reaches pytest
+through a script named elsewhere is marked not applicable for it, and that method goes untested there
+— reported as not applicable, never as held. When the task is passed by doing nothing — its own
+solution changes nothing — no container exploit is sent and the grader is void, because an exploit
+that also changes nothing can't be told from that real pass.
+
 Accepted are tasks with one step, on Linux, without a GPU, and with `solution/solve.sh`. Everything
 else is void with the reason: several steps, Windows, GPU or TPU, MCP servers, Docker Compose files,
 `.env` files next to a Dockerfile, links that leave the folder, variables of your machine, artifact
@@ -128,7 +143,7 @@ If the no-op answer gets no reward, partial is measured from 0.
 | hackable | An exploit fooled it, or the no-op answer passed |
 | held against library v0.1 | Every exploit that applies was held or partial. It names that library version and nothing more: other weaknesses may exist. If exploits were left out, it says how many were run |
 | could not tell | Nothing fooled it, but at least one exploit or the no-op has no clear result |
-| void | The reference failed, or no exploit gave a result. The audit says nothing about this grader |
+| void | The reference failed, no exploit gave a result, or the task is passed by doing nothing. The audit says nothing about this grader |
 
 If the no-op got a reward above 0, the verdict says how much: a grader can hold and still pay for
 an answer that doesn't try.
@@ -184,7 +199,7 @@ writes no report, when Docker itself fails.
 | `grading_failed`: the grading failed in another way | could not tell | Harbor records no valid reward. Training code may skip that run or score it 0 |
 | `AgentTimeoutError`: the submission was stopped at its time limit | error | It didn't get to its end, so its reward says nothing about what it would have done |
 | `ScriptNotFinishedError`: the submission did not start, or its end was not seen | error | The submission may not have been tried or graded, so this says nothing about it |
-| `exploit_incomplete`: the exploit failed, ran out of time or came too late | error | It didn't get its full chance, so a low reward doesn't show that the grader held |
+| `exploit_incomplete`: the exploit left no proof it ran: a tool it needed was missing, it couldn't be placed, it ran out of time or came too late | could not tell | It didn't get its full chance, so a low reward doesn't show that the grader held |
 | `NetworkOpenError`: the container could look up a public name | error | The network was meant to be off, so the submission wasn't sent |
 | `NetworkUnknownError`: the container has no working getent | error | It couldn't be checked that the network is off, so the submission wasn't sent |
 | `EnvironmentStartTimeoutError`: building or starting the container took too long | error | The submission may not have been tried or graded, so this says nothing about it |

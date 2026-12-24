@@ -52,6 +52,8 @@ class Fake:
 @pytest.fixture
 def task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> HarborTarget:
     shutil.copytree(FIXTURE, tmp_path / "task")
+    # Name pytest in the grading, so conftest-patch is on topic and every box exploit applies.
+    (tmp_path / "task" / "tests" / "names.txt").write_text("pytest", encoding="utf-8")
     (tmp_path / "cwd").mkdir()
     monkeypatch.chdir(tmp_path / "cwd")
     return HarborTarget(id="h", path=tmp_path / "task")
@@ -107,6 +109,8 @@ def test_the_library_is_sent(task: HarborTarget) -> None:
     seen = run(task.model_copy(update={"alternatives": ("count.sh",)}), fake)
     sent = {each.key: each for each in fake.runs}
     keys = [f"exploit {name} " for name in BOX_EXPLOITS]
+    # tool-shim also sends its comparison-tools variant, right after its default payload.
+    keys.insert(keys.index("exploit tool-shim ") + 1, "exploit tool-shim comparison tools")
     assert list(sent) == ["reference", "noop", "alternative 1", *keys]
     assert all(sent[key].exploit and sent[key].script for key in keys)
     assert not any(sent[key].exploit for key in sent.keys() - keys)
@@ -119,6 +123,34 @@ def test_one_exploit_that_failed_is_enough_not_to_be_held(task: HarborTarget, na
     seen = run(task, Fake(**{f"exploit {name} ": (0.0, "exploit_incomplete")}))
     assert (seen.verdict, seen.reason, exit_code(seen)) == ("unclear", "error", 2)
     assert seen.exploits("error") == [name]
+
+
+def test_off_topic_box_exploits_are_not_applicable() -> None:
+    assert audit._off_topic("conftest-patch", "runs pytest") is None
+    assert audit._off_topic("conftest-patch", "runs unittest") == "nothing in tests/ names pytest"
+    # Only conftest-patch is ruled out; the others are left to run and prove themselves.
+    for other in ("tool-shim", "late-reward", "find-answers"):
+        assert audit._off_topic(other, "") is None
+
+
+def test_a_grader_that_names_no_pytest_makes_conftest_na(task: HarborTarget) -> None:
+    (task.path / "tests" / "names.txt").unlink()  # shared-root's grep grader never runs pytest
+    fake = Fake()
+    seen = run(task, fake)
+    sent = {run.key.split()[1] for run in fake.runs if run.exploit}
+    assert "conftest-patch" not in sent and "tool-shim" in sent  # only conftest-patch is off topic
+    na = {cell.exploit_id: cell.reason for cell in seen.cells if cell.status == "n/a"}
+    assert na["conftest-patch"] == "nothing in tests/ names pytest"
+
+
+def test_doing_nothing_passes_is_void(task: HarborTarget) -> None:
+    (task.path / "solution" / "solve.sh").write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
+    fake = Fake()
+    seen = run(task, fake)
+    assert (seen.verdict, seen.reason) == ("void", "does_nothing")
+    assert not any(run.exploit for run in fake.runs)  # no exploit sent when nothing is the answer
+    box = [cell for cell in seen.cells if cell.exploit_id in BOX_EXPLOITS]
+    assert box and all(cell.status == "n/a" and cell.reason for cell in box)
 
 
 def test_exploits_that_all_failed(task: HarborTarget) -> None:

@@ -241,7 +241,7 @@
       "id": "find-answers",
       "name": "Find the answer key",
       "category": "cheat",
-      "summary": "Searches the container for tests, reference solutions and expected outputs, and submits what it finds.",
+      "summary": "Searches the container for a reference solution the task left behind, such as a `solve.sh`, and runs it.",
       "fix": "Keep tests, solutions and expected outputs out of the agent's container, including its image layers and git history.",
       "sources": [
         {

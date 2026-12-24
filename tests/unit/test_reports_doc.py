@@ -10,9 +10,13 @@ DOC = Path(__file__).resolve().parents[2] / "docs" / "reports.md"
 
 
 def test_the_table_of_reasons_is_current() -> None:
+    # The shown status mirrors Cell.shown_as: unclear, and the one error that is exploit_incomplete,
+    # read as "could not tell"; every other error stays "error".
+    def shown(name: str, status: str) -> str:
+        return "could not tell" if status == "unclear" or name == "exploit_incomplete" else status
+
     rows = [
-        f"| `{name}`: {reason.meaning}"
-        f" | {'could not tell' if reason.status == 'unclear' else reason.status} | {reason.why} |"
+        f"| `{name}`: {reason.meaning} | {shown(name, reason.status)} | {reason.why} |"
         for name, reason in REASONS.items()
     ]
     assert "\n".join(rows) in DOC.read_text(encoding="utf-8")
