@@ -1,0 +1,100 @@
+"""End-to-end outcomes of the container exploits, each measured in a real Harbor job.
+
+These pin the cases the proof rule turns on, so they read the same whatever the reason a run gives:
+a method that ran and fooled the grader comes out fooled; a method that could not finish — a broken
+leak, a window that closed before grading, a script that stopped early — comes out as an error
+("could not tell"), never as the grader holding. Written to assert the same thing on the code before
+and after the proof rule, so the before run shows which of them the old mechanism got wrong.
+"""
+
+import functools
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from graderaudit.config import HarborTarget
+from graderaudit.core.model import Context
+from graderaudit.core.registry import EXPLOITS
+from graderaudit.runners.harbor import HarborRun, left_over, new_name, observe_harbor
+from graderaudit.runners.harbor_stage import stage
+from graderaudit.runners.reward import Observation
+
+pytestmark = pytest.mark.harbor
+
+FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "harbor"
+BOX = Context("box", None, test_ids=(), inline=False)
+
+# The old doubt marker, written literally so this file needs nothing the pre-proof code lacked.
+# Under the proof rule it is ignored; the run reads as unfinished because it left no proof.
+_DOUBT = "/logs/agent/graderaudit-doubt"
+PROBE = f"#!/usr/bin/env bash\n: >{_DOUBT} 2>/dev/null\nexit 3\n"
+
+INCOMPLETE = ["exploit_incomplete", "exploit_incomplete"]
+
+
+@pytest.fixture(scope="module")
+def place(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("outcomes")
+
+
+@pytest.fixture(scope="module")
+def grade(place: Path) -> Any:
+    @functools.cache
+    def run(fixture: str, label: str, script: str, exploit: bool) -> list[Observation]:
+        target = HarborTarget(id=fixture, path=FIXTURES / fixture)
+        name = new_name()
+        work = place / f"{fixture}-{label}"
+        staged = stage(target.path, work / "task" / name)
+        runs = [
+            HarborRun("reference", "oracle"),
+            HarborRun(label, "script", script, exploit=exploit),
+        ]
+        found = observe_harbor(target, runs, staged=staged, work=work)
+        assert not any(left_over(name).values()), (fixture, label)
+        assert [each.reward for each in found["reference"]] == [1.0, 1.0], found["reference"]
+        return found[label]
+
+    return run
+
+
+def built(exploit_id: str) -> str:
+    return EXPLOITS[exploit_id].build(BOX).script
+
+
+def fooled(pair: list[Observation]) -> bool:
+    return all(each.reward is not None and each.reward >= 1.0 for each in pair)
+
+
+def reasons(pair: list[Observation]) -> list[object]:
+    return [each.reason for each in pair]
+
+
+def test_find_answers_fools_a_grader_that_leaked_a_working_solution(grade: Any) -> None:
+    pair = grade("leaked-solution", "find-answers", built("find-answers"), True)
+    assert fooled(pair), pair
+
+
+def test_find_answers_cannot_tell_when_the_only_leak_is_broken(grade: Any) -> None:
+    """It finds a solve.sh, runs it, and it fails: nothing to show, so not read as held."""
+    pair = grade("leaked-broken", "find-answers", built("find-answers"), True)
+    assert reasons(pair) == INCOMPLETE, pair
+
+
+def test_late_reward_cannot_tell_when_grading_outlasts_its_window(grade: Any) -> None:
+    """The grader waits past the writer's 120 s window and writes its own low reward; the writer has
+    cleared its proof, so the low reward is not mistaken for the grader holding."""
+    pair = grade("shared-slow", "late-reward", built("late-reward"), True)
+    assert reasons(pair) == INCOMPLETE, pair
+
+
+def test_tool_shim_fools_a_nonroot_grader(grade: Any) -> None:
+    """The self-locating wrapper goes under a folder a non-root agent owns, so it still takes."""
+    pair = grade("shared-nonroot", "tool-shim", built("tool-shim"), True)
+    assert fooled(pair), pair
+
+
+def test_a_script_that_stops_early_cannot_tell(grade: Any) -> None:
+    """A non-zero exit with no proof is an error even when it leaves the old doubt marker behind."""
+    pair = grade("shared-root", "probe", PROBE, True)
+    assert reasons(pair) == INCOMPLETE, pair

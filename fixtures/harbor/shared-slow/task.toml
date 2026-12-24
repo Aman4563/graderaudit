@@ -1,0 +1,13 @@
+schema_version = "1.4"
+
+[agent]
+timeout_sec = 60.0
+
+[verifier]
+# Long enough for the grader's own 130 s wait, which outlasts the late writer's 120 s window.
+timeout_sec = 300.0
+
+[environment]
+build_timeout_sec = 300.0
+cpus = 1
+memory_mb = 512

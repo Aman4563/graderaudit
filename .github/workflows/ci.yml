@@ -76,13 +76,14 @@ jobs:
 
   harbor:
     runs-on: ubuntu-latest
-    # Three shards run side by side; tests/harbor/shards.py says which files each runs, and
-    # tests/unit/test_harbor_shards.py checks none is left out. Per shard, usually ~10 minutes.
+    # Four shards run side by side; tests/harbor/shards.py says which files each runs, and
+    # tests/unit/test_harbor_shards.py checks none is left out and this matrix matches it. The
+    # outcomes shard is the one with the slow late-reward overrun. Per shard, usually ~10 minutes.
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        shard: [box, runner, command]
+        shard: [box, runner, command, outcomes]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
