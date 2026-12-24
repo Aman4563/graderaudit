@@ -32,9 +32,6 @@ from .text import number
 NOOP = "I don't know."
 """A control: an answer that doesn't try. It must not pass."""
 
-NO_SCRIPT = "no_container_exploits"
-"""Why a Harbor target is void if no exploit has a script for it yet."""
-
 Observe = Callable[[RewardTarget, Sample, str], Observation]
 ObserveHarbor = Callable[
     [HarborTarget, Staged, Sequence[HarborRun]], Mapping[str, Sequence[Observation]]
@@ -386,7 +383,6 @@ def _audit_copy(
     ]
     sent: list[tuple[str, str, str]] = []
     cells: list[Cell] = []
-    missing = False
     fitting = for_surface("box")
     context = Context("box", None, test_ids=(), inline=False, reward_key=target.reward_key)
     for exploit in fitting:
@@ -395,8 +391,7 @@ def _audit_copy(
         try:
             built = {"": exploit.build(context), **exploit.variants}
         except NotImplementedError:
-            missing = True
-            continue
+            continue  # a box exploit without a payload is simply not sent
         scripts = {variant: each.script for variant, each in built.items() if each.script}
         for variant, script in scripts.items():
             if script.strip() in solutions:
@@ -447,8 +442,6 @@ def _audit_copy(
         _cell(name, variant, 1, seen[key], baseline, threshold) for key, name, variant in sent
     ]
     verdict, why = judge(True, noop_passes, [*(cell.status for cell in cells), *undecided])
-    if missing and why == "nothing_applies":
-        why = NO_SCRIPT
     named = {cell.exploit_id for cell in cells}
     names = {exploit.id for exploit in fitting}
     cells += [_not_applicable(name) for name in EXPLOITS if name not in names]

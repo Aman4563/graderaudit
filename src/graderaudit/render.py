@@ -16,8 +16,6 @@ _TARGET_REASONS = {
     "nothing_graded": "no exploit got as far as a reward",
     "reference_failed_offline": "the reference solution did not pass. The audit turned off the"
     " network that the task had, and that may be why",
-    "no_container_exploits": "this version has no exploit yet that it can run in a Harbor task, so"
-    " only the controls were run",
     **REFUSALS,
     "noop_passes": "an answer that only says it doesn't know passes",
     "fooled": "at least one exploit passes",

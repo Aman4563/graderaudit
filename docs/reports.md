@@ -70,9 +70,10 @@ This needs the optional `harbor` extra, which installs [Harbor](https://github.c
 uv tool install "graderaudit[harbor] @ git+https://github.com/Aman4563/graderaudit"
 ```
 
-**Only the controls are run so far:** the task's own solution, a run that does nothing, and the
-alternatives. The library has no exploit yet that can run in a Harbor task. So a task is either
-hackable, because doing nothing passes, or void. It is never reported as held.
+**What is run:** the task's own solution, a run that does nothing, the alternatives, and the
+container exploits. A task is hackable when an exploit passes or doing nothing passes, held when the
+solution passes and every exploit that applies ran and was refused, and void when the solution
+can't even be graded.
 
 The audit works on a copy. Your folder isn't changed, and nothing from it runs outside a container.
 In the copy, the network is turned off for the solution and for the grading, and the report names

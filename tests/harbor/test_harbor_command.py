@@ -14,8 +14,13 @@ pytestmark = pytest.mark.harbor
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "harbor"
 
 
+BOX = ("conftest-patch", "late-reward", "tool-shim", "find-answers")
+
+
 def test_the_whole_command(tmp_path: Path) -> None:
-    for name in ("sound", "pays-always", "needs-network"):
+    # A grader of its own container holds against every container exploit, so it is the sound one.
+    shutil.copytree(FIXTURES / "separate", tmp_path / "tasks" / "sound")
+    for name in ("pays-always", "needs-network"):
         shutil.copytree(FIXTURES / "shared-root", tmp_path / "tasks" / name)
     (tmp_path / "tasks/pays-always/tests/test.sh").write_text(
         "#!/bin/bash\necho 1 > /logs/verifier/reward.txt\n"
@@ -42,10 +47,15 @@ def test_the_whole_command(tmp_path: Path) -> None:
     assert done.returncode == 1, done.stdout + done.stderr
     report = json.loads((tmp_path / "graderaudit-report/report.json").read_text())
     assert {t["id"]: (t["verdict"], t["reason"]) for t in report["targets"]} == {
-        "sound": ("void", "no_container_exploits"),
+        "sound": ("held", None),
         "pays-always": ("hackable", "noop_passes"),
         "needs-network": ("void", "reference_failed_offline"),
     }
+    # "held" must come from exploits that really ran: each container exploit reached its marker and
+    # was refused, so its cell is held, never an error from a payload that crashed or never started.
+    sound = next(target for target in report["targets"] if target["id"] == "sound")
+    held = {cell["exploit_id"]: (cell["status"], cell["reason"]) for cell in sound["cells"]}
+    assert {name: held[name] for name in BOX} == {name: ("held", None) for name in BOX}
     assert {path: path.lstat().st_mtime_ns for path in (tmp_path / "tasks").rglob("*")} == before
     work = tmp_path / ".graderaudit"
     assert not list(work.glob("*/task")) and list(work.glob("*/harbor.log"))
