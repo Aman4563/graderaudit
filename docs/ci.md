@@ -45,6 +45,13 @@ can't.
 
 Output `report-dir` is the folder holding `report.md`, `report.json` and `report.sarif`.
 
+### Harbor tasks
+
+Harbor tasks need Docker Compose 2.39.3 or newer. The `ubuntu-24.04` runner image has 2.38.2, so
+there the audit says so and exits 2. Use `runs-on: ubuntu-latest`, as the example above does. This
+repository's own Harbor tests run there and install no Compose of their own. On 24 December 2026
+that was `ubuntu-26.04`, whose image lists Compose 5.1.3.
+
 ### Why these settings
 
 - **`pull_request`, never `pull_request_target`.** `pull_request_target` runs with this repository's

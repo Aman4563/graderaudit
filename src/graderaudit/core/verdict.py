@@ -131,7 +131,7 @@ REASONS: Mapping[str, Reason] = MappingProxyType(
         "harbor_timeout": Reason("error", "Harbor didn't end in time and was stopped", _NOT_SENT),
         "logs_limit": Reason(
             "error",
-            "the task's log folders grew too large, so Harbor was stopped",
+            "the task's log folders grew too large or couldn't be listed, so Harbor was stopped",
             "Only this audit has that limit. Without it, the grader may have given any reward",
         ),
     }
