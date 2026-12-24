@@ -588,24 +588,31 @@ def load_releases(path: Path) -> list[Release]:
 class Drafts(_Model):
     """What ``disclose`` did, by file name."""
 
-    written: list[str] = []
-    kept: list[str] = []
-    """There already, and not what would be written: someone may have edited them."""
-    skipped: dict[str, str] = {}
+    written: list[str]
+    kept: list[str]
+    """There already, and not what would be written now."""
+    skipped: dict[str, str]
     """Groups without a complete audit, and why."""
-    recorded: bool = True
-    """Whether the findings are in the ledger, where ``publish`` will look for them."""
+    undrafted: int
+    """How many findings that aren't noted as reported have no draft."""
 
 
 def disclose(lock_file: Path, lock: Lock, private: Path) -> Drafts:
-    """Write a draft for each target with a finding that wasn't reported yet. Sends nothing."""
-    reported = {release.fingerprint for release in load_releases(private / "releases.json")}
+    """Write a draft for each target with a finding that wasn't reported yet. Sends nothing.
+
+    A draft has the fingerprints of its findings in its name. So an old one never stands for what
+    was found since.
+    """
+    noted = {release.fingerprint for release in load_releases(private / "releases.json")}
     book = ledger.load(private / ledger.NAME)
-    texts, index, skipped = {}, [], {}
+    if book is None:
+        raise ConfigError(f"nothing was drafted. {_NO_LEDGER}")
+    texts: dict[str, str] = {}
+    about: dict[str, str] = {}
+    skipped: dict[str, str] = {}
     for group in lock.groups:
         audit = GroupAudit(lock_file, lock, group.id, private)
-        if book is not None:
-            _record(book, group, audit)
+        _record(book, group, audit)
         try:
             report = audit.collect()
         except NotReady as why:
@@ -613,16 +620,15 @@ def disclose(lock_file: Path, lock: Lock, private: Path) -> Drafts:
             continue
         config = lock_file.parent / group.config
         for target in report.targets:
-            marks = weaknesses(target, report.library_version)
-            if marks.keys() and not set(marks.values()) <= reported:
-                name = f"{target.id}.md"
-                texts[name] = draft(
-                    report, target.id, config=config.as_posix(), lock=lock_file.as_posix()
-                )
-                findings = [{"exploit": e, "fingerprint": mark} for e, mark in marks.items()]
-                index.append({"draft": name, "target": target.id, "findings": findings})
-    if book is not None:
-        ledger.save(private / ledger.NAME, book)
+            marks = sorted(weaknesses(target, report.library_version).values())
+            if set(marks) <= noted:
+                continue
+            name = "-".join([target.id, *map(_short, marks)]) + ".md"
+            texts[name] = draft(
+                report, target.id, config=config.as_posix(), lock=lock_file.as_posix()
+            )
+            about |= dict.fromkeys(marks, name)
+    ledger.save(private / ledger.NAME, book)
     folder = private / "disclosures"
     try:
         folder.mkdir(exist_ok=True)
@@ -630,6 +636,19 @@ def disclose(lock_file: Path, lock: Lock, private: Path) -> Drafts:
             name
             for name, text in texts.items()
             if (folder / name).exists() and (folder / name).read_text(encoding="utf-8") != text
+        ]
+        there = sorted(file.name for file in folder.glob("*.md"))
+        index = [
+            {
+                "target": each.target,
+                "exploit": each.exploit,
+                "fingerprint": mark,
+                "found_on": each.found_on.isoformat(),
+                "draft": about.get(mark) or next((n for n in there if _short(mark) in n), None),
+            }
+            for record in book.groups.values()
+            for mark, each in record.findings.items()
+            if mark not in noted
         ]
         files = {folder / name: text for name, text in texts.items() if name not in kept}
         write_all({**files, folder / "index.json": json.dumps(index, indent=2) + "\n"})
@@ -639,8 +658,12 @@ def disclose(lock_file: Path, lock: Lock, private: Path) -> Drafts:
         written=[n for n in texts if n not in kept],
         kept=kept,
         skipped=skipped,
-        recorded=book is not None,
+        undrafted=sum(each["draft"] is None for each in index),
     )
+
+
+def _short(mark: str) -> str:
+    return mark[:8]
 
 
 _SEEN: Mapping[Status, str] = {
@@ -672,14 +695,18 @@ def draft(
     target = next((each for each in report.targets if each.id == target_id), None)
     if target is None:
         raise ValueError(f"no such target in the report: {target_id!r}")
-    names = list(weaknesses(target, report.library_version))
-    if not names:
+    marks = weaknesses(target, report.library_version)
+    if not marks:
         raise ValueError(f"there is nothing to report about {target_id!r}")
+    names = list(marks)
     return "\n".join(
         [
             f"# Draft: what an audit of {code(target.id)} found",
             "",
-            "Nothing was sent. Check this against the logs, and decide whether to send it.",
+            "Nothing was sent. Check this against the logs, and decide whether to send it. If you"
+            " do, leave out this part, and note each of these in `.graderaudit/releases.json`:",
+            "",
+            *(f"- {code(name)}: {mark}" for name, mark in marks.items()),
             "",
             "## What was run",
             "",

@@ -525,11 +525,9 @@ def disclose(lock: LockFile = LOCK) -> None:
     for name, why in drafts.skipped.items():
         _say(f"{name}: no drafts: {why}")
     for name in drafts.kept:
-        _say(f"{name}: kept as it is, because it was edited. Remove it to get a new one")
-    if not drafts.recorded:
         _say(
-            "There is no ledger, so publish won't know of these findings. Start it first:"
-            " graderaudit publish --start-ledger"
+            f"{name}: kept as it is. It was edited, or is about an earlier audit with the same"
+            " findings. Remove it to get a new one"
         )
     count = len(drafts.written)
     typer.echo(
@@ -538,4 +536,9 @@ def disclose(lock: LockFile = LOCK) -> None:
     if count:
         typer.echo(
             f"After sending one, note it in {PRIVATE}/releases.json. docs/DISCLOSURE.md says how."
+        )
+    if drafts.undrafted:
+        typer.echo(
+            f"Findings without a draft: {drafts.undrafted}. The complete audits don't have them."
+            f" See {PRIVATE}/disclosures/index.json"
         )

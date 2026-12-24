@@ -77,10 +77,11 @@ It takes over what the files in `results/` show, so bring them to what GitHub sh
 After that, `graderaudit disclose` writes a draft to `.graderaudit/disclosures/` for each grader with
 a finding that wasn't reported yet. It sends nothing. A draft says what was run, what was seen, how to
 reproduce it, and how it could be fixed. Check it against the raw report, change what you like, and
-send it yourself. A draft that was changed isn't overwritten.
+send it yourself. A draft that is there is never overwritten. New findings get a new draft beside it.
 
-Then note each of its findings in `.graderaudit/releases.json`. The fingerprints are in
-`.graderaudit/disclosures/index.json`. A fingerprint covers the pinned commit, the version of the
+Then note each finding that your report covers in `.graderaudit/releases.json`. The fingerprints are at
+the top of the draft. `.graderaudit/disclosures/index.json` lists every finding that isn't noted yet,
+also those that only an earlier audit had. A fingerprint covers the pinned commit, the version of the
 exploit library and the kind of result, so a note never covers what differs in one of these.
 
 ```json

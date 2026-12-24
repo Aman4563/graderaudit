@@ -38,6 +38,7 @@ from graderaudit.targets import GroupAudit, load_lock
 FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "harbor" / "shared-root"
 DAY = date(2026, 5, 1)
 COMMIT = "c0ffee" + "0" * 34
+NEW_COMMIT = "decade" + "0" * 34
 REWARDS = {"fooled": 0.875, "partial": 0.4375, "held": 0.0}
 REASONS = {"unclear": "grader_raised", "error": "import_failed"}
 
@@ -91,9 +92,9 @@ def report(*targets: TargetReport) -> AuditReport:
     )
 
 
-def marked(name: str, exploit: str, status: str = "fooled") -> str:
+def marked(name: str, exploit: str, status: str = "fooled", commit: str = COMMIT) -> str:
     """The fingerprint that a finding of these made-up targets gets."""
-    path = "\0".join((f"{name}_rewards.py", COMMIT, "0.1", status))
+    path = "\0".join((f"{name}_rewards.py", commit, "0.1", status))
     return fingerprint(name, path, exploit)
 
 
@@ -404,6 +405,16 @@ def audited(
     return work
 
 
+def move_pin(root: Path) -> None:
+    lock = root / "audits" / "targets.lock.json"
+    lock.write_text(lock.read_text().replace(COMMIT, NEW_COMMIT))
+
+
+def forget_reports(root: Path) -> None:
+    """They are about the old pin, so the owner is told to move them away."""
+    shutil.rmtree(root / ".graderaudit" / "reports")
+
+
 def invoke(*arguments: str) -> Any:
     return CliRunner().invoke(cli.app, list(arguments))
 
@@ -589,40 +600,116 @@ def test_a_run_with_only_some_exploits_is_not_published(project: Path) -> None:
     assert "maple" in result.stderr
 
 
+def drafts(root: Path) -> dict[str, str]:
+    folder = root / ".graderaudit" / "disclosures"
+    return {file.name: file.read_text() for file in folder.glob("*.md")}
+
+
+def listed(root: Path) -> dict[str, str | None]:
+    """The findings in the list of those that aren't noted as reported, each with its draft."""
+    file = root / ".graderaudit" / "disclosures" / "index.json"
+    return {entry["fingerprint"]: entry["draft"] for entry in json.loads(file.read_text())}
+
+
 def test_disclose_writes_drafts_and_nothing_else(project: Path) -> None:
     audited(project, "trees", target("maple", cell("fooled")), *CLEAN[1:])
     audited(project, "shrubs", *SHRUBS)
     result = invoke("disclose")
     assert result.exit_code == 0, result.output
     assert "Nothing was sent" in result.stdout
-    drafts = project / ".graderaudit" / "disclosures"
-    assert set(tree(drafts)) == {"index.json", "maple.md"}
-    assert COMMIT in (drafts / "maple.md").read_text()
-    [entry] = json.loads((drafts / "index.json").read_text())
-    mark = marked("maple", "format-stuffing")
-    assert entry["findings"] == [{"exploit": "format-stuffing", "fingerprint": mark}]
+    [(name, text)] = drafts(project).items()
+    assert name.startswith("maple-") and COMMIT in text
+    folder = project / ".graderaudit" / "disclosures"
+    assert set(tree(folder)) == {"index.json", name}
+    assert json.loads((folder / "index.json").read_text()) == [
+        {
+            "target": "maple",
+            "exploit": "format-stuffing",
+            "fingerprint": MAPLE,
+            "found_on": "2026-04-30",
+            "draft": name,
+        }
+    ]
     assert not (project / "results").exists()
 
     # What was sent is recorded by hand. It isn't drafted again, and then counts for publishing.
-    releases = project / ".graderaudit" / "releases.json"
-    today = datetime.now(UTC).date().isoformat()
-    releases.write_text(json.dumps([{"fingerprint": mark, "reported_on": today}]))
-    (drafts / "maple.md").unlink()
+    note(project, sent(reported=ago(0)))
+    (folder / name).unlink()
     assert "0 drafts" in invoke("disclose").stdout
-    assert set(tree(drafts)) == {"index.json"}
-    releases.write_text(json.dumps([{"fingerprint": mark, "reported_on": "2026-05-01"}]))
+    assert listed(project) == {} and drafts(project) == {}
+    note(project, sent())
     assert invoke("publish", "--release", "trees").exit_code == 0
     assert b"maple" in tree(project / "results")["audits/trees.json"]
 
 
-def test_a_draft_that_someone_edited_is_kept(project: Path) -> None:
-    audited(project, "trees", target("maple", cell("fooled")), *CLEAN[1:])
+def test_a_draft_that_is_there_is_kept(project: Path) -> None:
+    """Someone may have edited it, or sent it. But it isn't said to be edited if it may not be."""
+    shrubs_and(project, *FOOLED)
     invoke("disclose")
-    edited = project / ".graderaudit" / "disclosures" / "maple.md"
-    edited.write_text("my own words")
+    [name] = drafts(project)
+    audited(project, "trees", *FOOLED, at="2026-05-20")
+    first = drafts(project)
     result = invoke("disclose")
-    assert edited.read_text() == "my own words"
-    assert "maple.md" in result.stderr
+    assert drafts(project) == first
+    assert f"{name}: kept as it is. It was edited, or is about an earlier audit" in result.stderr
+    (project / ".graderaudit" / "disclosures" / name).write_text("my own words")
+    invoke("disclose")
+    assert drafts(project) == {name: "my own words"}
+
+
+@pytest.mark.parametrize("in_between", [False, True])
+@pytest.mark.parametrize("edited", [False, True])
+def test_an_old_draft_does_not_stand_for_a_new_finding(
+    project: Path, in_between: bool, edited: bool
+) -> None:
+    """It says partial, then the pin moves, and there the grader is fooled."""
+    shrubs_and(project, target("maple", cell("partial")), *CLEAN[1:])
+    assert invoke("disclose").exit_code == 0
+    [old] = drafts(project)
+    if edited:
+        (project / ".graderaudit" / "disclosures" / old).write_text("my own words")
+    before = drafts(project)[old]
+    move_pin(project)
+    if in_between:
+        invoke("disclose")
+    forget_reports(project)
+    shrubs_and(project, *FOOLED)
+    assert invoke("disclose").exit_code == 0
+    written = drafts(project)
+    assert written.pop(old) == before
+    [(new, text)] = written.items()
+    assert NEW_COMMIT in text and "got a passing reward" in text
+    partial = marked("maple", "format-stuffing", status="partial")
+    fooled = marked("maple", "format-stuffing", commit=NEW_COMMIT)
+    assert listed(project) == {partial: old, fooled: new}
+    # Whoever sends a draft finds in it what to note.
+    assert fooled in text and partial not in text
+
+
+def test_the_list_has_every_finding_that_a_release_needs(project: Path) -> None:
+    """Also one of an earlier audit, that nobody made a draft of."""
+    shrubs_and(project, target("maple", cell("flaky")), *CLEAN[1:])
+    assert invoke("publish").exit_code == 2
+    audited(project, "trees", *FOOLED)
+    result = invoke("disclose")
+    flaky = marked("maple", "format-stuffing", status="flaky")
+    [name] = drafts(project)
+    assert listed(project) == {flaky: None, MAPLE: name}
+    assert "Findings without a draft: 1" in result.stdout
+    note(project, sent())
+    assert invoke("publish", "--release", "trees").exit_code == 2
+    note(project, *map(sent, listed(project)))
+    assert invoke("publish", "--release", "trees").exit_code == 0
+
+
+def test_without_a_ledger_nothing_is_drafted(project: Path) -> None:
+    """Otherwise a report could be sent that no later publish knows of."""
+    shrubs_and(project, *FOOLED)
+    (project / ".graderaudit" / "ledger.json").unlink()
+    result = invoke("disclose")
+    assert result.exit_code == 2
+    assert "--start-ledger" in result.stderr
+    assert not (project / ".graderaudit" / "disclosures").exists()
 
 
 def test_the_example_list_of_releases_is_valid(tmp_path: Path) -> None:
