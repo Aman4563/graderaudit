@@ -24,11 +24,16 @@ SOLUTION = "solution/solve.sh"
 OFF = "no-network"
 _SHARED = ("logs", "artifacts")
 _CHUNK = 1024 * 1024
+_CONFIG_LIMIT = 1024 * 1024
 _COMPOSE = {"docker-compose.yaml", "docker-compose.yml", "compose.yaml", "compose.yml"}
 _MODES = ("public", "allowlist", OFF)
 _NETWORK_KEYS = ("network_mode", "allowed_hosts", "allow_internet")
 # How Harbor recognises a variable of the host. It has to match all of the value.
 TEMPLATE = re.compile(r"\$\{([^}:]+)(?::-(.*))?\}")
+# Where Compose begins a variable, anywhere in a value. ``$$`` is one plain dollar, and a ``$`` that
+# is followed by something else stays as it is.
+_DOLLAR = re.compile(r"\$(\$|[a-z_{])", re.IGNORECASE)
+_DOCKERS = ("COMPOSE_", "DOCKER_", "BUILDX_", "BUILDKIT_")
 
 PASSED_ON = (
     "PATH",
@@ -60,6 +65,10 @@ REFUSALS: Mapping[str, str] = MappingProxyType(
         " version can't run",
         "host_variables": "the task reads environment variables of this machine, and none are"
         " passed on",
+        "docker_names": "the task sets variables that Docker's own programs on this machine read:"
+        " their names start with COMPOSE_, DOCKER_, BUILDX_ or BUILDKIT_",
+        "build_policy": "the task has a build policy (Dockerfile.rego), which Docker would evaluate"
+        " on this machine, outside a container",
         "artifact_paths": "the task lists an artifact path that this version can't confirm stays"
         " inside the task's own folder, so it won't run it",
         "bad_config": "task.toml is missing, or can't be read",
@@ -107,9 +116,12 @@ def stage(task_dir: Path, dest: Path) -> Staged:
         for path in _files(dest):
             if path.name.casefold() in _COMPOSE:
                 raise Unsupported("compose_file")
-        for folder in ("environment", "tests"):
-            if any(name.casefold() == ".env" for name in _names(dest / folder)):
+        for folder in ("environment", "tests"):  # an image may be built from each
+            names = {name.casefold() for name in _names(dest / folder)}
+            if ".env" in names:
                 raise Unsupported("env_file")
+            if "dockerfile.rego" in names:
+                raise Unsupported("build_policy")
         if not (dest / SOLUTION).is_file():
             raise Unsupported("no_solution")
         if (dest / "trajectory.json").exists():
@@ -217,6 +229,8 @@ def _names(folder: Path) -> list[str]:
 
 
 def _rewrite(path: Path) -> tuple[str, Literal["shared", "separate"]]:
+    if path.stat().st_size > _CONFIG_LIMIT:  # it is read in this process, which has no limit
+        raise Unsupported("bad_config")
     try:
         text = path.read_text(encoding="utf-8")
         before = tomllib.loads(text)
@@ -281,11 +295,27 @@ def _refuse(
             raise Unsupported("gpu")
         if table.get("mcp_servers"):
             raise Unsupported("mcp_servers")
+        # Harbor hands these to Docker Compose. The others go straight to a program in a container.
+        for name, value in _table(table, "env").items():
+            if name.startswith(_DOCKERS):
+                raise Unsupported("docker_names")
+            if _compose_fills_in(value):
+                raise Unsupported("host_variables")
     for table in (environment, own, verifier, _table(config, "solution")):
         for value in _table(table, "env").values():
             found = TEMPLATE.fullmatch(value) if isinstance(value, str) else None
             if found and (found[2] is None or found[1] in PASSED_ON):
                 raise Unsupported("host_variables")
+
+
+def _compose_fills_in(value: object) -> bool:
+    """Whether Docker Compose would put a variable of this machine into the value."""
+    if not isinstance(value, str):
+        return False
+    found = TEMPLATE.fullmatch(value)
+    # Harbor puts in the default first, and Compose sees only that.
+    left = (found[2] or "") if found else value
+    return any(each[1] != "$" for each in _DOLLAR.finditer(left))
 
 
 def _refuse_artifacts(entries: object) -> None:

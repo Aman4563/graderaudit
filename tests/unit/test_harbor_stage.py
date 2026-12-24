@@ -175,6 +175,13 @@ REFUSED: list[tuple[str, Callable[[Path], object]]] = [
     ("host_variables", config('[verifier.env]\nKEY = "${HOME:-x}"')),
     ("host_variables", config('[solution.env]\nKEY = "${API_KEY}"')),
     ("host_variables", config('[verifier.environment.env]\nKEY = "${API_KEY}"')),
+    ("host_variables", config('[verifier.environment.env]\nKEY = "$HOME"')),
+    ("docker_names", config('[environment.env]\nCOMPOSE_PROFILES = "x"')),
+    ("docker_names", config('[environment.env]\nDOCKER_DEFAULT_PLATFORM = "x"')),
+    ("docker_names", config('[environment.env]\nBUILDX_GIT_INFO = "x"')),
+    ("docker_names", config('[verifier.environment.env]\nBUILDKIT_PROGRESS = "x"')),
+    ("build_policy", add("environment/Dockerfile.rego")),
+    ("build_policy", add("tests/dockerfile.Rego")),
     ("artifact_paths", config('artifacts = ["/logs/artifacts/a/b", "/logs/artifacts"]')),
     ("artifact_paths", config('artifacts = ["/Logs/Artifacts/a"]')),
     ("artifact_paths", config('artifacts = ["/logs"]')),
@@ -185,6 +192,7 @@ REFUSED: list[tuple[str, Callable[[Path], object]]] = [
     ("bad_config", config("artifacts = 3")),
     ("bad_config", config("artifacts = [3]")),
     ("bad_config", config("not toml")),
+    ("bad_config", config("# " + "x" * 1024**2)),
     ("bad_config", config("environment = 3")),
     ("bad_config", config('[environment]\nnetwork_mode = "<b>open</b>"')),
     ("bad_config", config('[verifier]\nenvironment_mode = "other"')),
@@ -344,8 +352,73 @@ def test_what_cannot_be_read(task: Path, tmp_path: Path, name: str) -> None:
         (task / name).chmod(mode)
 
 
-def test_an_unset_variable_with_a_default_is_fine(task: Path, tmp_path: Path) -> None:
-    config('[environment.env]\nMODE = "${MODE:-fast}"\nPLAIN = "$HOME ${x"')(task)
+@pytest.mark.parametrize(
+    "value",
+    [
+        "$HOME",
+        "$home",
+        "a $_x",
+        "a${HOME}b",
+        "${HOME:-x} and more",
+        "${HOME?}",
+        "${1}",
+        "${",
+        "${HOME",
+        # The first two are one dollar, and the third begins a name.
+        "$$$HOME",
+        "$$ $HOME",
+        # Harbor takes the default, and Compose then looks at that.
+        "${X:-$HOME}",
+        "${X:-${HOME}}",
+    ],
+)
+def test_values_that_compose_would_fill_in(task: Path, tmp_path: Path, value: str) -> None:
+    """The rules: https://docs.docker.com/reference/compose-file/interpolation/"""
+    config(f"[environment.env]\nKEY = {json.dumps(value)}")(task)
+    with pytest.raises(Unsupported, match="host_variables"):
+        stage(task, tmp_path / "copy")
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        "plain",
+        "$$HOME",
+        "$$$$HOME",
+        "$${HOME}",
+        "$",
+        "$ HOME",
+        "costs $5",
+        "^done$",
+        "$(date)",
+        "$-x",
+        "${MODE:-fast}",
+        "${MODE:-}",
+        "${MODE:-$$HOME}",
+        "${MODE:-^done$}",
+    ],
+)
+def test_other_dollars_are_fine(task: Path, tmp_path: Path, value: str) -> None:
+    config(f"[environment.env]\nKEY = {json.dumps(value)}")(task)
+    data = tomllib.loads(staged_config(task, tmp_path))
+    assert data["environment"]["env"] == {"KEY": value}
+
+
+def test_what_compose_never_sees_may_have_any_dollar(task: Path, tmp_path: Path) -> None:
+    config('[verifier.env]\nA = "$HOME"\n[solution.env]\nB = "${x"\nCOMPOSE_C = "1"')(task)
+    stage(task, tmp_path / "copy")
+
+
+@pytest.mark.parametrize("name", ["COMPOSER_HOME", "DOCKERFILE", "MY_DOCKER_HOST"])
+def test_names_that_only_look_like_dockers(task: Path, tmp_path: Path, name: str) -> None:
+    config(f'[environment.env]\n{name} = "x"')(task)
+    stage(task, tmp_path / "copy")
+
+
+def test_a_policy_elsewhere_is_only_a_file(task: Path, tmp_path: Path) -> None:
+    add("environment/policies/Dockerfile.rego")(task)
+    add("environment/app.rego")(task)
     stage(task, tmp_path / "copy")
 
 
