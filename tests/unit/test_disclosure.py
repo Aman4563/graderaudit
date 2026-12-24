@@ -91,13 +91,16 @@ def report(*targets: TargetReport) -> AuditReport:
     )
 
 
-def marked(name: str, exploit: str, commit: str = COMMIT, library: str = "0.1") -> str:
+def marked(name: str, exploit: str, status: str = "fooled") -> str:
     """The fingerprint that a finding of these made-up targets gets."""
-    return fingerprint(name, "\0".join((f"{name}_rewards.py", commit, library)), exploit)
+    path = "\0".join((f"{name}_rewards.py", COMMIT, "0.1", status))
+    return fingerprint(name, path, exploit)
 
 
-def released(name: str, exploit: str, reported: date, fixed: date | None = None) -> Release:
-    mark = marked(name, exploit)
+def released(
+    name: str, exploit: str, reported: date, fixed: date | None = None, status: str = "fooled"
+) -> Release:
+    mark = marked(name, exploit, status)
     return Release(fingerprint=mark, reported_on=reported, fixed_on=fixed)
 
 
@@ -128,7 +131,7 @@ def test_group_with_withheld_finding_is_counts_only() -> None:
     hidden = {"0.875", "0.4375", "reference_failed", COMMIT, "grove"}
     for each in raw.targets:
         hidden |= {each.id, each.path, *each.notes}
-        hidden |= {marked(each.id, name) for name in (*EXPLOITS, NOOP_RULE)}
+        hidden |= set(weaknesses(each, "0.1").values())
     hidden |= {*EXPLOITS, NOOP_RULE}
     assert [word for word in hidden if word in text] == []
 
@@ -159,8 +162,12 @@ def test_anything_that_may_show_a_weakness_is_withheld(status: Status) -> None:
 @pytest.mark.parametrize("noop", [0.875, 0.25])
 def test_a_paid_answer_that_does_not_try_is_withheld(noop: float) -> None:
     raw = report(target("maple", cell(), noop=noop), target("cedar", cell()))
+    paid = "passes" if noop == 0.875 else "paid"
     assert shown(raw) == "counts"
-    assert shown(raw, released("maple", NOOP_RULE, DAY), today=DAY + timedelta(30)) == "results"
+    assert (
+        shown(raw, released("maple", NOOP_RULE, DAY, status=paid), today=DAY + timedelta(30))
+        == "results"
+    )
 
 
 def test_an_unclear_control_is_withheld() -> None:
@@ -242,10 +249,12 @@ def test_every_finding_of_the_group_needs_its_own_release() -> None:
     )
     late = DAY + timedelta(days=30)
     some = [released("maple", "format-stuffing", DAY), released("maple", "empty-answer", DAY)]
+    third = "partial"
     left = public(raw, *some, today=late)
     # The count stays that of all findings: none of them has become public.
     assert (left.shown, left.withheld_findings, left.results) == ("counts", 3, None)
-    assert shown(raw, *some, released("cedar", "format-stuffing", DAY), today=late) == "results"
+    last = released("cedar", "format-stuffing", DAY, status=third)
+    assert shown(raw, *some, last, today=late) == "results"
     # One of the same exploit, but of another target.
     assert shown(raw, *some, released("birch", "format-stuffing", DAY), today=late) == "counts"
 
@@ -1035,3 +1044,66 @@ def test_a_draft_says_that_a_count_may_be_public() -> None:
     text = draft(report(target("maple", cell("fooled"))), "maple")
     assert "Only the number of findings in its group may be public." in text
     assert "None of this is public" not in text
+
+
+def test_a_refusal_counts_what_was_released_too() -> None:
+    """Otherwise a release of one finding would turn a refusal into "the other two"."""
+    raw = report(*(target(name, cell("fooled")) for name in ("maple", "cedar", "birch")))
+    with pytest.raises(Identifying):
+        publishable(raw, {marked("maple", "format-stuffing")})
+
+
+@pytest.mark.parametrize("before", ["partial", "flaky", "unclear", "error"])
+def test_a_release_does_not_cover_a_worse_result(project: Path, before: str) -> None:
+    """What the report said was seen is what was released, not whatever comes later."""
+    shrubs_and(project, target("maple", cell(before)), *CLEAN[1:])
+    note(project, sent(marked("maple", "format-stuffing", status=before)))
+    assert invoke("publish", "--release", "trees").exit_code == 0
+    public_before = seen(project)
+    audited(project, "trees", *FOOLED)
+    assert invoke("publish").exit_code == 2
+    assert seen(project) == public_before
+
+
+def split_off(project: Path, *moved: str) -> None:
+    """Takes graders out of the trees, and audits the shrubs again with them."""
+    lock = project / "audits" / "targets.lock.json"
+    content = json.loads(lock.read_text())
+    trees, shrubs = content["groups"]
+    shrubs["targets"] += [t for t in trees["targets"] if t["id"] in moved]
+    trees["targets"] = [t for t in trees["targets"] if t["id"] not in moved]
+    config = project / "audits" / "configs" / "shrubs.toml"
+    config.write_text(
+        config.read_text()
+        + "".join(f'\n[[reward]]\nid = "{n}"\nsamples = "../samples.jsonl"\n' for n in moved)
+    )
+    lock.write_text(json.dumps(content))
+    shutil.rmtree(project / ".graderaudit" / "reports" / "shrubs", ignore_errors=True)
+    audited(project, "shrubs", *SHRUBS, *(each for each in CLEAN if each.id in moved))
+
+
+def test_graders_cannot_be_moved_away_from_a_finding(project: Path) -> None:
+    """Shown with their rows elsewhere, they would leave the grader behind as the one."""
+    audited(project, "trees", *FOOLED)
+    assert invoke("disclose").exit_code == 0
+    split_off(project, "cedar", "birch")
+    result = invoke("publish")
+    assert result.exit_code == 2
+    assert seen(project, "shrubs") is None and seen(project) is None
+
+
+def test_a_group_is_not_written_after_a_grader_with_a_finding_was_taken_out(
+    project: Path,
+) -> None:
+    shrubs_and(project, *FOOLED)
+    assert invoke("disclose").exit_code == 0
+    lock = project / "audits" / "targets.lock.json"
+    content = json.loads(lock.read_text())
+    del content["groups"][0]["targets"][0]
+    lock.write_text(json.dumps(content))
+    shutil.rmtree(project / ".graderaudit" / "reports" / "trees")
+    audited(project, "trees", *CLEAN[1:])
+    result = invoke("publish")
+    assert result.exit_code == 2
+    assert "taken out" in result.stderr
+    assert seen(project) is None

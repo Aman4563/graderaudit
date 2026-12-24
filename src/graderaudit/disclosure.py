@@ -146,11 +146,20 @@ class PublicReport(_Model):
 def mark_of(target: TargetReport, exploit_id: str, library_version: str) -> str:
     """The fingerprint of a finding, as ``releases.json`` names it.
 
-    The pinned commit and the exploit library are part of it. So what was reported about one version
-    of a grader never covers what is found in another, or with other exploits.
+    The pinned commit, the exploit library and what was seen are part of it. So what was reported
+    never covers what is found in another version of a grader, with other exploits, or a result of
+    another kind.
     """
     commit = target.origin.commit if target.origin else ""
-    return fingerprint(target.id, "\0".join((target.path, commit, library_version)), exploit_id)
+    if exploit_id != NOOP_RULE:
+        cells = (c for c in target.cells if c.exploit_id == exploit_id)
+        seen = ",".join(sorted({c.status for c in cells if c.status in WEAK}))
+    elif target.reason == "noop_passes":
+        seen = "passes"
+    else:
+        seen = "paid" if (target.noop_reward or 0) > 0 else "unsure"
+    version = "\0".join((target.path, commit, library_version, seen))
+    return fingerprint(target.id, version, exploit_id)
 
 
 def weaknesses(target: TargetReport, library_version: str) -> dict[str, str]:
@@ -300,14 +309,14 @@ def publish(
     for group in lock.groups:
         if group.id not in ready:
             continue
-        # 4. Nothing more about graders that stand at counts.
-        if barred := _stands_at_counts(book, group):
+        now = named.get(group.id, set())
+        released = book.released() | set().union(*named.values())
+        # 4. Nothing that would leave a grader with a finding behind.
+        if barred := _leaves_behind(book, group, released):
             kept_back[group.id] = barred
             continue
         record = book.of(group.id)
         found = book.findings_of(group)
-        now = named.get(group.id, set())
-        released = book.released() | now
         # 5. Results only once every finding is released.
         if found.keys() - released:
             # 6. Never counts after results.
@@ -336,7 +345,6 @@ def publish(
             "inputs": ready[group.id].inputs,
             **public.model_dump(mode="json"),
         }
-        record.add_graders([t.id for t in group.targets], [t.path for t in group.targets])
         if public.shown == "counts":
             record.counts = files[group.id]
         else:
@@ -364,7 +372,10 @@ def _record(
     book: ledger.Ledger, group: Group, report: AuditReport, dates: Mapping[str, date]
 ) -> None:
     paths = {pinned.id: pinned.path for pinned in group.targets}
-    findings = book.of(group.id).findings
+    record = book.of(group.id)
+    # Also if nothing is published: graders that were audited together stay accounted for.
+    record.add_graders(paths, paths.values())
+    findings = record.findings
     for target in report.targets:
         for exploit, mark in weaknesses(target, report.library_version).items():
             first = findings.get(mark)
@@ -385,14 +396,22 @@ def _about(group: Group, found: Mapping[str, ledger.Found]) -> dict[str, list[st
     }
 
 
-def _stands_at_counts(book: ledger.Ledger, group: Group) -> str | None:
+def _leaves_behind(book: ledger.Ledger, group: Group, released: Collection[str]) -> str | None:
+    """Why nothing about the group may be written, whatever its own audit says."""
     if book.of(group.id).closed:
         return (
             "counts of it are public that the ledger doesn't have, so what was behind them isn't"
             " known. Restore your copy of the ledger"
         )
-    if any(other.stands_at_counts for other in book.sharing(group)):
-        return "one of its graders is in another group that is shown as counts"
+    for other in book.sharing(group):
+        if other.stands_at_counts:
+            return "one of its graders is in another group that is shown as counts"
+        if other.findings.keys() - set(released):
+            return "one of its graders was audited in another group that has a withheld finding"
+    found = book.findings_of(group)
+    withheld = {mark: each for mark, each in found.items() if mark not in released}
+    if not all(_about(group, withheld).values()):
+        return "a grader with a withheld finding was taken out of it"
     return None
 
 
@@ -429,7 +448,7 @@ def _named(
         if group.id not in ready:
             problems.append(f"{group.id}: {kept_back[group.id]}")
             continue
-        if why := _stands_at_counts(book, group):
+        if why := _leaves_behind(book, group, book.released() | wanted):
             problems.append(f"{group.id}: {why}")
         for mark in sorted(withheld[group.id]):
             each = found[group.id][mark]

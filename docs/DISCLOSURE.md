@@ -39,8 +39,9 @@ about it stays as it is.
    settings and samples.
 3. **Every finding is written down.** It stays in the ledger, also if a later audit doesn't find it
    again or its grader is moved to another group.
-4. **Nothing more about graders that stand at counts.** A group that shares a grader with another
-   group shown as counts is not written. Nor is a group whose public counts the ledger doesn't have.
+4. **Nothing that would leave a grader with a finding behind.** A group is not written if it shares
+   a grader with another group that is shown as counts or has a withheld finding, if a grader with a
+   withheld finding was taken out of it, or if its public counts aren't in the ledger.
 5. **Results only once every finding is released.** Then every grader has a row, also a void one,
    with its reason. This needs every finding in the ledger, not only those of the latest audit.
 6. **Never counts after results.** If the group, or one of its graders, has been shown with rows,
@@ -75,8 +76,8 @@ Check it against the raw report, change what you like, and send it yourself. A d
 isn't overwritten.
 
 Then note each of its findings in `.graderaudit/releases.json`. The fingerprints are in
-`.graderaudit/disclosures/index.json`. A fingerprint covers the pinned commit and the version of the
-exploit library, so a note never covers what is found with another of either.
+`.graderaudit/disclosures/index.json`. A fingerprint covers the pinned commit, the version of the
+exploit library and the kind of result, so a note never covers what differs in one of these.
 
 ```json
 [{"fingerprint": "0123456789abcdef0123", "reported_on": "2026-01-31", "fixed_on": null}]

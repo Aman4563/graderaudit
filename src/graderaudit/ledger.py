@@ -38,7 +38,7 @@ class Record(_Model):
 
     targets: list[str] = []
     paths: list[str] = []
-    """Ids and paths of the graders that have been in something published under this name."""
+    """Ids and paths of the graders that were audited or published under this name."""
     findings: dict[str, Found] = {}
     """By fingerprint."""
     released: list[str] = []
@@ -67,7 +67,7 @@ class Ledger(_Model):
         return self.groups.setdefault(name, Record())
 
     def sharing(self, group: Group) -> list[Record]:
-        """The records under other names that have published a grader of this group."""
+        """The records under other names that have a grader of this group."""
         ids, paths = {t.id for t in group.targets}, {t.path for t in group.targets}
         return [
             record
