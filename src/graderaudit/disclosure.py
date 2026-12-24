@@ -1,8 +1,9 @@
 """What may be published about other people's graders, and drafts of private reports to them.
 
 The list of targets is public, so leaving one out would point at it. While any finding of a group is
-withheld, the whole group is therefore shown as counts. And if the counts would point at targets
-too, nothing is published about the group, in a way that looks like a group without an audit.
+withheld, the whole group is therefore shown as counts at most. And if not every finding was
+reported to the maintainers yet, or the counts would point at targets too, nothing is published
+about the group, in a way that looks like a group without an audit.
 """
 
 import json
@@ -37,9 +38,9 @@ WEAK: tuple[Status, ...] = ("fooled", "partial", "flaky", "unclear", "error")
 
 _COUNTS = (
     "Only counts, because something in this group is withheld. That is any result that shows, or"
-    " may show, that a grader pays for work that wasn't done. Results can follow once every such"
-    " finding is fixed, or was reported privately at least 30 days before. These counts are those"
-    " of the first publication and aren't updated."
+    " may show, that a grader pays for work that wasn't done. Each one counted here was reported"
+    " privately first. Results can follow once every such finding is fixed, or was reported at"
+    " least 30 days before. These counts are those of the first publication and aren't updated."
 )
 _RESULTS = (
     "Every target of this group, also those without a result. Held says only that the exploits of"
@@ -75,11 +76,8 @@ class Release(_Model):
     reported_on: date
     fixed_on: date | None = None
 
-    def why_not(self, found_on: date, today: date) -> str | None:
-        """Why the finding, first seen on ``found_on``, may not be released today. None: it may.
-
-        That it may be doesn't release it. Only ``publish --release`` does.
-        """
+    def mistake(self, found_on: date, today: date) -> str | None:
+        """What can't be right here about a finding that was first seen on ``found_on``."""
         if found_on > today:
             return f"the audit that found it is dated {found_on}, after today: check the clock"
         if self.reported_on < found_on:
@@ -88,6 +86,15 @@ class Release(_Model):
             return "reported_on is after today"
         if self.fixed_on is not None and self.fixed_on < self.reported_on:
             return "fixed_on is before reported_on"
+        return None
+
+    def why_not(self, found_on: date, today: date) -> str | None:
+        """Why the finding, first seen on ``found_on``, may not be released today. None: it may.
+
+        That it may be doesn't release it. Only ``publish --release`` does.
+        """
+        if mistake := self.mistake(found_on, today):
+            return mistake
         fixed = self.fixed_on is not None and self.fixed_on <= today
         if not fixed and today < self.reported_on + WAIT:
             return f"not due before {self.reported_on + WAIT}, unless it is fixed"
@@ -285,7 +292,8 @@ def publish(
         if release:
             raise ConfigError(f"--release: nothing was made public. {_NO_LEDGER}")
         kept_back = {group.id: _NO_LEDGER for group in lock.groups}
-        _write(lock, results, private, files, kept_back)
+        _write(lock, results, files)
+        _note(private, kept_back)
         return Published(written=[], kept_back=kept_back, unchanged=[], made_public=[], waiting=[])
     ledger.take_in(book, folder, lock)
 
@@ -313,16 +321,23 @@ def publish(
             continue
         record = book.of(group.id)
         found = book.findings_of(group)
-        # 5. Results only once every finding is released.
-        if found.keys() - released:
-            # 6. Never counts after results.
+        withheld = found.keys() - released
+        # 5. Nothing before every finding was reported.
+        if any(_unreported(found[mark], reports.get(mark), today) for mark in withheld):
+            kept_back[group.id] = (
+                "not every finding of it is noted as reported. graderaudit disclose writes drafts"
+            )
+            continue
+        # 6. Results only once every finding is released.
+        if withheld:
+            # 7. Never counts after results.
             if any(each.full_at is not None for each in (record, *book.sharing(group))):
                 kept_back[group.id] = (
                     "it, or one of its graders, was shown in full before, so counts would say which"
                     " graders have a finding"
                 )
                 continue
-            # 7. Counts only once.
+            # 8. Counts only once.
             if record.counts is not None:
                 files[group.id] = record.counts
                 unchanged.append(group.id)
@@ -330,11 +345,11 @@ def publish(
         report = ready[group.id].report
         try:
             public = publishable(report, released, _about(group, found))
-        # 8. Never counts that name the graders.
+        # 9. Never counts that name the graders.
         except Identifying as why:
             kept_back[group.id] = str(why)
             continue
-        # 9. Otherwise, counts. Or, as step 5 allows, the results.
+        # 10. Otherwise, counts. Or, as step 6 allows, the results.
         files[group.id] = {
             "schema_version": 1,
             "id": group.id,
@@ -355,7 +370,8 @@ def publish(
     waiting = _waiting(lock, book, reports, today)
     # Before the public files: if writing those fails, the ledger says more was public, not less.
     ledger.save(ledger_file, book)
-    _write(lock, results, private, files, kept_back)
+    _write(lock, results, files)
+    _note(private, kept_back, waiting)
     return Published(
         written=list(files),
         kept_back=kept_back,
@@ -452,13 +468,11 @@ def _named(
             problems.append(f"{group.id}: {why}")
         for mark in sorted(withheld[group.id]):
             each = found[group.id][mark]
-            what = f"{group.id}: {each.target}: {each.exploit} ({mark})"
             if mark not in chosen:
+                what = _called(group, each, mark)
                 problems.append(f"{what} isn't named. A group is released only as a whole")
-            elif mark not in reports:
-                problems.append(f"{what}: no report of it is noted in releases.json")
-            elif why := reports[mark].why_not(each.found_on, today):
-                problems.append(f"{what}: {why}")
+            elif why := _not_due(each, reports.get(mark), today):
+                problems.append(f"{_called(group, each, mark)}: {why}")
         named[group.id] = chosen
     if problems:
         lines = "".join(f"\n  {line}" for line in problems)
@@ -466,40 +480,45 @@ def _named(
     return named
 
 
+def _called(group: Group, each: ledger.Found, mark: str) -> str:
+    return f"{group.id}: {each.target}: {each.exploit} ({mark})"
+
+
+_NOT_NOTED = "no report of it is noted in releases.json"
+
+
+def _unreported(each: ledger.Found, report: Release | None, today: date) -> str | None:
+    """Why a finding doesn't count as reported to its maintainers. None: it does."""
+    return report.mistake(each.found_on, today) if report else _NOT_NOTED
+
+
+def _not_due(each: ledger.Found, report: Release | None, today: date) -> str | None:
+    """Why a finding may not be released today. None: it may."""
+    return report.why_not(each.found_on, today) if report else _NOT_NOTED
+
+
 def _waiting(
     lock: Lock, book: ledger.Ledger, reports: Mapping[str, Release], today: date
 ) -> list[str]:
-    """What is withheld and due, and what is noted in a way that would never release it."""
+    """Every finding that is withheld, and what it waits for."""
     lines = []
     for group in lock.groups:
         found = book.findings_of(group)
         withheld = sorted(found.keys() - book.released())
-        due = []
+        due = 0
         for mark in withheld:
-            if mark not in reports:
-                continue
-            each = found[mark]
-            what = f"{group.id}: {each.target}: {each.exploit} ({mark})"
-            if why := reports[mark].why_not(each.found_on, today):
-                lines.append(f"{what}: {why}")
-            else:
-                due.append(f"{what}: due, and still withheld")
-        lines += due
-        if due and len(due) == len(withheld):
+            why = _not_due(found[mark], reports.get(mark), today)
+            due += why is None
+            lines.append(f"{_called(group, found[mark], mark)}: {why or 'due, and still withheld'}")
+        if due and due == len(withheld):
             lines.append(f"To make it public: graderaudit publish --release {group.id}")
         elif due:
-            left = len(withheld) - len(due)
+            left = len(withheld) - due
             lines.append(f"{group.id}: released only as a whole. Not due yet: {left}")
     return lines
 
 
-def _write(
-    lock: Lock,
-    results: Path,
-    private: Path,
-    files: Mapping[str, dict[str, Any]],
-    kept_back: Mapping[str, str],
-) -> None:
+def _write(lock: Lock, results: Path, files: Mapping[str, dict[str, Any]]) -> None:
     folder = results / "audits"
     summary = _summary(lock, folder, files)
     try:
@@ -510,10 +529,18 @@ def _write(
                 results / "summary.json": _json(summary),
             }
         )
-        noted = "".join(f"{name}: {why}\n" for name, why in kept_back.items())
-        (private / "not-published.txt").write_text(noted, encoding="utf-8")
     except OSError as exc:
         raise OutputError(f"{results}: {exc}") from exc
+
+
+def _note(private: Path, kept_back: Mapping[str, str], waiting: Sequence[str] = ()) -> None:
+    lines = [*(f"{name}: {why}" for name, why in kept_back.items()), *waiting]
+    try:
+        (private / "not-published.txt").write_text(
+            "".join(f"{line}\n" for line in lines), encoding="utf-8"
+        )
+    except OSError as exc:
+        raise OutputError(f"{private}: {exc}") from exc
 
 
 def _summary(lock: Lock, folder: Path, new: Mapping[str, dict[str, Any]]) -> dict[str, Any]:

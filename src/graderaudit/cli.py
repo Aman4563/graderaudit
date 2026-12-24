@@ -480,9 +480,10 @@ def publish(
 ) -> None:
     """Write what the public may see of finished audits to results/.
 
-    While a finding is withheld, its whole group is shown as counts. A finding stays withheld until
-    --release names it, also when it is due. Exit status: 2 if any group of the lock file wasn't
-    written. The reason is given here, and in .graderaudit/not-published.txt.
+    While a finding is withheld, its whole group is shown as counts, and not even that before every
+    finding is noted as reported. A finding stays withheld until --release names it, also when it is
+    due. Exit status: 2 if any group of the lock file wasn't written. The reason is given here, and
+    in .graderaudit/not-published.txt.
     """
     pinned = load_lock(lock)
     today = datetime.now(UTC).date()

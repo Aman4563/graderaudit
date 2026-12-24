@@ -6,8 +6,8 @@ someone else.
 1. **Private first.** The finding goes to the maintainers privately: through their security
    contact if they publish one, otherwise through another private channel they offer.
 2. **Then wait.** Nothing about the finding is published until it is fixed or 30 days have passed
-   since the private report, whichever comes first. Only the number of findings in its group may be
-   public.
+   since the private report, whichever comes first. Before that, only the number of findings in its
+   group may be public, and only once every one of them was reported.
 3. **Then publish only what is needed.** A published finding names the task, the exploit, the
    versions and the date, and quotes no more of the task than reproducing the result requires.
 
@@ -42,17 +42,20 @@ about it stays as it is.
 4. **Nothing that would leave a grader with a finding behind.** A group is not written if it shares
    a grader with another group that is shown as counts or has a withheld finding, if a grader with a
    withheld finding was taken out of it, or if its public counts aren't in the ledger.
-5. **Results only once every finding is released.** Then every grader has a row, also a void one,
+5. **Nothing before every finding was reported.** Each finding that isn't released needs a note of
+   the private report to its maintainers, with dates that can be right. Until all have one, not even
+   their number is written.
+6. **Results only once every finding is released.** Then every grader has a row, also a void one,
    with its reason. This needs every finding in the ledger, not only those of the latest audit.
-6. **Never counts after results.** If the group, or one of its graders, has been shown with rows,
+7. **Never counts after results.** If the group, or one of its graders, has been shown with rows,
    a new finding doesn't turn it into counts. With one grader changed since, "1 withheld" would
    name it.
-7. **Counts only once.** A group that is shown as counts keeps those of the first time, because a
+8. **Counts only once.** A group that is shown as counts keeps those of the first time, because a
    number that changed after one grader changed would name it.
-8. **Never counts that name the graders.** If every grader with a result has a finding, released or
+9. **Never counts that name the graders.** If every grader with a result has a finding, released or
    not, nothing is written.
-9. **Otherwise, counts.** How many graders, how many were void, and how many findings there are.
-   There is no row for a grader, no rate and no name of an exploit.
+10. **Otherwise, counts.** How many graders, how many were void, and how many findings there are.
+    There is no row for a grader, no rate and no name of an exploit.
 
 **A group can have no results.** It may not have been audited yet, its audit may not be complete,
 its settings may have changed since, or one of the steps above may hold it back. Which of these it
