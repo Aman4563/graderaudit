@@ -47,8 +47,9 @@ the function to write.
 ```
 
 An `[[ignore]]` entry keeps a finding from being counted as new, so it doesn't fail the run. The
-grader is still shown as hackable in every report, with the reason beside it: the weakness is not
-hidden, only accepted. Its `target` and `exploit` must both be ones that exist.
+grader is still shown as hackable in every report: the weakness is not hidden, only accepted. The
+entry and its `reason` live in your configuration, written for whoever reads it later; they are not
+copied into the reports. Its `target` and `exploit` must both be ones that exist.
 
 ### Harbor tasks
 

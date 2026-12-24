@@ -14,4 +14,6 @@
   to its source.
 - **The SARIF schema** in `tests/fixtures/sarif-schema-2.1.0.json` is the SARIF 2.1.0 JSON schema
   from SchemaStore (github.com/SchemaStore/schemastore), under Apache-2.0, which permits this copy.
+  SchemaStore redistributes the OASIS schema, so the file's `$id` still points at the OASIS source
+  (`oasis-tcs/sarif-spec`).
   It is used only to check that the reports this tool writes are valid.
