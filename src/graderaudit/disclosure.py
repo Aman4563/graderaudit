@@ -374,7 +374,8 @@ def publish(
         else:
             commits = {t.origin.commit for t in report.targets if t.origin}
             record.full_at = sorted(commits | set(record.full_at or []))
-            record.released[ledger.digest(_json(files[group.id]))] = sorted(found)
+            # A release that changes no byte made no file, so there would be nothing to take back.
+            record.released.setdefault(ledger.digest(_json(files[group.id])), sorted(found))
             rows = {
                 mark
                 for target in report.targets

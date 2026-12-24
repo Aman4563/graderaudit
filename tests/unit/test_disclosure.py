@@ -396,6 +396,7 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def make_project(root: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setattr(disclosure, "LIBRARY_VERSION", "0.1")  # that of the reports made here
     configs = root / "audits" / "configs"
     configs.mkdir(parents=True)
     (root / ".git").mkdir()
@@ -1825,3 +1826,61 @@ def test_graders_of_a_closed_group_are_not_shown_elsewhere(project: Path) -> Non
     result = invoke("publish")
     assert "counts" in result.stderr
     assert seen(project, "shrubs") is None
+
+
+def test_counts_wait_for_a_finding_that_only_an_earlier_audit_had(project: Path) -> None:
+    """The last audit's finding is noted. The earlier one was never sent to anybody."""
+    shrubs_and(project, target("maple", cell("flaky")), *CLEAN[1:])
+    assert invoke("publish").exit_code == 2
+    audited(project, "trees", *FOOLED)
+    note(project, sent())
+    assert invoke("publish").exit_code == 2
+    assert seen(project) is None
+    note(project, sent(), sent(marked("maple", "format-stuffing", status="flaky")))
+    assert invoke("publish").exit_code == 0
+    assert seen(project)["withheld_findings"] == 2
+
+
+def test_a_second_finding_of_a_grader_gets_into_a_draft(project: Path) -> None:
+    """The first finding is the same, so a name made from it alone would be taken already."""
+    other = marked("maple", "empty-answer")
+    first, second = sorted([MAPLE, other])
+    exploit = {MAPLE: "format-stuffing", other: "empty-answer"}
+    shrubs_and(project, target("maple", cell("fooled", exploit[first])), *CLEAN[1:])
+    assert invoke("disclose").exit_code == 0
+    both = target("maple", cell("fooled"), cell("fooled", "empty-answer"))
+    audited(project, "trees", both, *CLEAN[1:])
+    assert invoke("disclose").exit_code == 0
+    name = listed(project)[second]
+    assert name is not None and second in drafts(project)[name]
+
+
+def test_a_noted_finding_does_not_stand_for_a_new_one(project: Path) -> None:
+    """One was reported. Then another exploit works too, and that needs a report."""
+    shrubs_and(project, *FOOLED)
+    assert invoke("disclose").exit_code == 0
+    note(project, sent())
+    both = target("maple", cell("fooled"), cell("fooled", "empty-answer"))
+    audited(project, "trees", both, *CLEAN[1:])
+    assert invoke("disclose").exit_code == 0
+    new = marked("maple", "empty-answer")
+    name = listed(project)[new]
+    assert name is not None and new in drafts(project)[name]
+
+
+def test_a_release_that_changes_nothing_has_to_be_named_again(project: Path) -> None:
+    """It made no file that could be taken back, so what comes later needs a release of its own."""
+    shrubs_and(project, *CLEAN)
+    assert invoke("publish").exit_code == 0
+    audited(project, "trees", target("maple", cell("flaky")), *CLEAN[1:])
+    assert invoke("publish").exit_code == 2
+    audited(project, "trees", *CLEAN)
+    note(project, sent(marked("maple", "format-stuffing", status="flaky")))
+    before = tree(project / "results")
+    assert invoke("publish", "--release", "trees").exit_code == 0
+    assert tree(project / "results") == before
+    audited(project, "trees", target("maple", cell("flaky")), *CLEAN[1:], at="2026-05-20")
+    invoke("publish")
+    assert seen(project)["results"][0]["cells"][0]["status"] == "held"
+    assert invoke("publish", "--release", "trees").exit_code == 0
+    assert seen(project)["results"][0]["cells"][0]["status"] == "flaky"
