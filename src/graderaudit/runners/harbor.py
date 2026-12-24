@@ -20,7 +20,7 @@ import time
 import tomllib
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from importlib import metadata
 from pathlib import Path
@@ -273,6 +273,14 @@ def observe_harbor(
         missing=missing or "no_result",
         detail=said,
     )
+    if missing:  # asked to end, Harbor writes its runs as cancelled
+        seen = {
+            key: [
+                replace(each, reason=missing) if each.reason == "CancelledError" else each
+                for each in found
+            ]
+            for key, found in seen.items()
+        }
     failures = [each for found in seen.values() for each in found if each.reason is not None]
     if failures:
         require_daemon()  # losing it in the middle also looks like a failed run

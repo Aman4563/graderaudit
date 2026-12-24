@@ -677,3 +677,46 @@ def test_a_failing_docker_does_not_keep_files_on_this_machine(
         "repo/config",
     ]
     assert not [name for name in ("docker", "scripts", "tmp") if (tmp_path / name).exists()]
+
+
+# --- the reason when the audit stopped Harbor
+
+
+@pytest.mark.parametrize(
+    ("stopped", "reason"),
+    [
+        ("logs_limit", "logs_limit"),
+        ("harbor_timeout", "harbor_timeout"),
+        ("harbor_failed", "harbor_failed"),
+        (None, "CancelledError"),  # someone else ended it
+    ],
+)
+def test_a_run_that_the_audit_stopped_says_why(
+    user: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stopped: str | None,
+    reason: str,
+) -> None:
+    """Harbor writes each run that it was asked to end as cancelled."""
+    compose(tmp_path / "bin", "2.39.3")
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:/usr/bin:/bin")
+    monkeypatch.setattr(harbor, "require_daemon", lambda: None)
+    task = staged(tmp_path)
+
+    def stand_in(work: Path, name: str, *_: object) -> str | None:
+        (work / "harbor.log").touch()
+        trial = work / "jobs" / name / "trial"
+        trial.mkdir(parents=True)
+        result = {
+            "config": {"agent": {"name": "oracle"}},
+            "exception_info": {"exception_type": "CancelledError", "exception_message": ""},
+        }
+        (trial / "result.json").write_text(json.dumps(result))
+        return stopped
+
+    monkeypatch.setattr(harbor, "_run", stand_in)
+    seen = observe_harbor(HarborTarget(id="x", path=tmp_path), [ORACLE], staged=task, work=tmp_path)
+    first, second = seen["reference"]
+    assert first.reason == reason
+    assert second.reason == (stopped or "no_result")  # this one has no result at all
