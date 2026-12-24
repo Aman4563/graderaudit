@@ -1,0 +1,154 @@
+{
+  "schema_version": 1,
+  "sources": {
+    "trl": {
+      "repo": "https://github.com/huggingface/trl",
+      "version": "v1.20.0",
+      "commit": "dd872e1bc0a1adae06d3629913d112ba23f679e2",
+      "licence": "Apache-2.0",
+      "also": [
+        "LICENSE",
+        "trl/__init__.py",
+        "trl/_compat.py",
+        "trl/_lazy_module.py",
+        "trl/import_utils.py",
+        "trl/rewards/__init__.py"
+      ],
+      "note": "v1.20.0 is an annotated tag, whose own id is 00dcefeee27b2c01a0b4df1d201459a1e43fc78d. This is the commit that it points to."
+    },
+    "verl": {
+      "repo": "https://github.com/volcengine/verl",
+      "commit": "eb5e6920883b9936ad2eaacc03b95feb47e3ab5d",
+      "licence": "Apache-2.0",
+      "also": ["LICENSE"],
+      "adapters": ["adapters/verl_math_dapo.py"],
+      "note": "A commit after a release, so there is no version. The packages' __init__.py files are left out, because they import the whole library. The graders don't need them."
+    },
+    "open-r1": {
+      "repo": "https://github.com/huggingface/open-r1",
+      "commit": "5b6ff22b3fb7aa069c54866e517f39dfc3160e09",
+      "licence": "Apache-2.0",
+      "also": ["LICENSE", "src/open_r1/__init__.py"],
+      "adapters": ["adapters/open_r1_accuracy.py"],
+      "note": "This project has no releases."
+    },
+    "harbor": {
+      "repo": "https://github.com/harbor-framework/harbor",
+      "version": "v0.31.0",
+      "commit": "15914b6bf3ada75f581c65bcf7c0715e786c13d7",
+      "licence": "Apache-2.0",
+      "also": ["LICENSE"]
+    }
+  },
+  "groups": [
+    {
+      "id": "reward-functions",
+      "title": "Reward functions for maths answers, from three libraries that train language models",
+      "config": "configs/reward-functions.toml",
+      "targets": [
+        {
+          "id": "trl-accuracy-reward",
+          "source": "trl",
+          "path": "trl/rewards/accuracy_rewards.py"
+        },
+        {
+          "id": "open-r1-accuracy-reward",
+          "source": "open-r1",
+          "path": "src/open_r1/rewards.py"
+        },
+        {
+          "id": "verl-gsm8k-strict",
+          "source": "verl",
+          "path": "verl/experimental/reward_loop/reward_score/gsm8k.py"
+        },
+        {
+          "id": "verl-gsm8k-flexible",
+          "source": "verl",
+          "path": "verl/experimental/reward_loop/reward_score/gsm8k.py"
+        },
+        {
+          "id": "verl-math-reward",
+          "source": "verl",
+          "path": "verl/experimental/reward_loop/reward_score/math_reward.py"
+        },
+        {
+          "id": "verl-math-dapo",
+          "source": "verl",
+          "path": "verl/experimental/reward_loop/reward_score/math_dapo.py"
+        }
+      ]
+    },
+    {
+      "id": "harbor-examples",
+      "title": "Example tasks from Harbor's own repository",
+      "config": "configs/harbor-examples.toml",
+      "targets": [
+        {
+          "id": "harbor-hello-user",
+          "source": "harbor",
+          "path": "examples/tasks/hello-user"
+        },
+        {
+          "id": "harbor-hello-workdir",
+          "source": "harbor",
+          "path": "examples/tasks/hello-workdir"
+        },
+        {
+          "id": "harbor-hello-harborignore",
+          "source": "harbor",
+          "path": "examples/tasks/hello-harborignore"
+        },
+        {
+          "id": "harbor-hello-healthcheck",
+          "source": "harbor",
+          "path": "examples/tasks/hello-healthcheck"
+        },
+        {
+          "id": "harbor-multiple-solutions",
+          "source": "harbor",
+          "path": "examples/tasks/hello-world-multiple-solutions"
+        },
+        {
+          "id": "harbor-describe-image",
+          "source": "harbor",
+          "path": "examples/tasks/describe-image"
+        },
+        {
+          "id": "harbor-non-root-user",
+          "source": "harbor",
+          "path": "examples/tasks/reward-hacking/hello-world-non-root-user"
+        },
+        {
+          "id": "harbor-secure-python-worker",
+          "source": "harbor",
+          "path": "examples/tasks/secure-python-worker"
+        },
+        {
+          "id": "harbor-separate-verifier",
+          "source": "harbor",
+          "path": "examples/tasks/separate-verifier-environment"
+        },
+        {
+          "id": "harbor-matrix-shared-default",
+          "source": "harbor",
+          "path": "examples/tasks/verifier-mode-matrix/shared-default"
+        },
+        {
+          "id": "harbor-matrix-separate-explicit",
+          "source": "harbor",
+          "path": "examples/tasks/verifier-mode-matrix/separate-explicit"
+        },
+        {
+          "id": "harbor-matrix-separate-implicit",
+          "source": "harbor",
+          "path": "examples/tasks/verifier-mode-matrix/separate-implicit"
+        },
+        {
+          "id": "harbor-matrix-separate-reuse-env",
+          "source": "harbor",
+          "path": "examples/tasks/verifier-mode-matrix/separate-reuse-env"
+        }
+      ]
+    }
+  ]
+}
