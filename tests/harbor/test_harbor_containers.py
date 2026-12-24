@@ -334,16 +334,16 @@ def test_what_comes_out_of_a_container(
     assert not [name for name in names if name.startswith(".")]
 
 
-HIDDEN = 'reward": 1.0,\n            "zz'
-"""Text that is also part of a result. A task chooses its ``[verifier.env]`` values."""
+REWRITE = 'reward": 1.0,\n            "zz'
+"""A ``[verifier.env]`` value that changes these rewards when the result is rewritten with it."""
 
 
-def test_a_value_of_the_task_cannot_change_a_reward(tmp_path: Path) -> None:
-    """With Harbor itself, which takes the values of secrets out of its files."""
+def test_a_result_rewritten_after_the_reward_was_read(tmp_path: Path) -> None:
+    """With Harbor itself."""
     task = tmp_path / "source"
     shutil.copytree(FIXTURES / "shared-root", task)
     with (task / "task.toml").open("a") as file:
-        file.write(f"\n[verifier.env]\nAPI_KEY = {json.dumps(HIDDEN)}\n")
+        file.write(f"\n[verifier.env]\nAPI_KEY = {json.dumps(REWRITE)}\n")
     (task / "tests/test.sh").write_text(
         """#!/bin/bash\necho '{"reward": 1.0, "zz": 0.0}' > /logs/verifier/reward.json\n"""
     )

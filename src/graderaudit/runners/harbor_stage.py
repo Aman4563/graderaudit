@@ -27,9 +27,8 @@ _SHARED = ("logs", "artifacts")
 _CHUNK = 1024 * 1024
 # The audit reads the solution and its alternatives on this machine, and splits them into lines.
 _SCRIPT_LIMIT = 1024**2
-# For task.toml. The parser that keeps its comments can be very slow.
+# For task.toml, which is read and written again in this process.
 _CONFIG_LIMIT = 16 * 1024
-_KEY_LIMIT = 500
 _LEVEL_LIMIT = 10
 _COMPOSE = {"docker-compose.yaml", "docker-compose.yml", "compose.yaml", "compose.yml"}
 _MODES = ("public", "allowlist", OFF)
@@ -83,6 +82,8 @@ REFUSALS: Mapping[str, str] = MappingProxyType(
         "unreadable": "a file or folder of the task can't be read",
         "odd_name": "the task has a file name with control characters or broken Unicode, or a path"
         " that is too long to copy",
+        "rewrite": "task.toml can't be written again, with the network turned off, without changing"
+        " something else that it says",
         "too_large": f"the task has more than {SIZE_LIMIT // 1024**3} GiB or {COUNT_LIMIT:,} files,"
         " or a solution script of more than 1 MiB",
     }
@@ -251,10 +252,9 @@ def _rewrite(path: Path) -> tuple[str, Literal["shared", "separate"]]:
     try:
         text = path.read_text(encoding="utf-8")
         before = tomllib.loads(text)
-        if _too_big(before):
+        if _too_deep(before):
             raise Unsupported("bad_config")
-        document = tomlkit.parse(text)
-    except (OSError, ValueError, TOMLKitError, RecursionError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise Unsupported("bad_config") from exc
     tables = [_table(before, "agent"), _table(before, "verifier"), _table(before, "environment")]
     agent, verifier, environment = tables
@@ -265,30 +265,38 @@ def _rewrite(path: Path) -> tuple[str, Literal["shared", "separate"]]:
     try:
         after = copy.deepcopy(before)
         _turn_off(after)
-        _turn_off(document)
-        changed = tomlkit.dumps(document)
-        # The library that keeps the comments must not have changed anything else.
-        same = tomllib.loads(changed) == after
+        # Written from the data, so the task's comments are not in the copy. Then read once more:
+        # the copy has to say what was meant.
+        path.write_text(tomlkit.dumps(after), encoding="utf-8")
+        same = _same(tomllib.loads(path.read_text(encoding="utf-8")), after)
     except (ValueError, TypeError, KeyError, TOMLKitError, RecursionError) as exc:
-        raise Unsupported("bad_config") from exc
+        raise Unsupported("rewrite") from exc
     if not same:
-        raise Unsupported("bad_config")
-    path.write_text(changed, encoding="utf-8")
+        raise Unsupported("rewrite")
     return network, mode
 
 
-def _too_big(config: object) -> bool:
-    """Whether it has more than ``_KEY_LIMIT`` keys or ``_LEVEL_LIMIT`` levels."""
-    keys, left = 0, [(config, 0)]
+def _same(one: object, other: object) -> bool:
+    """Equal and of the same types. nan is the same as nan, which ``==`` denies."""
+    if type(one) is not type(other):
+        return False
+    if isinstance(one, dict) and isinstance(other, dict):
+        return one.keys() == other.keys() and all(_same(one[name], other[name]) for name in one)
+    if isinstance(one, list) and isinstance(other, list):
+        return len(one) == len(other) and all(map(_same, one, other))
+    return repr(one) == repr(other)
+
+
+def _too_deep(config: object) -> bool:
+    """Whether it has more than ``_LEVEL_LIMIT`` levels. What handles it later calls itself once
+    for each level."""
+    left = [(config, 0)]
     while left:
         value, level = left.pop()
         if level > _LEVEL_LIMIT:
             return True
         if isinstance(value, dict):
-            keys += len(value)
             value = list(value.values())
-        if keys > _KEY_LIMIT:
-            return True
         if isinstance(value, list):
             left += [(each, level + 1) for each in value]
     return False

@@ -98,7 +98,7 @@ sum. No file can grow past 1 GiB. The audit also stops Harbor when Harbor itself
 with. Reward files are checked before they are read.
 
 An audit can take hours. Each run may use its time limits in full, and a task can be written to do
-that. Some unusual `task.toml` files within the limits below also take minutes to read.
+that.
 
 For a Harbor task, held would mean only that none of the audit's cheats worked. It would not mean
 that nobody can cheat the grader. Whoever wrote the task could have built a grader that recognises
@@ -109,8 +109,9 @@ else is void with the reason: several steps, Windows, GPU or TPU, MCP servers, D
 `.env` files next to a Dockerfile, build policies (`Dockerfile.rego`), links that leave the folder,
 variables of your machine, variables with a name that Docker's own programs read, variables whose
 value isn't text, artifact paths this version can't confirm stay inside the task's own folder, paths
-that are too long to copy, and very large tasks. So are a `task.toml` above 16 KiB, or with more than
-500 keys or 10 levels, and a solution script or alternative above 1 MiB.
+that are too long to copy, and very large tasks. So are a `task.toml` above 16 KiB or with more than
+10 levels, and a solution script or alternative above 1 MiB. The copy's `task.toml` is written again
+from its data, without comments, and a task whose file can't be written that way is refused too.
 
 Docker Compose puts a variable of your machine wherever a value in `[environment.env]` has `$NAME`
 or `${NAME}`, so that is refused as well. Write `$$` for a plain dollar. The container then starts

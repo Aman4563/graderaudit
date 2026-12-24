@@ -56,7 +56,7 @@ class CheckedVerifier(Verifier):
     """Harbor's grading. It takes the reward from copies of the files that passed our check.
 
     So it doesn't matter how a file came to this machine, or what happens to it afterwards.
-    What it takes is also written to ``record``, before Harbor cleans the trial's own files.
+    What it takes is also written to ``record``, to compare with the result.
     """
 
     trial_paths: TrialPaths

@@ -64,8 +64,8 @@ _PREFIX = "graderaudit-"
 _DOCKER = "docker"
 _TEMPORARY = "tmp"
 _READ = "read"
-"""What our grading step read, for each trial. It is outside the trial's folder, which Harbor cleans
-of secrets after it wrote the result."""
+"""What our grading step read, for each trial. It is kept apart from the trial's folder, to compare
+with the result."""
 _PATHS = {
     *("HOME", "TMPDIR", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "SSH_AUTH_SOCK", "DOCKER_CERT_PATH")
 }
@@ -821,7 +821,7 @@ def read_trial(
         return _failed("ScriptNotFinishedError", "", duration)
     if _get(data, "verifier_result") is None:
         return _failed("grading_failed" if grading_began else "harbor_failed", "", duration)
-    # Harbor writes [REDACTED] in the place of some values, and that can be a name in the result.
+    # A result that was rewritten after the reward was read can have [REDACTED] for a name.
     names = [*data, *(read if isinstance(read, dict) else ())]
     if rewards != read or any("[REDACTED]" in name for name in names):
         return _failed("reward_changed", "", duration)

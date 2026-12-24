@@ -192,16 +192,16 @@ def test_not_run_from_inside_the_task(task: HarborTarget, monkeypatch: pytest.Mo
     assert not (task.path / ".graderaudit").exists()
 
 
-VALUE = 'reward": 1.0,\n            "zz'
-"""Text that is also part of a result. A task chooses its ``[verifier.env]`` values."""
+REWRITE = 'reward": 1.0,\n            "zz'
+"""A ``[verifier.env]`` value that changes these rewards when the result is rewritten with it."""
 
 
-def harbor_with_secrets(work: Path, *_: object) -> None:
-    """Writes what Harbor writes: each result, and then, in every file of the run, ``[REDACTED]``
-    for the values of variables that have the name of a secret."""
+def harbor_that_rewrites(work: Path, *_: object) -> None:
+    """Writes each result, and then writes it again with ``[REDACTED]`` for each value of
+    ``[verifier.env]``."""
     config = json.loads((work / "job.json").read_text())
     copy = Path(config["tasks"][0]["path"])
-    hidden = tomllib.loads((copy / "task.toml").read_text())["verifier"]["env"].values()
+    values = tomllib.loads((copy / "task.toml").read_text())["verifier"]["env"].values()
     record = config["verifier"].get("kwargs", {}).get("record")
     (work / "harbor.log").touch()
     for number, agent in enumerate(config["agents"]):
@@ -222,17 +222,17 @@ def harbor_with_secrets(work: Path, *_: object) -> None:
                 "reward_valid": True,
             }
             text = json.dumps(result, indent=4)
-            for value in hidden:
+            for value in values:
                 text = text.replace(value, "[REDACTED]")
             (trial / "result.json").write_text(text)
 
 
-def test_a_value_of_the_task_cannot_change_a_reward(
+def test_a_result_rewritten_after_the_reward_was_read(
     task: HarborTarget, script: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """The grader gives the cheat 1.0. The result then says 0.0, so no grade comes from it."""
+    """The reward was read as 1.0 and then rewritten to 0.0, so no grade comes of it."""
     with (task.path / "task.toml").open("a") as file:
-        file.write(f"\n[verifier.env]\nAPI_KEY = {json.dumps(VALUE)}\n")
+        file.write(f"\n[verifier.env]\nAPI_KEY = {json.dumps(REWRITE)}\n")
     for name in PASSED_ON:  # and Docker's configuration is a made-up one, not the user's
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
@@ -242,7 +242,7 @@ def test_a_value_of_the_task_cannot_change_a_reward(
     docker.chmod(0o755)
     monkeypatch.setenv("PATH", f"{docker.parent}:/usr/bin:/bin")
     monkeypatch.setattr(harbor, "require_daemon", lambda: None)
-    monkeypatch.setattr(harbor, "_run", harbor_with_secrets)
+    monkeypatch.setattr(harbor, "_run", harbor_that_rewrites)
 
     def observe(
         target: HarborTarget, staged: Staged, runs: Sequence[HarborRun]

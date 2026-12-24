@@ -4,6 +4,7 @@ import json
 import os
 import socket
 import tempfile
+import time
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
@@ -90,7 +91,7 @@ def test_stage_forces_no_network(task: Path, tmp_path: Path) -> None:
     assert data["verifier"]["timeout_sec"] == 30.0
     assert "network_mode" not in data["verifier"]
     assert "allowed_hosts" not in text and "allow_internet" not in text
-    for kept in ("# who wrote this", "# kept", "# kept too", 'WORDS = "a b"', '"odd key"'):
+    for kept in ('WORDS = "a b"', '"odd key"'):
         assert kept in text
     assert data["metadata"] == {"odd key": "ünïcode"}
     assert result.mode == "separate"
@@ -437,7 +438,7 @@ def test_the_copy_never_goes_into_the_task(task: Path) -> None:
 
 
 def test_every_refusal_is_explained() -> None:
-    tested = {reason for reason, _ in REFUSED} | {"too_large", "unreadable"}
+    tested = {reason for reason, _ in REFUSED} | {"too_large", "unreadable", "rewrite"}
     assert tested == set(REFUSALS)
 
 
@@ -455,12 +456,6 @@ def test_a_path_that_is_too_long_to_copy_ends_only_this_task(task: Path, tmp_pat
     assert not far.exists()
 
 
-def keys(number: int) -> str:
-    """A task.toml with ``number`` keys, the two that stage looks for among them."""
-    rest = "".join(f"k{n} = 1\n" for n in range(number - 2))
-    return f"[environment]\nmemory_mb = 1\n{rest}"
-
-
 def levels(number: int) -> str:
     return ".".join("abcdefghijklmnop"[:number]) + " = 1\n"
 
@@ -468,34 +463,133 @@ def levels(number: int) -> str:
 @pytest.mark.parametrize(
     ("text", "fine"),
     [
-        (keys(500), True),
-        (keys(501), False),
         (levels(10), True),
         (levels(11), False),
         ("x = [[[[[[[[[1]]]]]]]]]\n", True),
         ("x = [[[[[[[[[[1]]]]]]]]]]\n", False),
-        # Keys in the tables of an array count too.
-        ("[[x]]\na = 1\nb = 1\n" * 251, False),
     ],
-    ids=["500 keys", "501 keys", "10 levels", "11 levels", "9 arrays", "10 arrays", "tables"],
+    ids=["10 levels", "11 levels", "9 arrays", "10 arrays"],
 )
-def test_the_slow_parser_gets_only_a_small_task_toml(
-    task: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str, fine: bool
+def test_a_task_toml_has_at_most_ten_levels(
+    task: Path, tmp_path: Path, text: str, fine: bool
 ) -> None:
-    """Reading with the comments kept takes far longer than reading without. So the file has at
-    most 16 KiB, 500 keys and 10 levels. The slowest file found within them still took 145 s on an
-    8-core Mac."""
     (task / "task.toml").write_text(text)
-    parsed: list[int] = []
-    parse = harbor_stage.tomlkit.parse
-    monkeypatch.setattr(harbor_stage.tomlkit, "parse", lambda t: parsed.append(1) or parse(t))
     if fine:
         stage(task, tmp_path / "copy")
-        assert parsed
     else:
         with pytest.raises(Unsupported, match="bad_config"):
             stage(task, tmp_path / "copy")
-        assert not parsed
+
+
+DOTTED = [f"b.c.d.e.f.g.h.i.k{n}=1\n" for n in range(490)]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "[a]\n" + "".join(DOTTED),
+        "#\n" * 2500 + "[a]\n" + "".join(DOTTED[:440]),
+        "[a]\n" + "".join("#\n" * 6 + line for line in DOTTED[:450]),
+    ],
+    ids=["dotted keys under a header", "after comments", "with comments between"],
+)
+def test_no_task_toml_takes_long(task: Path, tmp_path: Path, text: str) -> None:
+    """Each of these is within the limits, and once took more than a minute."""
+    assert len(text) <= 16 * 1024
+    (task / "task.toml").write_text(text)
+    started = time.perf_counter()
+    stage(task, tmp_path / "copy")
+    assert time.perf_counter() - started < 2
+
+
+# A multi-line basic string, with a line that goes on. It can't stand in the string below.
+JOINED = 'joined = """\none \\\ntwo ""three""\n"""\n'
+EVERY_KIND = (
+    JOINED
+    + r"""
+"" = "an empty key"
+"a.b c" = "a quoted key"
+'literal "key"' = 'C:\path\n'
+basic = "quote \" backslash \\ tab \t return \r break \n bell \u0007 del \u007f ü 🙂"
+many = '''
+first "quoted"
+second'''
+integers = [0, -17, 9223372036854775807, 0xDEADBEEF, 0o755, 0b1101, 1_000_000]
+floats = [1.0, -0.0, 5e+22, 6.626e-34, inf, -inf, nan]
+booleans = [true, false]
+offset = 1979-05-27T07:32:00-07:00
+utc = 1979-05-27T07:32:00.999999Z
+local = 1979-05-27T07:32:00
+day = 1979-05-27
+clock = 00:32:00.000001
+mixed = [1, "a", [2.5, [nan]], { x = 1, y = [] }, 1979-05-27]
+tables = [{}, { a = { b = 1 } }]
+dotted.one.two = 1
+dotted . "three four" = 2
+empty = []
+nothing = {}
+
+[environment]
+memory_mb = 512
+
+[empty_table]
+
+[outer.inner.deepest]
+when = 1979-05-27
+
+[[list]]
+name = "first"
+
+[list.sub]
+value = inf
+
+[[list.again]]
+value = 1
+
+[[list]]
+
+[[list]]
+name = "third"
+"""
+)
+
+
+def test_every_kind_of_value_comes_through(task: Path, tmp_path: Path) -> None:
+    (task / "task.toml").write_text(EVERY_KIND, encoding="utf-8")
+    copy = tomllib.loads(staged_config(task, tmp_path))
+    expected = tomllib.loads(EVERY_KIND)
+    expected["environment"]["network_mode"] = "no-network"
+    # repr tells nan, -0.0, the types and the time zones apart, which == doesn't.
+    assert written(copy) == written(expected)
+
+
+def written(value: object) -> object:
+    """``value`` with its tables in one order, and every other value as its repr."""
+    if isinstance(value, dict):
+        return {key: written(value[key]) for key in sorted(value)}
+    if isinstance(value, list):
+        return [written(each) for each in value]
+    return repr(value)
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        lambda text: text + "added = 1\n",
+        lambda text: text.replace("= 1\n", "= 1.0\n"),
+        lambda text: "not toml",
+    ],
+    ids=["another key", "another type", "not toml"],
+)
+def test_a_copy_that_does_not_say_the_same_is_refused(
+    task: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wrong: Callable[[str], str]
+) -> None:
+    (task / "task.toml").write_text("a = 1\n")
+    write = harbor_stage.tomlkit.dumps
+    monkeypatch.setattr(harbor_stage.tomlkit, "dumps", lambda data: wrong(write(data)))
+    with pytest.raises(Unsupported, match="rewrite"):
+        stage(task, tmp_path / "copy")
+    assert not (tmp_path / "copy").exists()
 
 
 def test_a_task_toml_above_16_kib_is_refused(task: Path, tmp_path: Path) -> None:
