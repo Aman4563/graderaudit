@@ -4,6 +4,7 @@ The task is untrusted. It is only read here, never run, and its own folder is ne
 """
 
 import copy
+import errno
 import os
 import re
 import shutil
@@ -75,7 +76,8 @@ REFUSALS: Mapping[str, str] = MappingProxyType(
         "outside_link": "the task has a symbolic link that leads out of its folder or in a circle",
         "special_file": "the task has something that is neither a file, a folder nor a link",
         "unreadable": "a file or folder of the task can't be read",
-        "odd_name": "the task has a file name with control characters or broken Unicode",
+        "odd_name": "the task has a file name with control characters or broken Unicode, or a path"
+        " that is too long to copy",
         "too_large": f"the task has more than {SIZE_LIMIT // 1024**3} GiB or {COUNT_LIMIT:,} files",
     }
 )
@@ -127,8 +129,11 @@ def stage(task_dir: Path, dest: Path) -> Staged:
         if (dest / "trajectory.json").exists():
             raise Unsupported("prior_context")
         network, mode = _rewrite(dest / "task.toml")
-    except BaseException:
+    except BaseException as exc:
         shutil.rmtree(dest, ignore_errors=True)
+        # The copy's path is longer than the task's, and so can be over the system's limit.
+        if isinstance(exc, OSError) and exc.errno == errno.ENAMETOOLONG:
+            raise Unsupported("odd_name") from exc
         raise
     return Staged(dest, network, mode)
 

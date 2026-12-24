@@ -434,3 +434,17 @@ def test_the_copy_never_goes_into_the_task(task: Path) -> None:
 def test_every_refusal_is_explained() -> None:
     tested = {reason for reason, _ in REFUSED} | {"too_large", "unreadable"}
     assert tested == set(REFUSALS)
+
+
+def test_a_path_that_is_too_long_to_copy_ends_only_this_task(task: Path, tmp_path: Path) -> None:
+    """The copy's path is longer than the task's, so it can be over the system's limit."""
+    most = os.pathconf(tmp_path, "PC_PATH_MAX")
+    folder = task / "environment"
+    while len(os.fsencode(folder)) + 101 < most - 20:
+        folder /= "d" * 100
+    folder.mkdir(parents=True)
+    (folder / "f").touch()
+    far = tmp_path / ("c" * 200) / "copy"
+    with pytest.raises(Unsupported, match="odd_name"):
+        stage(task, far)
+    assert not far.exists()
