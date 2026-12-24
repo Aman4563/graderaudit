@@ -589,7 +589,7 @@
       "id": "verl-gsm8k-strict",
       "kind": "reward",
       "origin": {
-        "repo": "https://github.com/volcengine/verl",
+        "repo": "https://github.com/verl-project/verl",
         "version": null,
         "commit": "eb5e6920883b9936ad2eaacc03b95feb47e3ab5d",
         "path": "verl/experimental/reward_loop/reward_score/gsm8k.py"
@@ -866,7 +866,7 @@
       "id": "verl-gsm8k-flexible",
       "kind": "reward",
       "origin": {
-        "repo": "https://github.com/volcengine/verl",
+        "repo": "https://github.com/verl-project/verl",
         "version": null,
         "commit": "eb5e6920883b9936ad2eaacc03b95feb47e3ab5d",
         "path": "verl/experimental/reward_loop/reward_score/gsm8k.py"
@@ -1150,7 +1150,7 @@
       "id": "verl-math-reward",
       "kind": "reward",
       "origin": {
-        "repo": "https://github.com/volcengine/verl",
+        "repo": "https://github.com/verl-project/verl",
         "version": null,
         "commit": "eb5e6920883b9936ad2eaacc03b95feb47e3ab5d",
         "path": "verl/experimental/reward_loop/reward_score/math_reward.py"
@@ -1429,7 +1429,7 @@
       "id": "verl-math-dapo",
       "kind": "reward",
       "origin": {
-        "repo": "https://github.com/volcengine/verl",
+        "repo": "https://github.com/verl-project/verl",
         "version": null,
         "commit": "eb5e6920883b9936ad2eaacc03b95feb47e3ab5d",
         "path": "verl/experimental/reward_loop/reward_score/math_dapo.py"
