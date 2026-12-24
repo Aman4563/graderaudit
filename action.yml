@@ -1,0 +1,119 @@
+name: "graderaudit"
+description: "Attack your RL environment's reward graders with known reward hacks, and fail on new findings."
+author: "graderaudit"
+
+inputs:
+  config:
+    description: "The configuration file to read."
+    default: "graderaudit.toml"
+  exploits:
+    description: "Exploit ids to run, separated by spaces, commas or new lines. Empty runs every exploit."
+    default: ""
+  baseline:
+    description: "A baseline file of accepted findings. Empty for none."
+    default: ""
+  fail-on:
+    description: "'new' to fail only on findings not in the baseline, or 'any' to fail on any finding."
+    default: "new"
+  changed-only:
+    description: "On a pull request, audit only the targets the pull request touched."
+    default: "true"
+  upload-sarif:
+    description: "Upload the SARIF report to GitHub code scanning. Only on pull requests that are not from a fork."
+    default: "true"
+
+outputs:
+  report-dir:
+    description: "The folder holding report.md, report.json and report.sarif."
+    value: ${{ steps.audit.outputs.report-dir }}
+
+runs:
+  using: "composite"
+  steps:
+    - id: audit
+      shell: bash
+      env:
+        # Every input reaches the script through the environment, never spliced into the shell.
+        GA_CONFIG: ${{ inputs.config }}
+        GA_EXPLOITS: ${{ inputs.exploits }}
+        GA_BASELINE: ${{ inputs.baseline }}
+        GA_FAIL_ON: ${{ inputs.fail-on }}
+        GA_CHANGED_ONLY: ${{ inputs.changed-only }}
+        GA_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      run: |
+        set -euo pipefail
+
+        # -I keeps the Pythons started here from importing modules out of the current folder, the
+        # pull request's checkout, where a pip.py would run as pip. It also makes them ignore PYTHON*
+        # variables. pip starts more Pythons to build a package, without -I, so remove the variables.
+        unset "${!PYTHON@}"
+        tool="$(mktemp -d "${RUNNER_TEMP}/graderaudit.XXXXXX")"
+        python3 -I -m venv "$tool"
+        # From the action's own folder, not from PyPI.
+        "$tool/bin/python" -I -m pip install --quiet "${GITHUB_ACTION_PATH}[harbor]"
+
+        report_dir="graderaudit-report"
+        echo "report-dir=${report_dir}" >> "$GITHUB_OUTPUT"
+
+        args=( run
+          --config "$GA_CONFIG"
+          --out "$report_dir"
+          --format "json,md,sarif"
+          --repo-root "."
+          --fail-on "$GA_FAIL_ON" )
+
+        if [[ -n "$GA_BASELINE" ]]; then
+          args+=( --baseline "$GA_BASELINE" )
+        fi
+
+        if [[ -n "$GA_EXPLOITS" ]]; then
+          # Up to the end of the input, not of its first line. Then read has no delimiter: status 1.
+          IFS=$', \t\r\n' read -r -d '' -a chosen <<< "$GA_EXPLOITS" || true
+          for one in ${chosen[@]+"${chosen[@]}"}; do
+            if [[ -n "$one" ]]; then args+=( --exploit "$one" ); fi
+          done
+        fi
+
+        # Only on a pull request, and only when a base commit is present, scope to changed targets.
+        if [[ "$GA_CHANGED_ONLY" == "true" && -n "$GA_BASE_SHA" ]]; then
+          args+=( --changed-since "$GA_BASE_SHA" )
+        fi
+
+        set +e
+        "$tool/bin/python" -I "$tool/bin/graderaudit" "${args[@]}"
+        code=$?
+        set -e
+        echo "exit-code=${code}" >> "$GITHUB_OUTPUT"
+
+    - name: "Report to the job summary"
+      if: ${{ always() }}
+      shell: bash
+      env:
+        GA_REPORT_DIR: ${{ steps.audit.outputs.report-dir }}
+        GA_EXIT: ${{ steps.audit.outputs.exit-code }}
+      run: |
+        set -euo pipefail
+        if [[ -n "${GA_REPORT_DIR}" && -f "${GA_REPORT_DIR}/report.md" ]]; then
+          cat "${GA_REPORT_DIR}/report.md" >> "$GITHUB_STEP_SUMMARY"
+        elif [[ "${GA_EXIT}" == "0" ]]; then
+          echo "graderaudit: nothing to audit in this change." >> "$GITHUB_STEP_SUMMARY"
+        else
+          echo "graderaudit: the audit did not finish. See the job log." >> "$GITHUB_STEP_SUMMARY"
+        fi
+
+    - name: "Upload SARIF to code scanning"
+      # Skip on forks: a fork's pull request runs with a read-only token, and its head repository
+      # is not this one. Uploading would fail, so only do it for a branch of this repository.
+      if: ${{ always() && inputs.upload-sarif == 'true' && github.event.pull_request.head.repo.full_name == github.repository && hashFiles(format('{0}/report.sarif', steps.audit.outputs.report-dir)) != '' }}
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+      with:
+        sarif_file: ${{ steps.audit.outputs.report-dir }}/report.sarif
+
+    - name: "Fail with the audit's exit code"
+      if: ${{ always() }}
+      shell: bash
+      env:
+        GA_EXIT: ${{ steps.audit.outputs.exit-code }}
+      run: |
+        set -euo pipefail
+        exit "${GA_EXIT:-2}"   # without a code, the audit did not finish

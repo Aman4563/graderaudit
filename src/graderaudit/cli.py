@@ -2,9 +2,11 @@
 
 import json
 import logging
+import os
 import re
 import shutil
 import signal
+import subprocess
 import sys
 import traceback
 import uuid
@@ -30,7 +32,9 @@ from graderaudit.baseline import (
 )
 from graderaudit.box.docker import DockerError, cleanup
 from graderaudit.box.images import image_for
+from graderaudit.changed import changed_targets
 from graderaudit.config import (
+    Config,
     ConfigError,
     HarborTarget,
     Ignore,
@@ -197,8 +201,6 @@ def _formats(value: str) -> list[str]:
 
 def _inside(repo_root: Path, path: Path) -> bool:
     """Whether ``path`` is the repository root or below it."""
-    import os
-
     return ".." not in Path(os.path.relpath(path, repo_root)).parts
 
 
@@ -216,6 +218,85 @@ def _open_baseline(path: Path | None) -> Baseline | None:
         raise ConfigError(
             f"--baseline: {visible(str(path))} is not a baseline file: {error}"
         ) from error
+
+
+_HOOK_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_PREFIX")
+"""Git sets these for its hooks. They would win over the folder that git is started in."""
+
+_GIT = (
+    "git",
+    *("-c", "safe.bareRepository=explicit"),
+    *("-c", "core.fsmonitor=false"),
+    *("-c", f"core.hooksPath={os.devnull}"),
+)
+"""Without the first setting, git takes any folder with files like HEAD, config, objects/ and refs/
+for a repository, and runs commands that the config names. A pull request can add such files."""
+
+
+def _git(folder: Path, *arguments: str) -> str:
+    """What git prints. Never start it in another way: a pull request may have filled the folder."""
+    done = subprocess.run(  # noqa: S603 - the user's own git
+        [*_GIT, *arguments],
+        cwd=folder,
+        env={name: value for name, value in os.environ.items() if name not in _HOOK_VARIABLES},
+        capture_output=True,
+        check=True,
+    )
+    return os.fsdecode(done.stdout)
+
+
+def _changed(config: Config, config_path: Path, ref: str, baseline: Path | None) -> list[str]:
+    """Target ids touched since ``ref`` in the repository that holds the configuration.
+
+    Git failing (most often a shallow checkout with no merge base) raises, so a broken diff never
+    quietly becomes 'nothing to audit'.
+    """
+    if not ref.strip() or ref.startswith("-"):
+        raise ConfigError(f"--changed-since: not a valid ref: {ref!r}")
+    start = config_path.absolute().parent
+    try:
+        version = re.search(r"(\d+)\.(\d+)", _git(start, "version"))
+        if version is None or (int(version[1]), int(version[2])) < (2, 38):
+            # It would ignore safe.bareRepository without a word.
+            raise ConfigError("--changed-since: this needs git 2.38 or newer")
+        top = Path(_git(start, "rev-parse", "--show-toplevel").removesuffix("\n"))
+        diff = _git(
+            top,
+            "diff",
+            "--name-only",
+            "-z",  # or an unusual name would be quoted
+            "--no-renames",  # or a file that left a target would show only its new place
+            "--ignore-submodules=none",  # .gitmodules could hide them
+            f"{ref}...HEAD",
+            "--",  # or a file of that name would do, if there is no such ref
+        )
+    except (OSError, subprocess.CalledProcessError) as error:
+        said = error.stderr if isinstance(error, subprocess.CalledProcessError) else str(error)
+        detail = os.fsdecode(said).strip()
+        raise ConfigError(
+            f"--changed-since: could not diff against {visible(ref)}: {visible(detail)}. In"
+            " CI, check out the full history (actions/checkout with fetch-depth: 0)"
+        ) from error
+
+    def tracked(path: Path) -> bool:
+        """Whether git has the path and everything in it, so that a change would show."""
+        listed = ("--literal-pathspecs", "ls-files", "-z")
+        # From there, or git leaves out what is in a submodule.
+        folder = path if path.is_dir() and not path.is_symlink() else path.parent
+        try:
+            known = _git(top, *listed, "--recurse-submodules", "--", str(path))
+            others = _git(folder, *listed, "--others", "--exclude=__pycache__", "--", str(path))
+        except (OSError, subprocess.CalledProcessError):
+            return False
+        return bool(known) and not others
+
+    return changed_targets(
+        config,
+        [str(top / name) for name in diff.split("\0") if name],
+        shared_paths=[config_path, *([baseline] if baseline is not None else [])],
+        repository=top,
+        tracked=tracked,
+    )
 
 
 def _unsettled(report: AuditReport) -> bool:
@@ -265,6 +346,17 @@ def run(
         Path,
         typer.Option(help="The repository root. SARIF locations are shown relative to it."),
     ] = Path("."),
+    changed_since: Annotated[
+        str | None,
+        typer.Option(
+            "--changed-since",
+            help="Audit only targets touched since REF (git diff REF...HEAD). For pull requests.",
+        ),
+    ] = None,
+    rewards_only: Annotated[
+        bool,
+        typer.Option("--rewards-only", help="Audit reward targets only, skipping Harbor tasks."),
+    ] = False,
     verbose: Annotated[
         bool,
         typer.Option(
@@ -294,6 +386,23 @@ def run(
             " SARIF findings can't be placed in the repository. Pass a --repo-root above your"
             " targets"
         )
+    # Before narrowing the run, or a mistyped name would leave nothing to audit and pass.
+    select(settings, target or (), exploit or ())
+    if changed_since is not None or rewards_only:
+        wanted = set(target or [t.id for t in settings.reward] + [t.id for t in settings.harbor])
+        if changed_since is not None:
+            wanted &= set(_changed(settings, config, changed_since, baseline))
+        skipped = [each.id for each in settings.harbor if rewards_only and each.id in wanted]
+        target = sorted(wanted.difference(skipped))
+        if not target:
+            why = "no selected target changed"
+            if skipped:
+                left_out = ", ".join(isolated(each) for each in skipped)
+                why = (
+                    f"--rewards-only skipped the Harbor targets, and no others are left: {left_out}"
+                )
+            typer.echo(f"Nothing to audit: {why}.")
+            raise typer.Exit(0)
     chosen, exploits = select(settings, target or (), exploit or ())
     rewards = [each for each in chosen if isinstance(each, RewardTarget)]
     totals = {each.id: planned_runs(each, load_samples(each), exploits) for each in rewards}
