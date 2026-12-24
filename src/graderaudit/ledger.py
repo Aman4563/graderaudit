@@ -118,6 +118,7 @@ def save(path: Path, ledger: Ledger) -> None:
 
 def take_in(ledger: Ledger, folder: Path, lock: Lock) -> None:
     """Note what the public files show. So a ledger that is new or old doesn't lag behind them."""
+    _take_in_summary(ledger, folder.parent / "summary.json", lock)
     for file in sorted(folder.glob("*.json")):
         try:
             public = json.loads(file.read_text(encoding="utf-8"))
@@ -140,3 +141,25 @@ def take_in(ledger: Ledger, folder: Path, lock: Lock) -> None:
                     record.add_graders(
                         [t.id for t in group.targets], [t.path for t in group.targets]
                     )
+
+
+def _take_in_summary(ledger: Ledger, file: Path, lock: Lock) -> None:
+    """It names each published group too, so it still does if a group's own file is gone."""
+    if not file.exists():
+        return
+    try:
+        listed = json.loads(file.read_text(encoding="utf-8"))["groups"]
+        shown = {entry["id"]: entry["shown"] for entry in listed}
+    except (OSError, ValueError, LookupError, TypeError) as exc:
+        raise OutputError(f"{file}: not a published summary: {exc}") from exc
+    for group in lock.groups:
+        if group.id not in shown:
+            continue
+        record = ledger.of(group.id)
+        if shown[group.id] == "counts" and record.counts is None:
+            record.closed = True
+        elif shown[group.id] == "results" and record.full_at is None:
+            record.full_at = []
+        else:
+            continue
+        record.add_graders([t.id for t in group.targets], [t.path for t in group.targets])

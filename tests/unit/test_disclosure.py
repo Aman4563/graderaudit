@@ -1107,3 +1107,27 @@ def test_a_group_is_not_written_after_a_grader_with_a_finding_was_taken_out(
     assert result.exit_code == 2
     assert "taken out" in result.stderr
     assert seen(project) is None
+
+
+def test_the_summary_also_says_what_was_public(project: Path) -> None:
+    """An old copy of the ledger, and the group's own file is gone."""
+    ledger_file = project / ".graderaudit" / "ledger.json"
+    old = ledger_file.read_text()
+    shrubs_and(project, *FOOLED)
+    assert invoke("publish").exit_code == 0
+    ledger_file.write_text(old)
+    (project / "results" / "audits" / "trees.json").unlink()
+    audited(project, "trees", *CLEAN)
+    assert invoke("publish").exit_code == 2
+    assert seen(project) is None
+
+
+def test_findings_of_an_unfinished_audit_are_written_down(project: Path) -> None:
+    """It may be begun again, and a result that comes and goes may not come back."""
+    audited(project, "shrubs", *SHRUBS)
+    work = audited(project, "trees", FOOLED[0])
+    assert invoke("publish").exit_code == 2
+    shutil.rmtree(work.folder)
+    audited(project, "trees", *CLEAN)
+    assert invoke("publish").exit_code == 0
+    assert status(project) == "counts"

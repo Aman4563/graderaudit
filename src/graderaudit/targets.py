@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import tempfile
 import tomllib
-from datetime import UTC, date
+from contextlib import suppress
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Literal, Self
 
@@ -388,12 +388,18 @@ class GroupAudit:
             }
         )
 
-    def dates(self) -> dict[str, date]:
-        """The date in UTC of each target's audit."""
-        return {
-            pinned.id: self._load(pinned).started_at.astimezone(UTC).date()
-            for pinned in self.group.targets
-        }
+    def so_far(self) -> list[AuditReport]:
+        """The readable reports there are, also of an audit that isn't complete. None if what the
+        audit uses has changed since it was begun."""
+        try:
+            self._check_inputs()
+        except NotReady:
+            return []
+        reports = []
+        for pinned in self.group.targets:
+            with suppress(NotReady):
+                reports.append(self._load(pinned, complete=False))
+        return reports
 
     @property
     def _note(self) -> Path:
@@ -409,7 +415,7 @@ class GroupAudit:
                 " begun. Move that folder away to audit the group again"
             )
 
-    def _load(self, pinned: PinnedTarget) -> AuditReport:
+    def _load(self, pinned: PinnedTarget, *, complete: bool = True) -> AuditReport:
         file = self._report(pinned.id)
         try:
             report = AuditReport.model_validate_json(file.read_text(encoding="utf-8"))
@@ -418,7 +424,7 @@ class GroupAudit:
         if [target.id for target in report.targets] != [pinned.id]:
             raise NotReady(f"{file} is not a report about {pinned.id}")
         [target] = report.targets
-        if target.not_run and target.verdict != "void":
+        if complete and target.not_run and target.verdict != "void":
             raise NotReady(
                 f"{pinned.id}: these exploits were left out: {', '.join(target.not_run)}"
             )

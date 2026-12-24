@@ -9,7 +9,7 @@ import json
 import shlex
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import UTC, date, timedelta
 from pathlib import Path
 from typing import Any, Literal, Self
 
@@ -290,19 +290,16 @@ def publish(
         return Published(written=[], kept_back=kept_back, unchanged=[], made_public=[], waiting=[])
     ledger.take_in(book, folder, lock)
 
-    # 2. Only a complete audit.
     ready: dict[str, _Ready] = {}
     for group in lock.groups:
         audit = GroupAudit(lock_file, lock, group.id, private)
+        # 2. Every finding is written down.
+        _record(book, group, audit)
+        # 3. Only a complete audit.
         try:
             ready[group.id] = _Ready(audit.collect(), audit.inputs())
-            dates = audit.dates()
         except NotReady as why:
-            ready.pop(group.id, None)
             kept_back[group.id] = str(why)
-            continue
-        # 3. Every finding is written down.
-        _record(book, group, ready[group.id].report, dates)
     ledger.save(ledger_file, book)
 
     named = _named(release, lock, book, reports, ready, kept_back, today)
@@ -368,18 +365,21 @@ def publish(
     )
 
 
-def _record(
-    book: ledger.Ledger, group: Group, report: AuditReport, dates: Mapping[str, date]
-) -> None:
+def _record(book: ledger.Ledger, group: Group, audit: GroupAudit) -> None:
+    reports = audit.so_far()
+    if not reports:
+        return
     paths = {pinned.id: pinned.path for pinned in group.targets}
     record = book.of(group.id)
     # Also if nothing is published: graders that were audited together stay accounted for.
     record.add_graders(paths, paths.values())
     findings = record.findings
-    for target in report.targets:
+    for report in reports:
+        [target] = report.targets
+        audited_on = report.started_at.astimezone(UTC).date()
         for exploit, mark in weaknesses(target, report.library_version).items():
             first = findings.get(mark)
-            found_on = min(dates[target.id], first.found_on) if first else dates[target.id]
+            found_on = min(audited_on, first.found_on) if first else audited_on
             findings[mark] = ledger.Found(
                 target=target.id, path=paths[target.id], exploit=exploit, found_on=found_on
             )
@@ -575,10 +575,10 @@ def disclose(lock_file: Path, lock: Lock, private: Path) -> Drafts:
     texts, index, skipped = {}, [], {}
     for group in lock.groups:
         audit = GroupAudit(lock_file, lock, group.id, private)
+        if book is not None:
+            _record(book, group, audit)
         try:
             report = audit.collect()
-            if book is not None:
-                _record(book, group, report, audit.dates())
         except NotReady as why:
             skipped[group.id] = str(why)
             continue
