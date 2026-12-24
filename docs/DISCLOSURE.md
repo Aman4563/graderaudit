@@ -6,7 +6,8 @@ someone else.
 1. **Private first.** The finding goes to the maintainers privately: through their security
    contact if they publish one, otherwise through another private channel they offer.
 2. **Then wait.** Nothing about the finding is published until it is fixed or 30 days have passed
-   since the private report, whichever comes first.
+   since the private report, whichever comes first. Only the number of findings in its group may be
+   public.
 3. **Then publish only what is needed.** A published finding names the task, the exploit, the
    versions and the date, and quotes no more of the task than reproducing the result requires.
 
@@ -19,42 +20,100 @@ Audits of third-party tasks don't run in this repository's CI, because its logs 
 
 The graders that are audited here are listed in
 [`audits/targets.lock.json`](../audits/targets.lock.json). That list is public, so leaving one grader
-out of the results would point at it. The rules are therefore about a whole group of graders:
+out of the results would point at it. The rules are therefore about a whole group of graders.
 
-- **Withheld** is every result that shows a weakness or may show one: fooled, partial, flaky and
-  could not tell, and any reward for an answer that doesn't try. It stays withheld until step 2 above
-  is done for it. A correct answer that a grader rejects is not withheld, because nobody can cheat
-  with it.
-- **While anything in a group is withheld, only counts are published:** how many graders, how many
-  were void, and how many findings are withheld. There is no row for a grader and no name of an
-  exploit. After that, every grader has a row, also a void one, with its reason.
-- **A group can have no results.** It may not have been audited yet, its audit may not be complete,
-  its settings may have changed since, or the counts alone would say which graders have a finding.
-  Which of these it is isn't stated, for any group.
+**Withheld** is every result that shows a weakness or may show one: fooled, partial, flaky, could
+not tell and error (the audit got no answer, so the grader may have given any reward), and any
+reward, or no clear result, for an answer that doesn't try. Each of these is a finding. It stays
+withheld until a person releases it. A correct answer that a grader rejects is not withheld, because
+nobody can cheat with it. That rule was written after the first results of the audits here.
 
-`graderaudit publish` applies these rules and is the only command that writes to `results/`. The
-others refuse that folder. They keep raw reports in `.graderaudit/`, which git ignores.
+`graderaudit publish` goes through these steps in this order for each group. The same numbers mark
+them in [the code](../src/graderaudit/disclosure.py). Where a group is not written, what is public
+about it stays as it is.
+
+1. **The ledger comes first.** `.graderaudit/ledger.json` is the private record of what was public
+   and which findings were seen. If it is missing or can't be read, nothing about any group is
+   written.
+2. **Only a complete audit.** Every target has a report, made with the same versions, pins,
+   settings and samples.
+3. **Every finding is written down.** It stays in the ledger, also if a later audit doesn't find it
+   again or its grader is moved to another group.
+4. **Nothing more about graders that stand at counts.** A group that shares a grader with another
+   group shown as counts is not written. Nor is a group whose public counts the ledger doesn't have.
+5. **Results only once every finding is released.** Then every grader has a row, also a void one,
+   with its reason. This needs every finding in the ledger, not only those of the latest audit.
+6. **Never counts after results.** If the group, or one of its graders, has been shown with rows,
+   a new finding doesn't turn it into counts. With one grader changed since, "1 withheld" would
+   name it.
+7. **Counts only once.** A group that is shown as counts keeps those of the first time, because a
+   number that changed after one grader changed would name it.
+8. **Never counts that name the graders.** If every grader with a result has a finding, released or
+   not, nothing is written.
+9. **Otherwise, counts.** How many graders, how many were void, and how many findings there are.
+   There is no row for a grader, no rate and no name of an exploit.
+
+**A group can have no results.** It may not have been audited yet, its audit may not be complete,
+its settings may have changed since, or one of the steps above may hold it back. Which of these it
+is isn't stated, for any group.
+
+`publish` is the only command that writes to `results/`. The others refuse that folder. They keep
+raw reports in `.graderaudit/`, which git ignores.
 
 ## Reporting a finding
 
-`graderaudit disclose` writes a draft to `.graderaudit/disclosures/` for each grader with a finding
-that wasn't reported yet. It sends nothing. A draft says what was run, what was seen, how to
-reproduce it, and how it could be fixed. Check it against the raw report, change what you like, and
-send it yourself. A draft that was changed isn't overwritten.
+Start the ledger once, before the first publication:
+
+```sh
+uv run graderaudit publish --start-ledger
+```
+
+It takes over what the files in `results/` show. After that, `graderaudit disclose` writes a draft to
+`.graderaudit/disclosures/` for each grader with a finding that wasn't reported yet. It sends
+nothing. A draft says what was run, what was seen, how to reproduce it, and how it could be fixed.
+Check it against the raw report, change what you like, and send it yourself. A draft that was changed
+isn't overwritten.
 
 Then note each of its findings in `.graderaudit/releases.json`. The fingerprints are in
-`.graderaudit/disclosures/index.json`:
+`.graderaudit/disclosures/index.json`. A fingerprint covers the pinned commit and the version of the
+exploit library, so a note never covers what is found with another of either.
 
 ```json
 [{"fingerprint": "0123456789abcdef0123", "reported_on": "2026-01-31", "fixed_on": null}]
 ```
 
-Fill in `fixed_on` when a fix is out. The next `graderaudit publish` takes both dates into account.
+Fill in `fixed_on` when a fix is out.
 
-- Keep `releases.json` private. A fingerprint is made from public names, so anyone can find out which
-  grader and exploit it stands for.
-- The folder is on one machine only. Without its raw reports, a group can't be published in full
-  later, so keep a private copy.
+## Releasing a finding
+
+Dates alone publish nothing. `graderaudit publish` lists what is due and keeps it withheld, until
+it is named:
+
+```sh
+uv run graderaudit publish --release reward-functions
+```
+
+The name is a group's, or a finding's fingerprint, and `--release` can be repeated. A group is
+released only as a whole, so every withheld finding of it has to be covered. For each of them:
+
+- the audit that first found it is not dated after today,
+- `reported_on` is not before that audit and not after today,
+- `fixed_on`, if filled in, is not before `reported_on`, and
+- it is fixed by today, or 30 days have passed since `reported_on`. Dates are those of UTC.
+
+If anything named can't be released, nothing is made public. After a release, the command prints
+what it has just made public. Look at it before you commit `results/`.
+
+## What to keep
+
+- Keep `releases.json` and `ledger.json` private. A fingerprint is made from public names, so anyone
+  can find out which grader and exploit it stands for.
+- The folder is on one machine only. Keep a private copy of it after each publication. Without the
+  ledger nothing can be published. Don't start a new one in place of a lost one: a new one knows only
+  what `results/` shows at that moment.
+- The ledger may be edited by hand, for example to drop a finding that turned out to be wrong. Such
+  an edit is your own decision to publish more, and none of the checks above can catch a mistake in
+  it.
 
 ## Reporting a problem in graderaudit
 

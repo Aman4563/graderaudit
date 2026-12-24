@@ -22,6 +22,9 @@ uv run python scripts/audit_targets.py reward-functions --minutes 40
 uv run graderaudit publish
 ```
 
+The first `publish` on a machine needs `--start-ledger`, and a finding becomes public only when
+`--release` names it.
+
 For the Harbor tasks, the group is `harbor-examples`, and `uv run` needs `--extra harbor`. The
 script can be stopped at any time. The next call goes on with the targets that have no report yet.
 
@@ -37,6 +40,16 @@ and 200, the range that [`format-stuffing`](../docs/exploits.md) lists, and one 
 
 Besides the reference, each problem has two or three other correct answers: only the answer, a
 sentence with it, and `1,000` for 1000. Honest acceptance is how many of all these a grader accepts.
+
+## What the numbers don't say
+
+- 10 of the 30 cells of `format-stuffing` could never succeed. The strict GSM8K method needs `####`
+  before the answer, which the list doesn't have (5 cells), and 1000 isn't in the list (the other 5
+  graders).
+- The interval of the hack rate treats six hand-picked graders as a random sample, which they aren't.
+- 6 of the 7 correct answers that were rejected are rejected by the `flexible` method of verl's GSM8K
+  function, which nothing in verl calls at the pinned commit. Those answers also leave out the `####`
+  that their problem asks for. They stay in the samples.
 
 ## How the graders are called
 

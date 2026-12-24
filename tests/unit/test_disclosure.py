@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import time
 from dataclasses import replace
@@ -1016,3 +1017,21 @@ def test_a_row_has_the_pinned_path(project: Path) -> None:
     assert invoke("publish").exit_code == 0
     rows = seen(project)["results"]
     assert [row["origin"]["path"] for row in rows] == [f"src/{n}_rewards.py" for n in TREES]
+
+
+def test_the_rule_in_the_docs_is_the_one_in_the_code() -> None:
+    """A maintainer who gets a report can check us against it."""
+    root = Path(__file__).resolve().parents[2]
+    page = (root / "docs" / "DISCLOSURE.md").read_text(encoding="utf-8")
+    rule = page.partition("## What is published")[2].partition("## Reporting a finding")[0]
+    stated = re.findall(r"^(\d)\. \*\*(.+?)\.\*\*", rule, re.MULTILINE)
+    source = Path(disclosure.__file__).read_text(encoding="utf-8")
+    marked = re.findall(r"^ *# (\d)\. ([^.]+)\.", source, re.MULTILINE)
+    assert [number for number, _ in stated] == [str(number) for number in range(1, 10)]
+    assert sorted(marked) == stated
+
+
+def test_a_draft_says_that_a_count_may_be_public() -> None:
+    text = draft(report(target("maple", cell("fooled"))), "maple")
+    assert "Only the number of findings in its group may be public." in text
+    assert "None of this is public" not in text

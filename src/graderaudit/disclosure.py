@@ -188,7 +188,7 @@ def publishable(
     withheld = found.keys() - set(released)
     weak = {name for names in found.values() for name in names}
     graded = {target.id for target in report.targets if target.verdict != "void"}
-    # 8. Never counts that name the graders. All findings count here, released or not.
+    # 8. Never counts that name the graders.
     if withheld and graded <= weak:
         raise Identifying(
             "every target of this group that has a result also has a finding, so even the counts"
@@ -308,7 +308,7 @@ def publish(
         found = book.findings_of(group)
         now = named.get(group.id, set())
         released = book.released() | now
-        # 5. Everything named: results. Otherwise, something is withheld.
+        # 5. Results only once every finding is released.
         if found.keys() - released:
             # 6. Never counts after results.
             if any(each.full_at is not None for each in (record, *book.sharing(group))):
@@ -328,7 +328,7 @@ def publish(
         except Identifying as why:
             kept_back[group.id] = str(why)
             continue
-        # 9. Counts, or what step 5 allows.
+        # 9. Otherwise, counts. Or, as step 5 allows, the results.
         files[group.id] = {
             "schema_version": 1,
             "id": group.id,
