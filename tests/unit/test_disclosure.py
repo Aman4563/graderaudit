@@ -799,15 +799,69 @@ def test_a_named_release_makes_it_public_and_says_so(project: Path, name: str) -
     result = invoke("publish", "--release", name)
     assert result.exit_code == 0, result.output
     assert status(project) == "results"
-    said = result.stdout.partition("Made public just now")[2]
-    assert "maple" in said and "format-stuffing" in said
+    said = result.stdout.partition("Released just now")[2]
+    assert "maple" in said and "format-stuffing" in said and "no row" not in said
     # It stays public, without being named again, and also if the list of reports is lost.
     before = tree(project / "results")
     (project / ".graderaudit" / "releases.json").unlink()
     again = invoke("publish")
     assert again.exit_code == 0, again.output
     assert tree(project / "results") == before
-    assert "Made public" not in again.stdout
+    assert "Released just now" not in again.stdout
+
+
+def test_a_release_says_which_finding_no_row_shows(project: Path) -> None:
+    """Counted, then the pin moves to the fixed commit, and the new audit doesn't find it."""
+    shrubs_and(project, *FOOLED)
+    note(project, sent())
+    assert invoke("publish").exit_code == 0
+    move_pin(project)
+    forget_reports(project)
+    shrubs_and(project, *CLEAN)
+    result = invoke("publish", "--release", "trees")
+    assert result.exit_code == 0, result.output
+    assert {c["status"] for row in seen(project)["results"] for c in row["cells"]} == {"held"}
+    [line] = [line for line in result.stdout.splitlines() if MAPLE in line]
+    assert line.endswith("no row shows it, because the last audit doesn't have it")
+
+
+@pytest.mark.parametrize("released_first", [False, True])
+def test_a_released_row_says_that_it_was_fixed(project: Path, released_first: bool) -> None:
+    """It is fair to say so, also if the fix came after the release."""
+    shrubs_and(project, *FOOLED)
+    if released_first:
+        for wrong in ({}, {"fixed_on": ago(-1)}):
+            note(project, sent(**wrong))
+            invoke("publish", "--release", "trees")
+            assert "fixed" not in str(seen(project)["results"])
+    note(project, sent(fixed_on="2026-05-03"))
+    result = invoke("publish", *([] if released_first else ["--release", "trees"]))
+    assert result.exit_code == 0, result.output
+    notes = {row["id"]: row["notes"] for row in seen(project)["results"]}
+    assert notes["maple"][-1] == "format-stuffing: fixed since, on 2026-05-03"
+    assert "fixed" not in str(notes["cedar"])
+    before = tree(project / "results")
+    assert invoke("publish").exit_code == 0
+    assert tree(project / "results") == before
+
+
+@pytest.mark.parametrize("released", [False, True])
+def test_a_release_says_what_day_it_takes_for_today(
+    project: Path, monkeypatch: pytest.MonkeyPatch, released: bool
+) -> None:
+    """A clock that is ahead would release too early, and only a person can notice that."""
+
+    class Ahead(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:
+            return datetime.now(UTC) + timedelta(days=31)
+
+    shrubs_and(project, *FOOLED)
+    note(project, sent(reported=ago(0) if released else ago(-10)))
+    monkeypatch.setattr(cli, "datetime", Ahead)
+    result = invoke("publish", "--release", "trees")
+    assert result.exit_code == (0 if released else 2)
+    assert f"Today is {ago(-31)} (UTC)" in result.stdout
 
 
 @pytest.mark.parametrize(
@@ -931,7 +985,7 @@ def test_a_release_that_was_taken_back_has_to_be_named_again(
         assert ("due, and still withheld" in result.stdout) == noted
     again = invoke("publish", "--release", "trees")
     assert again.exit_code == (0 if noted else 2)
-    assert ("Made public just now" in again.stdout) == noted
+    assert ("Released just now" in again.stdout) == noted
     assert (tree(project / "results") == earlier) == (not noted)
 
 

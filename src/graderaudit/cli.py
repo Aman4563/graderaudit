@@ -487,6 +487,8 @@ def publish(
     """
     pinned = load_lock(lock)
     today = datetime.now(UTC).date()
+    if release:  # what is due depends on the day, and a clock can be wrong
+        typer.echo(f"Today is {today} (UTC).")
     done = write_public(
         lock,
         pinned,
@@ -503,15 +505,15 @@ def publish(
         _say(f"{name}: not written: {why}")
     for line in done.older:
         _say(line)
-    if done.made_public:
-        typer.echo("Made public just now:")
-        for line in done.made_public:
+    if done.released:
+        typer.echo("Released just now:")
+        for line in done.released:
             typer.echo(f"  {visible(line, limit=None)}")
     if done.waiting:
         typer.echo("Withheld:")
         for line in done.waiting:
             typer.echo(f"  {visible(line, limit=None)}")
-    if done.kept_back or done.older or done.waiting or done.made_public:
+    if done.kept_back or done.older or done.waiting or done.released:
         _say("Keep what is said here to yourself, unless it is in results/.")
     if done.kept_back:
         raise typer.Exit(2)

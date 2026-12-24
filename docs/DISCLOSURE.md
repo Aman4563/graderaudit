@@ -9,7 +9,8 @@ someone else.
    since the private report, whichever comes first. Before that, only the number of findings in its
    group may be public, and only once every one of them was reported.
 3. **Then publish only what is needed.** A published finding names the task, the exploit, the
-   versions and the date, and quotes no more of the task than reproducing the result requires.
+   versions and the date, and says if it was fixed since. It quotes no more of the task than
+   reproducing the result requires.
 
 graderaudit never sends a report by itself. A person reviews every finding and decides whether to
 send it.
@@ -96,7 +97,7 @@ exploit library and the kind of result, so a note never covers what differs in o
 [{"fingerprint": "0123456789abcdef0123", "reported_on": "2026-01-31", "fixed_on": null}]
 ```
 
-Fill in `fixed_on` when a fix is out.
+Fill in `fixed_on` when a fix is out, also after a release. The grader's public row then says so.
 
 ## Releasing a finding
 
@@ -115,10 +116,12 @@ released only as a whole, so every withheld finding of it has to be covered. For
 - `fixed_on`, if filled in, is not before `reported_on`, and
 - it is fixed by today, or 30 days have passed since `reported_on`. Dates are those of UTC.
 
-If anything named can't be released, nothing is made public. After a release, the command prints
-what it has just made public. Look at it before you commit `results/`. To take it back, restore the
-last commit's `results/`, and delete a file that is new there. The findings are then withheld again,
-until the next `--release` names them.
+If anything named can't be released, nothing is made public. The command prints the date that it
+takes for today, and what it has just released. Look at that, and at the files, before you commit
+`results/`.
+
+To take a release back, restore the last commit's `results/`, and delete a file that is new there. The
+findings are then withheld again, until the next `--release` names them.
 
 ## What to keep
 

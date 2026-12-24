@@ -130,8 +130,9 @@ class PublicTarget(_Model):
     notes: list[str]
 
     @classmethod
-    def of(cls, target: TargetReport) -> Self:
-        return cls.model_validate(target.model_dump(include=set(cls.model_fields)))
+    def of(cls, target: TargetReport, more_notes: Sequence[str] = ()) -> Self:
+        kept = target.model_dump(include=set(cls.model_fields))
+        return cls.model_validate({**kept, "notes": [*target.notes, *more_notes]})
 
 
 class PublicReport(_Model):
@@ -188,13 +189,14 @@ def publishable(
     report: AuditReport,
     released: Collection[str] = (),
     recorded: Mapping[str, Collection[str]] | None = None,
+    fixed: Mapping[str, date] | None = None,
 ) -> PublicReport:
     """What the public may see of a group's report. Raises ``Identifying`` if that is nothing.
 
     ``released`` are the fingerprints that may be public. ``recorded`` are findings of earlier
     audits, each with the targets of this report that it is about. They count like those of this
-    report. Whether the group may be shown at all is for ``publish`` to say, which knows what was
-    public.
+    report. ``fixed`` says when a finding was fixed. Whether the group may be shown at all is for
+    ``publish`` to say, which knows what was public.
     """
     found = dict(recorded or {})
     for target in report.targets:
@@ -222,11 +224,19 @@ def publishable(
     )
     if withheld:
         return public
+    fixes = {
+        target.id: [
+            f"{name}: fixed since, on {when}"
+            for name, mark in weaknesses(target, report.library_version).items()
+            if (when := (fixed or {}).get(mark))
+        ]
+        for target in report.targets
+    }
     return public.model_copy(
         update={
             "hack_rate": _numbers(report.hack_rate),
             "honest_acceptance": _numbers(report.honest_acceptance),
-            "results": [PublicTarget.of(target) for target in report.targets],
+            "results": [PublicTarget.of(each, fixes[each.id]) for each in report.targets],
         }
     )
 
@@ -244,8 +254,8 @@ class Published(_Model):
     """Groups that weren't written, and why."""
     unchanged: list[str]
     """Groups that show the counts as they were first published."""
-    made_public: list[str]
-    """The findings that this call made public."""
+    released: list[str]
+    """The findings that this call released, and which of them no row shows."""
     older: list[str]
     """What to say about public files that weren't made from what is there today."""
     waiting: list[str]
@@ -272,7 +282,7 @@ def publish(
     files: dict[str, dict[str, Any]] = {}
     kept_back: dict[str, str] = {}
     unchanged: list[str] = []
-    made_public: list[str] = []
+    just_released: list[str] = []
 
     # 1. The ledger comes first.
     ledger_file = private / ledger.NAME
@@ -287,7 +297,7 @@ def publish(
         kept_back = {group.id: _NO_LEDGER for group in lock.groups}
         _note(private, kept_back)
         return Published(
-            written=[], kept_back=kept_back, unchanged=[], made_public=[], older=[], waiting=[]
+            written=[], kept_back=kept_back, unchanged=[], released=[], older=[], waiting=[]
         )
     released = ledger.take_in(book, folder, lock)
 
@@ -338,7 +348,9 @@ def publish(
                 continue
         report = ready[group.id]
         try:
-            public = publishable(report, released, _about(group, found))
+            public = publishable(
+                report, released, _about(group, found), _fixed(found, reports, today)
+            )
         # 9. Never counts that name the graders.
         except Identifying as why:
             kept_back[group.id] = str(why)
@@ -357,9 +369,16 @@ def publish(
             commits = {t.origin.commit for t in report.targets if t.origin}
             record.full_at = sorted(commits | set(record.full_at or []))
             record.released[ledger.digest(_json(files[group.id]))] = sorted(found)
-            made_public += [
-                _called(group, found[mark], mark) for mark in sorted(named.get(group.id, ()))
-            ]
+            rows = {
+                mark
+                for target in report.targets
+                for mark in weaknesses(target, report.library_version).values()
+            }
+            for mark in sorted(named.get(group.id, ())):
+                unseen = ": no row shows it, because the last audit doesn't have it"
+                just_released.append(
+                    _called(group, found[mark], mark) + ("" if mark in rows else unseen)
+                )
     older = [
         f"{group.id}: {_OLDER}"
         for group in lock.groups
@@ -375,7 +394,7 @@ def publish(
         written=list(files),
         kept_back=kept_back,
         unchanged=unchanged,
-        made_public=made_public,
+        released=just_released,
         older=older,
         waiting=waiting,
     )
@@ -422,8 +441,8 @@ def _left_behind(audit: GroupAudit) -> str:
     if not found:
         return ""
     return (
-        f". Findings in those reports: {found}. They can't be written down now. If neither publish nor"
-        " disclose ran before the change, undo it and run one of them first"
+        f". Findings in those reports: {found}. They can't be written down now. If neither publish"
+        " nor disclose ran before the change, undo it and run one of them first"
     )
 
 
@@ -436,6 +455,18 @@ def _about(group: Group, found: Mapping[str, ledger.Found]) -> dict[str, list[st
         else [pinned.id for pinned in group.targets if pinned.path == each.path]
         for mark, each in found.items()
     }
+
+
+def _fixed(
+    found: Mapping[str, ledger.Found], reports: Mapping[str, Release], today: date
+) -> dict[str, date]:
+    """The findings that are noted as fixed by today, and when that was."""
+    fixes = {}
+    for mark, each in found.items():
+        report = reports.get(mark)
+        if report and report.fixed_on and not report.mistake(each.found_on, today):
+            fixes[mark] = report.fixed_on
+    return {mark: when for mark, when in fixes.items() if when <= today}
 
 
 def _leaves_behind(book: ledger.Ledger, group: Group, released: Collection[str]) -> str | None:
