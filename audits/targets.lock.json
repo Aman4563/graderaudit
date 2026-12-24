@@ -18,6 +18,7 @@
     },
     "verl": {
       "repo": "https://github.com/volcengine/verl",
+      "moved_to": "https://github.com/verl-project/verl",
       "commit": "eb5e6920883b9936ad2eaacc03b95feb47e3ab5d",
       "licence": "Apache-2.0",
       "also": ["LICENSE"],

@@ -31,6 +31,8 @@ from .report import AuditReport, Origin, TargetReport
 
 HOST = "https://github.com/"
 """The only place that anything is fetched from."""
+RAW_BYTES = "* -text -ident -filter -working-tree-encoding -eol\n"
+"""Attributes that go before those of a repository, so that no file is changed on checkout."""
 GIT_TIMEOUT_S = 600.0
 _PASSED_ON = ("PATH", "TMPDIR", "HTTPS_PROXY", "https_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR")
 _NAME = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
@@ -76,6 +78,13 @@ class Pinned(_Model):
     adapters: list[PlainPath] = []
     """Files of ours, relative to the lock file, that are put at the top of the fetched folder."""
     note: str = ""
+    moved_to: Annotated[str, AfterValidator(_repo)] | None = None
+    """Where the project is today, if it moved since the pin. The commit is what pins the content,
+    so this is no part of what a result depends on."""
+
+    @property
+    def address(self) -> str:
+        return self.moved_to or self.repo
 
 
 class PinnedTarget(_Model):
@@ -148,7 +157,10 @@ def fetch(lock: Lock, base: Path, store: Path) -> dict[str, int]:
             _download(name, pinned, lock.paths(name), store)
         counts[name] = _compare(name, lock, store)
         for adapter in pinned.adapters:
-            shutil.copyfile(base / adapter, _placed(store, name, adapter))
+            placed = _placed(store, name, adapter)
+            # A fetched link of that name, in any case, would send the copy somewhere else.
+            placed.unlink(missing_ok=True)
+            shutil.copyfile(base / adapter, placed)
     return counts
 
 
@@ -223,7 +235,9 @@ def _download(name: str, pinned: Pinned, paths: list[str], store: Path) -> None:
             return _git(name, Path(scratch), files, *arguments)
 
         git("init", "--quiet", "--template=")
-        git("remote", "add", "origin", pinned.repo)
+        (Path(scratch) / "git" / "info").mkdir(exist_ok=True)
+        (Path(scratch) / "git" / "info" / "attributes").write_text(RAW_BYTES, encoding="utf-8")
+        git("remote", "add", "origin", pinned.address)
         # Only the commit itself, and of its files only those that are checked out below.
         git(
             "fetch",
@@ -240,10 +254,32 @@ def _download(name: str, pinned: Pinned, paths: list[str], store: Path) -> None:
                 f"{name}: {pinned.commit} is a tag, not a commit. It points to {commit}"
             )
         git("checkout", "--quiet", "FETCH_HEAD", "--", *paths)
+        _as_pinned(name, git("ls-tree", "-r", "-z", "FETCH_HEAD", "--", *paths), files)
         description = _description(pinned, paths, _marks(files))
         # The folder comes last: if it is there, everything is.
         _record(store, name).write_text(json.dumps(description, indent=2), encoding="utf-8")
         files.rename(store / name)
+
+
+def _as_pinned(name: str, tree: str, files: Path) -> None:
+    """Raise unless each file has the id that the commit gives it."""
+    for entry in filter(None, tree.split("\0")):
+        about, _, path = entry.partition("\t")
+        mode, kind, wanted = about.split()
+        if kind != "blob":
+            continue  # a submodule: nothing of it is fetched
+        place = files / path
+        if mode == "120000":
+            content = os.fsencode(place.readlink()) if place.is_symlink() else None
+        else:
+            content = place.read_bytes() if place.is_file() else None
+        if content is None or _blob_id(content) != wanted:
+            raise FetchError(f"{name}: {path} isn't the file that the commit has")
+
+
+def _blob_id(content: bytes) -> str:
+    """The id that git gives a file with this content."""
+    return hashlib.sha1(b"blob %d\0" % len(content) + content, usedforsecurity=False).hexdigest()
 
 
 def _git(name: str, scratch: Path, files: Path, *arguments: str) -> str:
@@ -321,7 +357,7 @@ class GroupAudit:
             files |= {self.base / each for used in sources.values() for each in used.adapters}
             content = {
                 "targets": [target.model_dump() for target in self.group.targets],
-                "sources": {n: used.model_dump(exclude={"note"}) for n, used in sources.items()},
+                "sources": {n: used.model_dump(exclude={"note", "moved_to"}) for n, used in sources.items()},
                 "settings": settings,
                 "files": {os.path.relpath(file, self.base): _sha256(file) for file in files},
             }
@@ -381,6 +417,6 @@ class GroupAudit:
     def _with_origin(self, target: TargetReport, pinned: PinnedTarget) -> TargetReport:
         source = self.lock.sources[pinned.source]
         origin = Origin(
-            repo=source.repo, version=source.version, commit=source.commit, path=pinned.path
+            repo=source.address, version=source.version, commit=source.commit, path=pinned.path
         )
         return target.model_copy(update={"origin": origin})

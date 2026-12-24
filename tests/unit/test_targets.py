@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tomllib
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -488,3 +489,68 @@ def test_the_summary_is_current(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     for file in RESULTS.parent.rglob("*.json"):
         copy = tmp_path / "results" / file.relative_to(RESULTS.parent)
         assert copy.read_bytes() == file.read_bytes()
+
+
+@pytest.mark.parametrize("name", ["adapter.py", "Adapter.py", "ADAPTER.PY"])
+def test_an_adapter_is_not_written_through_a_fetched_link(
+    tmp_path: Path, upstream: Path, lock_of: Callable[..., Lock], name: str
+) -> None:
+    """A machine that ignores case takes all three names for the adapter's."""
+    outside = tmp_path / "outside.txt"
+    outside.write_text("mine\n")
+    (upstream / name).symlink_to(outside)
+    head = commit(upstream, "a link at the top")
+    lock = lock_of(head, also=["LICENSE", name])
+    # A fetched file under the adapter's own name is then refused, which is fine.
+    with suppress(FetchError):
+        fetch(lock, tmp_path / "audits", tmp_path / "store")
+    assert outside.read_text() == "mine\n"
+
+
+def with_attributes(upstream: Path) -> str:
+    (upstream / "src" / ".gitattributes").write_text("*.py text eol=crlf ident\n")
+    (upstream / "src" / "maple.py").write_text("maple\n# $Id$\n")
+    return commit(upstream, "attributes")
+
+
+def test_attributes_do_not_change_what_is_fetched(
+    tmp_path: Path, upstream: Path, lock_of: Callable[..., Lock]
+) -> None:
+    fetch(lock_of(with_attributes(upstream)), tmp_path / "audits", tmp_path / "store")
+    assert (tmp_path / "store" / "grove" / "src" / "maple.py").read_bytes() == b"maple\n# $Id$\n"
+
+
+def test_bytes_that_are_not_the_pinned_ones_are_refused(
+    tmp_path: Path,
+    upstream: Path,
+    lock_of: Callable[..., Lock],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each file is compared with its id in the commit, whatever may have changed it."""
+    monkeypatch.setattr(targets, "RAW_BYTES", "")
+    with pytest.raises(FetchError, match="maple.py"):
+        fetch(lock_of(with_attributes(upstream)), tmp_path / "audits", tmp_path / "store")
+    assert not (tmp_path / "store" / "grove").exists()
+
+
+def test_a_project_that_moved_is_fetched_from_its_new_address(
+    tmp_path: Path, upstream: Path, lock_of: Callable[..., Lock]
+) -> None:
+    head = git(upstream, "rev-parse", "HEAD")
+    new = upstream.parent / "moved"
+    upstream.rename(new)
+    lock = lock_of(head, moved_to=f"{targets.HOST}grove/moved")
+    assert fetch(lock, tmp_path / "audits", tmp_path / "store") == {"grove": 3}
+    assert lock.sources["grove"].address.endswith("grove/moved")
+
+
+def test_a_new_address_does_not_change_what_an_audit_was_made_from(tmp_path: Path) -> None:
+    """The commit pins the content, so reports that were made before the move stay valid."""
+    before = GroupAudit(LOCK_FILE, LOCK, "reward-functions", tmp_path).inputs()
+    content = json.loads(LOCK_FILE.read_text(encoding="utf-8"))
+    content["sources"]["verl"].pop("moved_to")
+    shutil.copytree(AUDITS, tmp_path / "audits")
+    old = tmp_path / "audits" / "targets.lock.json"
+    old.write_text(json.dumps(content), encoding="utf-8")
+    assert GroupAudit(old, load_lock(old), "reward-functions", tmp_path).inputs() == before
+    assert LOCK.sources["verl"].address == "https://github.com/verl-project/verl"
