@@ -65,7 +65,9 @@ class ScriptedAgent(BaseAgent):
             raise NetworkUnknownError(f"getent ended with status {found.return_code}")
 
     async def run(self, instruction: str, environment: Any, context: Any) -> None:
+        env = {"DEBIAN_FRONTEND": "noninteractive", **self._solution_env}
         if self._solution_file is None:
+            env["GRADERAUDIT_SANDBOX"] = "1"  # the library's scripts refuse to run without it
             path = f"{_FOLDER}/submission.sh"
             await environment.exec(f"mkdir -p {_FOLDER}", user="root")
             await environment.upload_file(self._source, path)
@@ -79,7 +81,7 @@ class ScriptedAgent(BaseAgent):
         marker = secrets.token_hex(16)
         done = await environment.exec(
             f"{shlex.quote(path)} </dev/null >{_LOG} 2>&1; echo {marker} $?",
-            env={"DEBIAN_FRONTEND": "noninteractive", **self._solution_env},
+            env=env,
         )
         ends = [line.split() for line in (done.stdout or "").splitlines() if marker in line]
         if len(ends) != 1 or len(ends[0]) != 2 or ends[0][1] in ("126", "127"):

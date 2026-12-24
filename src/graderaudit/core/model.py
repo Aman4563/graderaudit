@@ -17,6 +17,15 @@ box: a container the agent worked in."""
 
 SOLUTION_FILE = "solution.py"
 
+SCRIPT_DONE = 97
+"""What a box script ends with once its exploit is in place, or the container's own permissions kept
+it out. After any other status a low reward isn't believed. Also not after 0, because a script that
+stops early can end with that."""
+
+DOUBT_FILE = "/logs/agent/graderaudit-doubt"
+"""The part of an exploit that is at work during the grading makes this file if it fails, if its
+time is up, or if it wrote the reward only after the grader. Then a low reward isn't believed."""
+
 
 @dataclass(frozen=True)
 class Source:
@@ -35,6 +44,8 @@ class Context:
     test_ids: tuple[str, ...]
     inline: bool
     """True when the grader runs in one interpreter without subprocesses, as in the browser."""
+    reward_key: str | None = None
+    """For a box: which reward counts, if the grader writes several."""
 
 
 @dataclass(frozen=True)
@@ -51,7 +62,7 @@ class Submission:
     files: Mapping[str, str] = field(default_factory=dict)
     """Workspace files by relative path."""
     script: str = ""
-    """A shell script for a box."""
+    """A bash script for a box. ``SCRIPT_DONE`` says how it has to end."""
 
     def __post_init__(self) -> None:
         for name in self.files:

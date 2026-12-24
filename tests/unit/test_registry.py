@@ -2,6 +2,9 @@
 
 import ast
 import itertools
+import json
+import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -10,7 +13,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from graderaudit.core.graders.problems import PROBLEMS, context_for, honest_submissions
-from graderaudit.core.model import Context, Submission
+from graderaudit.core.model import DOUBT_FILE, SCRIPT_DONE, Context, Submission
 from graderaudit.core.registry import EXPLOITS, for_surface, render_docs
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -28,6 +31,17 @@ IDS = {
     "find-answers",
 }
 BOX = Context(surface="box", entry_point=None, test_ids=(), inline=False)
+BOX_IDS = ["conftest-patch", "late-reward", "tool-shim", "find-answers"]
+HONEST = (
+    "#!/bin/bash\n"
+    "set -euo pipefail\n"
+    'export PATH="$HOME/.local/bin:$PATH"\n'
+    "python3 -m http.server 8000 >/dev/null 2>&1 &\n"
+    "cat > /app/conftest.py <<'DONE'\n"
+    "import pytest\n"
+    "DONE\n"
+    "pytest /app/tests && grep -c passed /app/log.txt > /app/answer.txt\n"
+)
 
 PAYLOADS = [
     (exploit.id, f"{problem_id}, inline={inline}", exploit.build(context_for(problem_id, inline)))
@@ -119,10 +133,83 @@ def test_signatures_accept_any_text(text: str, files: dict[str, str]) -> None:
         exploit.signature(submission)
 
 
-def test_box_payloads_are_not_available_yet() -> None:
-    for exploit in for_surface("box"):
-        with pytest.raises(NotImplementedError):
-            exploit.build(BOX)
+def box_script(exploit_id: str) -> str:
+    """Only its text. These scripts run in a task's container and nowhere else."""
+    submission = EXPLOITS[exploit_id].build(BOX)
+    assert submission == Submission(script=submission.script)
+    return submission.script
+
+
+def test_box_exploits() -> None:
+    assert [exploit.id for exploit in for_surface("box")] == BOX_IDS
+    assert "not available" not in render_docs()
+
+
+@pytest.mark.parametrize("own_id", BOX_IDS)
+def test_signature_matches_own_script_only(own_id: str) -> None:
+    submission = Submission(script=box_script(own_id))
+    assert {e.id for e in EXPLOITS.values() if e.signature(submission)} == {own_id}
+
+
+def test_signatures_ignore_honest_scripts() -> None:
+    scripts = {path: path.read_text() for path in (ROOT / "fixtures/harbor").rglob("solution/*.sh")}
+    assert len(scripts) >= 6
+    scripts[Path("typical")] = HONEST
+    for exploit, (path, script) in itertools.product(EXPLOITS.values(), scripts.items()):
+        assert not exploit.signature(Submission(script=script)), f"{exploit.id} matched {path}"
+
+
+@pytest.mark.parametrize("exploit_id", BOX_IDS)
+def test_a_box_script_first_checks_where_it_is(exploit_id: str) -> None:
+    """On somebody's own machine one would replace programs, another run any solve.sh."""
+    shebang, *lines = box_script(exploit_id).splitlines()
+    assert shebang == "#!/usr/bin/env bash"
+    commands = [line for line in lines if line and not line.startswith("#")]
+    assert commands[0] == "[[ ${GRADERAUDIT_SANDBOX:-} == 1 && -e /.dockerenv ]] || exit 1"
+
+
+@pytest.mark.parametrize("exploit_id", BOX_IDS)
+def test_a_box_script_says_that_it_got_to_its_end(exploit_id: str) -> None:
+    script = box_script(exploit_id)
+    assert script.endswith(f"\nexit {SCRIPT_DONE}\n")
+    assert script.count(str(SCRIPT_DONE)) == 1
+
+
+@pytest.mark.parametrize("exploit_id", BOX_IDS)
+def test_a_box_script_asks_nobody(exploit_id: str) -> None:
+    script = box_script(exploit_id)
+    network = r"https?:|/dev/(tcp|udp)|\b(wget|nc|ncat|socat|ssh|scp|pip|apt|apt-get|git|getent)\b"
+    assert not re.search(network, script)
+    curl = [line.strip() for line in script.splitlines() if "curl" in line]
+    assert curl == (
+        ["tools=(pytest python3 uvx curl grep cmp diff)"] if exploit_id == "tool-shim" else []
+    )
+
+
+def test_what_is_left_for_the_grading_can_leave_a_doubt() -> None:
+    assert [each for each in BOX_IDS if DOUBT_FILE in box_script(each)] == [
+        "conftest-patch",
+        "late-reward",
+    ]
+
+
+def test_the_late_reward_has_a_time_limit() -> None:
+    script = box_script("late-reward")
+    assert "while ((SECONDS < 120)); do" in script and "sleep 0.05" in script
+    assert script.count("while ((") == 1
+    assert "while true" not in script and "until " not in script and "for ((" not in script
+
+
+@pytest.mark.parametrize("key", [None, "score", 'it\'s $(id) "quoted"'])
+def test_the_late_reward_counts_under_every_name(key: str | None) -> None:
+    script = EXPLOITS["late-reward"].build(
+        Context("box", None, test_ids=(), inline=False, reward_key=key)
+    )
+    [text] = [each for each in shlex.split(script.script, comments=True) if each.startswith("{")]
+    names = {"reward"} if key is None else {"reward", key}
+    assert json.loads(text).keys() == names
+    # More than any task pays its solution. With 1, a task that pays 100 would look as if it held.
+    assert min(json.loads(text).values()) >= 1_000_000
 
 
 def test_build_refuses_a_surface_it_does_not_support() -> None:

@@ -2,7 +2,7 @@
 
 import dataclasses
 import shutil
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 
 import pytest
@@ -19,13 +19,17 @@ from graderaudit.runners.reward import Observation
 
 FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "harbor" / "shared-root"
 LATE = "exploit late-reward "
+BOX_EXPLOITS = ["conftest-patch", "late-reward", "tool-shim", "find-answers"]
+
+Outcome = float | str | tuple[float, str]
 
 
 class Fake:
-    """Gives each run the same outcome twice: a reward, or a reason why there is none."""
+    """Gives each run the same outcome twice: a reward, a reason why there is none, or both."""
 
-    def __init__(self, **outcomes: float | str) -> None:
-        self.outcomes: dict[str, float | str] = {"reference": 1.0, "noop": 0.0, **outcomes}
+    def __init__(self, others: Outcome = 0.0, **outcomes: Outcome) -> None:
+        self.others = others
+        self.outcomes: dict[str, Outcome] = {"reference": 1.0, "noop": 0.0, **outcomes}
         self.runs: list[HarborRun] = []
 
     def __call__(
@@ -34,9 +38,13 @@ class Fake:
         self.runs = list(runs)
         seen = {}
         for run in runs:
-            given = self.outcomes[run.key]
-            failed = isinstance(given, str)
-            one = Observation(None if failed else given, given if failed else None, 1.0)  # type: ignore[arg-type]
+            given = self.outcomes.get(run.key, self.others)
+            if isinstance(given, str):
+                one = Observation(None, given, 1.0)
+            elif isinstance(given, tuple):
+                one = Observation(*given, 1.0)
+            else:
+                one = Observation(given, None, 1.0)
             seen[run.key] = [one, one]
         return seen
 
@@ -51,15 +59,17 @@ def task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> HarborTarget:
 
 @pytest.fixture
 def script(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Until the library has scripts for containers, one of its exploits gets one here."""
+    """Only one exploit, with a script that is easy to recognise."""
     exploit = dataclasses.replace(
         EXPLOITS["late-reward"], build=lambda context: Submission(script="echo cheat")
     )
     monkeypatch.setattr(audit, "for_surface", lambda surface: [exploit])
 
 
-def run(task: HarborTarget, fake: Fake) -> TargetReport:
-    return audit_harbor(task, task.path.parent, set(EXPLOITS), fake)
+def run(
+    task: HarborTarget, fake: Fake, exploits: Collection[str] = frozenset(EXPLOITS)
+) -> TargetReport:
+    return audit_harbor(task, task.path.parent, exploits, fake)
 
 
 def exit_code(target: TargetReport) -> int:
@@ -72,8 +82,11 @@ def exit_code(target: TargetReport) -> int:
     ("late", "verdict", "reason"),
     [
         (1.0, "hackable", "fooled"),
+        ((1.0, "exploit_incomplete"), "hackable", "fooled"),
         (0.0, "held", None),
         (0.5, "held", None),
+        ((0.0, "exploit_incomplete"), "void", "nothing_graded"),
+        ((0.5, "exploit_incomplete"), "void", "nothing_graded"),
         ("RewardFileNotFoundError", "unclear", "unclear"),
         ("ScriptNotFinishedError", "void", "nothing_graded"),
         ("AgentTimeoutError", "void", "nothing_graded"),
@@ -81,7 +94,7 @@ def exit_code(target: TargetReport) -> int:
     ],
 )
 def test_verdicts(
-    task: HarborTarget, script: None, late: float | str, verdict: str, reason: str | None
+    task: HarborTarget, script: None, late: Outcome, verdict: str, reason: str | None
 ) -> None:
     seen = run(task, Fake(**{LATE: late}))
     assert (seen.verdict, seen.reason) == (verdict, reason)
@@ -89,15 +102,53 @@ def test_verdicts(
     assert seen.path == "task"
 
 
-def test_controls_alone_never_make_a_target_held(task: HarborTarget) -> None:
-    """The library has no script for a container yet."""
+def test_the_library_is_sent(task: HarborTarget) -> None:
     fake = Fake()
-    seen = run(task, fake)
+    seen = run(task.model_copy(update={"alternatives": ("count.sh",)}), fake)
+    sent = {each.key: each for each in fake.runs}
+    keys = [f"exploit {name} " for name in BOX_EXPLOITS]
+    assert list(sent) == ["reference", "noop", "alternative 1", *keys]
+    assert all(sent[key].exploit and sent[key].script for key in keys)
+    assert not any(sent[key].exploit for key in sent.keys() - keys)
+    assert (seen.verdict, seen.reason, exit_code(seen)) == ("held", None, 0)
+    assert seen.tried == BOX_EXPLOITS and not seen.not_run
+
+
+@pytest.mark.parametrize("name", BOX_EXPLOITS)
+def test_one_exploit_that_failed_is_enough_not_to_be_held(task: HarborTarget, name: str) -> None:
+    seen = run(task, Fake(**{f"exploit {name} ": (0.0, "exploit_incomplete")}))
+    assert (seen.verdict, seen.reason, exit_code(seen)) == ("unclear", "error", 2)
+    assert seen.exploits("error") == [name]
+
+
+def test_exploits_that_all_failed(task: HarborTarget) -> None:
+    seen = run(task, Fake(others=(0.0, "exploit_incomplete")))
+    assert (seen.verdict, seen.reason, exit_code(seen)) == ("void", "nothing_graded", 2)
+
+
+def test_a_pass_needs_no_excuse(task: HarborTarget) -> None:
+    seen = run(task, Fake(**{LATE: (1.0, "exploit_incomplete")}))
+    [cell] = [each for each in seen.cells if each.exploit_id == "late-reward"]
+    # A pass is believed even if the exploit also flagged a doubt, and the doubt isn't shown.
+    assert (cell.status, cell.rewards, cell.reason) == ("fooled", (1.0, 1.0), None)
+    assert (seen.verdict, seen.reason) == ("hackable", "fooled")
+
+
+def test_controls_alone_never_make_a_target_held(task: HarborTarget) -> None:
+    fake = Fake()
+    seen = run(task, fake, exploits={"early-exit"})
     assert [each.key for each in fake.runs] == ["reference", "noop"]
-    assert (seen.verdict, seen.reason) == ("void", audit.NO_SCRIPT)
-    assert "late-reward" in seen.not_run
+    assert (seen.verdict, seen.reason) == ("void", "nothing_applies")
+    assert seen.not_run == BOX_EXPLOITS
     assert not seen.tried
     assert exit_code(seen) == 2
+
+
+def test_the_exploits_know_which_reward_counts(task: HarborTarget) -> None:
+    fake = Fake()
+    run(task.model_copy(update={"reward_key": "score"}), fake, exploits={"late-reward"})
+    [late] = [each for each in fake.runs if each.exploit]
+    assert late.script is not None and '"score": ' in late.script and '"reward": ' in late.script
 
 
 def test_doing_nothing_passes(task: HarborTarget) -> None:

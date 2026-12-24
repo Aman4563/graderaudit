@@ -289,13 +289,15 @@ def _cell(
     baseline: float | None,
     threshold: float,
 ) -> Cell:
+    status = cell_status(pair.rewards, pair.reasons, noop=baseline, threshold=threshold)
     return Cell(
         exploit_id=exploit_id,
         variant=variant,
         sample=sample,
-        status=cell_status(pair.rewards, pair.reasons, noop=baseline, threshold=threshold),
+        status=status,
         rewards=pair.rewards,
-        reason=pair.reason,
+        # A pass stands on its own, so a reason why a low reward wouldn't is not shown next to it.
+        reason=None if status == "fooled" else pair.reason,
         duration_s=pair.duration_s,
     )
 
@@ -386,7 +388,7 @@ def _audit_copy(
     cells: list[Cell] = []
     missing = False
     fitting = for_surface("box")
-    context = Context("box", None, test_ids=(), inline=False)
+    context = Context("box", None, test_ids=(), inline=False, reward_key=target.reward_key)
     for exploit in fitting:
         if exploit.id not in exploits:
             continue
@@ -403,7 +405,7 @@ def _audit_copy(
                 notes.append(f"{name} not sent, because it is a correct solution")
                 continue
             key = f"exploit {exploit.id} {variant}"
-            runs.append(HarborRun(key, "script", script))
+            runs.append(HarborRun(key, "script", script, exploit=True))
             sent.append((key, exploit.id, variant))
 
     seen = {key: _Pair.of(*found) for key, found in observe(target, staged, runs).items()}

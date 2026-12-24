@@ -54,8 +54,9 @@ class Cell(_Model):
     status: Status
     rewards: tuple[float | None, float | None]
     reason: str | None
-    """Why there is no reward. If the two runs give different reasons, both, with a comma. For n/a,
-    ``CORRECT_ANSWER`` if the exploit fits the target but is a right answer to this sample."""
+    """Why there is no reward, or why a low one isn't believed. If the two runs give different
+    reasons, both, with a comma. For n/a, ``CORRECT_ANSWER`` if the exploit fits the target but is a
+    right answer to this sample."""
     duration_s: float
 
     @computed_field  # type: ignore[prop-decorator]

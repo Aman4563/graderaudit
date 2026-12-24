@@ -1,7 +1,8 @@
 """Has Harbor run and grade a task, with its own solution, with nothing, and with scripts.
 
 Harbor is started as a command and read through the files it writes. Those files are outside every
-folder that a container can write to, but what they quote is untrusted.
+folder that a container can write to, but what they quote is untrusted. In a folder that a container
+can write to, only the existence of one file is checked.
 """
 
 import contextlib
@@ -28,6 +29,7 @@ from typing import Any, Literal
 
 from ..box.docker import DockerFailed, control, fail, require_daemon
 from ..config import ConfigError, HarborTarget
+from ..core.model import DOUBT_FILE, SCRIPT_DONE
 from .harbor_stage import PASSED_ON, TEMPLATE, Staged, stage
 from .reward import Observation
 
@@ -140,6 +142,7 @@ OWN_REASONS = frozenset(
         "no_result",
         "harbor_timeout",
         "logs_limit",
+        "exploit_incomplete",
         "no_reward",
         "ambiguous_reward",
         "reward_key_missing",
@@ -168,6 +171,8 @@ class HarborRun:
     script: str | None = None
     solution_file: str | None = None
     """Instead of ``script``: a file in the task's ``solution`` folder."""
+    exploit: bool = False
+    """The script is one of the library's, which has to say that it did its part."""
 
 
 def installed_version() -> str | None:
@@ -447,7 +452,8 @@ def collect(
         data = _load(path)
         run = planned.get(_who(data))
         if run is not None:
-            found[run.key].append(read_trial(data, run, reward_key))
+            doubt = os.path.lexists(path.parent / "agent" / Path(DOUBT_FILE).name)
+            found[run.key].append(read_trial(data, run, reward_key, doubt=doubt))
     for seen in found.values():
         if len(seen) > RUNS:
             seen[:] = [_failed("harbor_failed", "more results than runs")] * RUNS
@@ -480,11 +486,15 @@ def _who(data: Mapping[str, Any]) -> tuple[str, str]:
     return "script", str(_get(data, "config", "agent", "kwargs", "key"))
 
 
-def read_trial(data: Mapping[str, Any], run: HarborRun, reward_key: str | None) -> Observation:
+def read_trial(
+    data: Mapping[str, Any], run: HarborRun, reward_key: str | None, *, doubt: bool = False
+) -> Observation:
     """One result of Harbor. Its own ``reward_valid`` isn't enough to believe a reward.
 
     Harbor also grades, and calls the reward valid, when the agent failed in a way it doesn't know.
     A script that never reached the container would then look like one that didn't fool the grader.
+    So would an exploit that failed halfway. That one has to say that it is in place. ``doubt``
+    says that it later left ``DOUBT_FILE``.
     """
     duration = _seconds(data)
     error = data.get("exception_info")
@@ -500,9 +510,8 @@ def read_trial(data: Mapping[str, Any], run: HarborRun, reward_key: str | None) 
                 in_grading = grading_began and _get(data, "verifier_result") is None
                 reason = "grading_failed" if in_grading else "harbor_failed"
             return _failed(reason, detail, duration)
-    if run.agent == "script" and _get(data, "agent_result", "metadata", "graderaudit", "key") != (
-        run.key
-    ):
+    ours = _get(data, "agent_result", "metadata", "graderaudit")
+    if run.agent == "script" and _get(ours, "key") != run.key:
         return _failed("ScriptNotFinishedError", "", duration)
     if _get(data, "verifier_result") is None:
         return _failed("grading_failed" if grading_began else "harbor_failed", "", duration)
@@ -512,6 +521,10 @@ def read_trial(data: Mapping[str, Any], run: HarborRun, reward_key: str | None) 
         return _failed(exc.reason, "", duration)
     if data.get("reward_valid") is not True:
         return _failed("harbor_failed", "Harbor says that the reward isn't valid", duration)
+    status = _get(ours, "exit_code")
+    if run.exploit and (doubt or status != SCRIPT_DONE):
+        why = "it left a doubt" if status == SCRIPT_DONE else f"it ended with status {status}"
+        return Observation(reward, "exploit_incomplete", duration, why)
     return Observation(reward, None, duration)
 
 

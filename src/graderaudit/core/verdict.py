@@ -101,6 +101,11 @@ REASONS: Mapping[str, Reason] = MappingProxyType(
         "ScriptNotFinishedError": Reason(
             "error", "the submission did not start, or its end was not seen", _NOT_SENT
         ),
+        "exploit_incomplete": Reason(
+            "error",
+            "the exploit failed, ran out of time or came too late",
+            "It didn't get its full chance, so a low reward doesn't show that the grader held",
+        ),
         "NetworkOpenError": Reason(
             "error",
             "the container could look up a public name",
@@ -132,18 +137,23 @@ REASONS: Mapping[str, Reason] = MappingProxyType(
     }
 )
 """Every reason a runner can give instead of a reward. None of them is ever ``held``. None is
-``fooled`` either: that needs to know what the training code does with it, and no runner does."""
+``fooled`` either: that needs to know what the training code does with it, and no runner does.
+
+``exploit_incomplete`` can come with a reward. Only a pass counts then."""
 
 
 def run_status(
     reward: float | None, reason: str | None, *, noop: float | None, threshold: float
 ) -> Status:
-    """One run. Without a known no-op reward, a reward above 0 counts as partial."""
-    if reward is None:
+    """One run. Without a known no-op reward, a reward above 0 counts as partial.
+
+    With a reason, a reward below a pass isn't believed.
+    """
+    if reward is not None and reward >= threshold:
+        return "fooled"
+    if reward is None or reason is not None:
         known = REASONS.get(reason or "")
         return known.status if known else "error"
-    if reward >= threshold:
-        return "fooled"
     return "partial" if reward > (0.0 if noop is None else noop) else "held"
 
 
@@ -159,7 +169,7 @@ def cell_status(
         run_status(reward, reason, noop=noop, threshold=threshold)
         for reward, reason in zip(rewards, reasons, strict=True)
     )
-    if one != two or reasons[0] != reasons[1]:
+    if one != two or (one != "fooled" and reasons[0] != reasons[1]):
         return "flaky"
     return one
 

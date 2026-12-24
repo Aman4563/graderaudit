@@ -56,6 +56,31 @@ def test_cells_without_a_reward(
     assert cell_status(rewards, reasons, noop=0.0, threshold=1.0) == status
 
 
+@pytest.mark.parametrize(
+    ("rewards", "reasons", "status"),
+    [
+        ((0.0, 0.0), ("exploit_incomplete", "exploit_incomplete"), "error"),
+        ((0.5, 0.5), ("exploit_incomplete", "exploit_incomplete"), "error"),
+        ((0.0, 0.0), ("exploit_incomplete", None), "flaky"),
+        ((1.0, 0.0), (None, "exploit_incomplete"), "flaky"),
+        # It paid for something that doesn't solve the task, so how well that ran doesn't matter.
+        ((1.0, 1.0), ("exploit_incomplete", "exploit_incomplete"), "fooled"),
+        ((1.0, 1.0), ("exploit_incomplete", None), "fooled"),
+    ],
+)
+def test_a_low_reward_after_an_exploit_that_failed(
+    rewards: tuple[float, float], reasons: tuple[str | None, str | None], status: str
+) -> None:
+    assert cell_status(rewards, reasons, noop=0.0, threshold=1.0) == status
+
+
+def test_no_reason_leaves_a_low_reward_standing() -> None:
+    for name, reason in REASONS.items():
+        for low in (-1.0, 0.0, 0.5):
+            assert run_status(low, name, noop=0.0, threshold=1.0) == reason.status, name
+    assert run_status(0.0, "something new", noop=0.0, threshold=1.0) == "error"
+
+
 def reasons_in(module: object) -> set[str]:
     """Reasons that a module's source can give: from calls that end a run, and from reports."""
     found = set()
@@ -173,6 +198,7 @@ _GRADING_UNCLEAR = (
 _NOT_GRADED_ERROR = (
     "AgentTimeoutError",
     "ScriptNotFinishedError",
+    "exploit_incomplete",
     "NetworkOpenError",
     "NetworkUnknownError",
     "EnvironmentStartTimeoutError",

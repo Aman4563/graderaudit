@@ -317,10 +317,10 @@ def test_a_harbor_task(folder: Path, with_harbor: None, monkeypatch: pytest.Monk
         progress(1)
         assert not (staged.dir / "task.toml").is_relative_to(target.path)
         failed = Observation(None, "harbor_failed", 1.0, "OddError\nSECRET \x1b[31m")
-        return {
-            "reference": [Observation(1.0, None, 1.0)] * 2,
-            "noop": [failed, failed],
-        }
+        # Every run but the reference fails the same way, so no exploit is graded.
+        seen = {run.key: [failed, failed] for run in runs}
+        seen["reference"] = [Observation(1.0, None, 1.0)] * 2
+        return seen
 
     monkeypatch.setattr(cli, "installed_version", lambda: "0.31.0")
     monkeypatch.setattr(cli, "describe_environment", lambda harbor: {"harbor": harbor})

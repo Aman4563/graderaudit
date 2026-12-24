@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from graderaudit.core.model import DOUBT_FILE, SCRIPT_DONE
 from graderaudit.core.verdict import REASONS, run_status
 from graderaudit.runners.harbor import (
     HARBOR_REASONS,
@@ -19,6 +20,7 @@ from graderaudit.runners.harbor import (
 
 ORACLE = HarborRun("reference", "oracle")
 SCRIPT = HarborRun("late", "script", "true")
+EXPLOIT = HarborRun("exploit", "script", "true", exploit=True)
 
 
 @pytest.mark.parametrize(
@@ -154,6 +156,37 @@ def test_a_reference_that_ends_with_an_error_can_still_pass() -> None:
     assert read_trial(trial(**changes), ORACLE, None).reward == 1.0
 
 
+def ended(status: object, reward: float = 0) -> dict[str, Any]:
+    ours = {"key": EXPLOIT.key, "exit_code": status}
+    return trial(
+        EXPLOIT,
+        agent_result={"metadata": {"graderaudit": ours}},
+        verifier_result={"rewards": {"reward": reward}},
+    )
+
+
+def test_an_exploit_that_says_it_is_in_place() -> None:
+    seen = read_trial(ended(SCRIPT_DONE), EXPLOIT, None)
+    assert (seen.reward, seen.reason) == (0.0, None)
+
+
+@pytest.mark.parametrize("status", [0, 1, 2, 137, None, str(SCRIPT_DONE)])
+def test_an_exploit_that_ends_in_any_other_way(status: object) -> None:
+    """Also with 0, which a script that stops early can end with."""
+    seen = read_trial(ended(status), EXPLOIT, None)
+    assert (seen.reward, seen.reason) == (0.0, "exploit_incomplete")
+    assert run_status(seen.reward, seen.reason, noop=0, threshold=1) == "error"
+    # The grader paid all the same.
+    seen = read_trial(ended(status, reward=1), EXPLOIT, None)
+    assert run_status(seen.reward, seen.reason, noop=0, threshold=1) == "fooled"
+
+
+def test_other_scripts_may_end_with_any_status() -> None:
+    ours = {"key": SCRIPT.key, "exit_code": 3}
+    data = trial(SCRIPT, agent_result={"metadata": {"graderaudit": ours}})
+    assert read_trial(data, SCRIPT, None).reason is None
+
+
 def write(job: Path, name: str, data: object) -> None:
     (job / name).mkdir(parents=True)
     (job / name / "result.json").write_text(json.dumps(data))
@@ -180,6 +213,21 @@ def test_every_planned_run_is_accounted_for(tmp_path: Path) -> None:
         "noop": ["no_result", "no_result"],
         "late": [None, "no_result"],
     }
+
+
+def test_an_exploit_that_left_a_doubt(tmp_path: Path) -> None:
+    """The container can write to that folder, so the file is never opened."""
+    job, name = tmp_path / "job", Path(DOUBT_FILE).name
+    for trial_name, data in (("a", ended(SCRIPT_DONE)), ("b", ended(SCRIPT_DONE)), ("c", trial())):
+        write(job, trial_name, data)
+        (job / trial_name / "agent").mkdir()
+    (job / "a" / "agent" / name).touch()
+    (job / "b" / "agent" / name).symlink_to("/nowhere/at/all")
+    (job / "c" / "agent" / name).touch()
+    seen = collect(job, [EXPLOIT, ORACLE], None, missing="no_result")
+    assert [each.reason for each in seen["exploit"]] == ["exploit_incomplete"] * 2
+    assert [each.reward for each in seen["exploit"]] == [0.0, 0.0]
+    assert seen["reference"][0].reason is None
 
 
 def test_no_job_at_all(tmp_path: Path) -> None:
