@@ -8,6 +8,8 @@ graderaudit run                        # reads graderaudit.toml, writes graderau
 graderaudit run --config path/to/graderaudit.toml --out path/to/folder
 graderaudit run --target my-grader --exploit early-exit   # each can be repeated
 graderaudit run --format md,junit      # json, md and junit are all written by default
+graderaudit run --format sarif --repo-root .              # for GitHub code scanning
+graderaudit run --baseline graderaudit-baseline.json      # fail only on a new finding
 ```
 
 ## Configuration
@@ -35,8 +37,19 @@ Paths are relative to the file. Each line of the samples file is one task:
 other arguments of the reward function. A `function` target also needs `entry_point`, the name of
 the function to write.
 
-[How the container works](reward-runner.md) has more on what goes in. `[[ignore]]` entries are read,
-but not applied.
+[How the container works](reward-runner.md) has more on what goes in.
+
+```toml
+# [[ignore]]
+# target = "exact-answer"          # a known weakness you've decided to live with
+# exploit = "format-stuffing"
+# reason = "handled downstream"    # written for whoever reads the configuration later
+```
+
+An `[[ignore]]` entry keeps a finding from being counted as new, so it doesn't fail the run. The
+grader is still shown as hackable in every report: the weakness is not hidden, only accepted. The
+entry and its `reason` live in your configuration, written for whoever reads it later; they are not
+copied into the reports. Its `target` and `exploit` must both be ones that exist.
 
 ### Harbor tasks
 
@@ -201,10 +214,38 @@ to 100%. The interval treats the graders as a random sample, which yours may not
 | 1 | At least one grader is hackable |
 | 2 | Otherwise: something is void, flaky, an error or could not be told, or the command failed or crashed |
 
+A baseline or an `[[ignore]]` can turn a 1 into a 0, when every finding is accepted. It never turns
+a 2 into a 0: a void or errored grader still ends the run with 2, so an accepted finding can't hide
+one. The `exit_code` inside `report.json` is the audit's own verdict, before the baseline, so it can
+read 1 while the command exits 0.
+
+## Baseline and code scanning
+
+`--format sarif` writes `report.sarif`, a [SARIF 2.1.0](https://sarifweb.azurewebsites.net/) file that
+GitHub code scanning reads. Each fooled grader, and each no-op answer that passed, becomes one result
+on the line a reviewer should look at. `--repo-root` is the folder those lines are shown relative to;
+it must contain the configuration file. A grader outside it is placed on the configuration file
+instead, so no finding is lost.
+
+A **baseline** is a list of findings you've looked at and accepted:
+
+```sh
+graderaudit run --format json                                   # produces report.json
+graderaudit baseline write --report graderaudit-report/report.json  # writes graderaudit-baseline.json
+graderaudit run --baseline graderaudit-baseline.json            # now fails only on a new finding
+```
+
+`--fail-on new` (the default) fails the run on a finding that isn't in the baseline; `--fail-on any`
+fails on any finding at all. `baseline write` reads a report you've reviewed rather than running the
+audit again, so the baseline holds exactly those findings. Pass `--baseline` to it as well to merge:
+it keeps accepted entries for graders this run didn't reach, and drops ones that no longer occur. The
+reports themselves are never filtered by the baseline, so GitHub still sees every finding.
+
 ## The files
 
 - `report.md`, `report.json` and `junit.xml`. In JUnit, fooled is a failure. Could not tell, flaky,
   error and void are errors, so that they don't look like passes. Not applicable is skipped.
+- `report.sarif` with `--format sarif`, for GitHub code scanning. See above.
 - `--out` must be a new or empty folder, or one that an earlier run wrote. Any other is refused, and
   nothing in it is changed. Other files that you put into a report folder stay.
 - A run removes the earlier report as soon as it starts, also if it then stops because of a mistake

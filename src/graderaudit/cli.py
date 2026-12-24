@@ -1,5 +1,6 @@
 """Command line entry point."""
 
+import json
 import logging
 import re
 import shutil
@@ -13,16 +14,26 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import typer
+from pydantic import ValidationError
 from typer.core import TyperGroup
 from typer.exceptions import TyperException
 
 from graderaudit import __version__
 from graderaudit.audit import describe_environment, planned_runs, run_audit, select
+from graderaudit.baseline import (
+    Baseline,
+    dump_baseline,
+    load_baseline,
+    merged_accepted,
+    new_findings,
+    review,
+)
 from graderaudit.box.docker import DockerError, cleanup
 from graderaudit.box.images import image_for
 from graderaudit.config import (
     ConfigError,
     HarborTarget,
+    Ignore,
     RewardTarget,
     Sample,
     load_config,
@@ -30,9 +41,11 @@ from graderaudit.config import (
 )
 from graderaudit.output import NAMES, OutputError, ReportFolder
 from graderaudit.render import explain, to_json, to_junit, to_markdown, to_terminal
+from graderaudit.report import AuditReport
 from graderaudit.runners.harbor import RUNS, HarborRun, installed_version, observe_harbor
 from graderaudit.runners.harbor_stage import Staged
 from graderaudit.runners.reward import Observation, observe
+from graderaudit.sarif import findings, to_sarif
 from graderaudit.text import isolated, visible
 
 # The runner logs what a grader raised. Without a handler, Python would print that as it is.
@@ -182,6 +195,44 @@ def _formats(value: str) -> list[str]:
     return names
 
 
+def _inside(repo_root: Path, path: Path) -> bool:
+    """Whether ``path`` is the repository root or below it."""
+    import os
+
+    return ".." not in Path(os.path.relpath(path, repo_root)).parts
+
+
+def _open_baseline(path: Path | None) -> Baseline | None:
+    """Load the baseline; a missing file or bad contents becomes a clear configuration error."""
+    if path is None:
+        return None
+    try:
+        return load_baseline(path)
+    except OSError as error:
+        raise ConfigError(
+            f"--baseline: can't read {visible(str(path))}. Make one with graderaudit baseline write"
+        ) from error
+    except ValidationError as error:
+        raise ConfigError(
+            f"--baseline: {visible(str(path))} is not a baseline file: {error}"
+        ) from error
+
+
+def _unsettled(report: AuditReport) -> bool:
+    """Whether anything other than a finding left the audit without a clear answer (exit status 2).
+
+    This is the exit code's reason for a 2, kept apart from its 1 for a finding, so that a baseline
+    can clear the finding without hiding a void or errored grader.
+    """
+    if report.count("void") or report.count("unclear") or not report.targets:
+        return True
+    return any(
+        cell.status in ("error", "flaky", "unclear")
+        for target in report.targets
+        for cell in target.cells
+    )
+
+
 @app.command()
 def run(
     ctx: typer.Context,
@@ -200,6 +251,20 @@ def run(
     formats: Annotated[
         str, typer.Option("--format", help="Which files to write, with commas between them.")
     ] = "json,md,junit",
+    baseline: Annotated[
+        Path | None,
+        typer.Option(help="A baseline file of accepted findings. A new finding still fails."),
+    ] = None,
+    fail_on: Annotated[
+        str,
+        typer.Option(
+            "--fail-on", help="Fail (status 1) on 'new' findings only, or on 'any' finding."
+        ),
+    ] = "new",
+    repo_root: Annotated[
+        Path,
+        typer.Option(help="The repository root. SARIF locations are shown relative to it."),
+    ] = Path("."),
     verbose: Annotated[
         bool,
         typer.Option(
@@ -210,15 +275,25 @@ def run(
 ) -> None:
     """Run the exploits against your graders, in containers without a network.
 
-    Exit status: 1 if a grader was fooled, 2 if anything has no clear result or went wrong, 0 if
-    every exploit that ran was held or got partial reward.
+    Exit status: 1 if a grader was fooled (or, with --baseline, fooled by something new), 2 if
+    anything has no clear result or went wrong, 0 if every exploit that ran was held or got
+    partial reward. A baseline or an ignore changes only the status, never the reports.
     """
     ctx.meta[VERBOSE] = verbose  # shared with the group, which reports a crash
     folder = ReportFolder(out)
     # Before anything that can fail or be stopped, so that no earlier report looks like this one.
     folder.clear()
     names = _formats(formats)
+    if fail_on not in ("new", "any"):
+        raise ConfigError(f"--fail-on: choose 'new' or 'any', not {fail_on!r}")
+    accepted = _open_baseline(baseline)
     settings = load_config(config)
+    if "sarif" in names and not _inside(repo_root, config.absolute().parent):
+        raise ConfigError(
+            f"--repo-root {visible(str(repo_root))} does not contain the configuration file, so"
+            " SARIF findings can't be placed in the repository. Pass a --repo-root above your"
+            " targets"
+        )
     chosen, exploits = select(settings, target or (), exploit or ())
     rewards = [each for each in chosen if isinstance(each, RewardTarget)]
     totals = {each.id: planned_runs(each, load_samples(each), exploits) for each in rewards}
@@ -281,7 +356,75 @@ def run(
             cleanup(run_id)
         screen.clear()
     renderers = {"json": to_json, "md": to_markdown, "junit": to_junit}
-    folder.write({NAMES[name]: renderers[name](report) for name in names})
+    files = {NAMES[name]: renderers[name](report) for name in names if name != "sarif"}
+    if "sarif" in names:
+        sarif = to_sarif(report, settings, config.absolute(), repo_root.absolute())
+        files[NAMES["sarif"]] = json.dumps(sarif, indent=2, ensure_ascii=False) + "\n"
+    folder.write(files)
     typer.echo(to_terminal(report))
+    _report_gate(report, accepted, settings.ignore)
     typer.echo(f"Report: {visible(str(out), limit=None)}")
-    raise typer.Exit(report.exit_code)
+    raise typer.Exit(_status(report, accepted, settings.ignore, fail_on))
+
+
+def _status(
+    report: AuditReport, baseline: Baseline | None, ignores: Sequence[Ignore], fail_on: str
+) -> int:
+    """1 for a finding that should fail, else 2 for anything unsettled, else 0."""
+    failing = findings(report) if fail_on == "any" else new_findings(report, baseline, ignores)
+    if failing:
+        return 1
+    return 2 if _unsettled(report) else 0
+
+
+def _report_gate(report: AuditReport, baseline: Baseline | None, ignores: Sequence[Ignore]) -> None:
+    """One line on how the baseline and ignores changed the count, when either is in play."""
+    everything = findings(report)
+    if not everything and baseline is None:
+        return
+    held_back = len(everything) - len(new_findings(report, baseline, ignores))
+    parts = [f"{len(everything)} finding(s)", f"{held_back} accepted or ignored"]
+    if baseline is not None:
+        seen = review(report, baseline)
+        parts.append(f"{len(seen.resolved)} resolved")
+        parts.append(f"{len(seen.not_checked)} not checked this run")
+    typer.echo("Gate: " + ", ".join(parts) + ".")
+
+
+baseline_app = typer.Typer(cls=Commands, add_completion=False, help="Work with baseline files.")
+app.add_typer(baseline_app, name="baseline")
+
+
+@baseline_app.command("write")
+def baseline_write(
+    report: Annotated[
+        Path, typer.Option(help="A report.json from an earlier run, whose findings to accept.")
+    ] = Path("graderaudit-report/report.json"),
+    out: Annotated[Path, typer.Option(help="Where to write the baseline.")] = Path(
+        "graderaudit-baseline.json"
+    ),
+    baseline: Annotated[
+        Path | None,
+        typer.Option(
+            help="An existing baseline to merge with: kept entries this run didn't check."
+        ),
+    ] = None,
+) -> None:
+    """Accept the findings in a report as a baseline, so later runs fail only on new ones.
+
+    It reads a report you have already looked at, rather than running the audit again, so the
+    baseline holds the findings you reviewed. Merging keeps accepted entries for graders this run
+    didn't reach, and drops ones that are now resolved.
+    """
+    try:
+        audited = AuditReport.model_validate_json(report.read_text(encoding="utf-8"))
+    except OSError as error:
+        raise ConfigError(f"--report: can't read {visible(str(report))}") from error
+    except ValidationError as error:
+        raise ConfigError(f"--report: {visible(str(report))} is not a report: {error}") from error
+    merged = Baseline(accepted=merged_accepted(audited, _open_baseline(baseline)))
+    try:
+        out.write_text(dump_baseline(merged), encoding="utf-8")
+    except OSError as error:
+        raise OutputError(f"can't write {visible(str(out))}: {error}") from error
+    typer.echo(f"Wrote {len(merged.accepted)} accepted finding(s) to {visible(str(out))}.")

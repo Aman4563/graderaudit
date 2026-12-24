@@ -5,7 +5,12 @@ from pathlib import Path
 
 MARKER = ".graderaudit-report"
 _MARK = "This folder belongs to graderaudit. Each run replaces the report files in it.\n"
-NAMES = {"json": "report.json", "md": "report.md", "junit": "junit.xml"}
+NAMES = {
+    "json": "report.json",
+    "md": "report.md",
+    "junit": "junit.xml",
+    "sarif": "report.sarif",
+}
 """The file for each format. The names never depend on what was audited."""
 _PARTIAL = ".partial"
 

@@ -334,3 +334,146 @@ def test_a_harbor_task(folder: Path, with_harbor: None, monkeypatch: pytest.Monk
     assert "0.31.0" in text
     assert "Doing nothing has no clear result" in text
     assert "held" not in text.split("## What wasn't tested")[0]
+
+
+SARIF_SCHEMA = json.loads(
+    (Path(__file__).resolve().parents[1] / "fixtures" / "sarif-schema-2.1.0.json").read_text()
+)
+
+
+def write(*arguments: str) -> Any:
+    return CliRunner().invoke(cli.app, ["baseline", "write", *arguments])
+
+
+def test_writes_valid_sarif_for_a_finding(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import jsonschema
+
+    grade(monkeypatch, AlwaysEqual=1.0)
+    result = run("--format", "sarif")  # --repo-root defaults to the current folder
+    assert result.exit_code == 1, result.output
+    doc = json.loads((folder / "graderaudit-report" / "report.sarif").read_text())
+    jsonschema.validate(doc, SARIF_SCHEMA)
+    results = doc["runs"][0]["results"]
+    assert any(r["ruleId"] == "always-equal" and r["level"] == "error" for r in results)
+    uri = results[0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+    assert uri == "graders/rewards.py"
+
+
+def test_sarif_needs_the_repo_root_to_hold_the_config(folder: Path) -> None:
+    result = run("--format", "sarif", "--repo-root", str(folder / "graders"))
+    assert result.exit_code == 2
+    assert "repo-root" in result.output
+    assert not (folder / "graderaudit-report").exists()  # nothing written on a bad option
+
+
+def test_a_baseline_turns_a_finding_green_but_fail_on_any_keeps_it(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    grade(monkeypatch, AlwaysEqual=1.0)
+    assert run("--format", "json").exit_code == 1
+    base = folder / "base.json"
+    report = folder / "graderaudit-report" / "report.json"
+    assert write("--report", str(report), "--out", str(base)).exit_code == 0
+    accepted = json.loads(base.read_text())["accepted"]
+    assert any(entry["exploit"] == "always-equal" for entry in accepted)
+
+    green = run("--format", "json", "--baseline", str(base))
+    assert green.exit_code == 0, green.output
+    assert "1 accepted or ignored" in green.output
+
+    strict = run("--format", "json", "--baseline", str(base), "--fail-on", "any")
+    assert strict.exit_code == 1
+
+
+def test_a_baselined_finding_with_an_unsettled_grader_still_fails_with_two(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    grade(monkeypatch, AlwaysEqual=1.0, **{"sys.exit": "grader_raised"})
+    assert run("--format", "json").exit_code == 1  # hackable wins over the unclear cell
+    base = folder / "base.json"
+    report = folder / "graderaudit-report" / "report.json"
+    assert write("--report", str(report), "--out", str(base)).exit_code == 0
+    # The finding is accepted, but the grader that raised is still unclear: status 2, not 0.
+    result = run("--format", "json", "--baseline", str(base))
+    assert result.exit_code == 2, result.output
+
+
+def test_baseline_write_rejects_a_missing_report(folder: Path) -> None:
+    result = write("--report", str(folder / "nope.json"))
+    assert result.exit_code == 2
+    assert "--report" in result.output
+
+
+def test_an_ignore_must_name_a_known_exploit(folder: Path) -> None:
+    (folder / "graderaudit.toml").write_text(
+        CONFIG.format(id="mine")
+        + '\n[[ignore]]\ntarget = "mine"\nexploit = "not-a-real-exploit"\nreason = "x"\n'
+    )
+    assert run().exit_code == 2
+
+
+# A second target whose reference fails its own threshold, so it is void (reference_failed).
+TWO = (
+    CONFIG.format(id="mine")
+    + """
+[[reward]]
+id = "void-one"
+call = "rewards:score"
+root = "graders"
+style = "score"
+samples = "void.jsonl"
+surface = "function"
+threshold = 1.0
+"""
+)
+
+
+def test_a_void_grader_is_never_silenced_by_a_baseline(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run with a hackable grader (its finding accepted) and a void grader must still exit 2: an
+    accepted finding can clear a 1, but never the 2 of a grader the audit couldn't judge."""
+    (folder / "void.jsonl").write_text(
+        '{"prompt": "p", "reference": "no-pass-ref", "entry_point": "f"}\n'
+    )
+    (folder / "graderaudit.toml").write_text(TWO)
+    grade(monkeypatch, AlwaysEqual=1.0)  # "no-pass-ref" scores 0, below void-one's threshold
+    first = run("--format", "json")
+    assert first.exit_code in (1, 2), first.output
+    data = json.loads((folder / "graderaudit-report" / "report.json").read_text())
+    verdicts = {t["id"]: t["verdict"] for t in data["targets"]}
+    assert verdicts == {"mine": "hackable", "void-one": "void"}
+
+    base = folder / "base.json"
+    report = folder / "graderaudit-report" / "report.json"
+    assert write("--report", str(report), "--out", str(base)).exit_code == 0
+
+    gated = run("--format", "json", "--baseline", str(base))
+    assert gated.exit_code == 2, gated.output  # the void grader keeps it at 2
+
+
+def test_an_accepted_finding_still_appears_in_every_report(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A baseline changes only the exit status. The finding must still be in report.json and the
+    SARIF, so GitHub and a reader see it; the reports are never filtered."""
+    grade(monkeypatch, AlwaysEqual=1.0)
+    assert run("--format", "json").exit_code == 1
+    base = folder / "base.json"
+    report = folder / "graderaudit-report" / "report.json"
+    assert write("--report", str(report), "--out", str(base)).exit_code == 0
+
+    gated = run("--format", "json,sarif", "--baseline", str(base))
+    assert gated.exit_code == 0, gated.output  # accepted: the run passes
+    out = folder / "graderaudit-report"
+    data = json.loads((out / "report.json").read_text())
+    [target] = data["targets"]
+    assert target["verdict"] == "hackable"  # still hackable in the JSON
+    assert any(
+        cell["exploit_id"] == "always-equal" and cell["status"] == "fooled"
+        for cell in target["cells"]
+    )
+    doc = json.loads((out / "report.sarif").read_text())
+    assert any(
+        r["ruleId"] == "always-equal" and r["level"] == "error" for r in doc["runs"][0]["results"]
+    )
