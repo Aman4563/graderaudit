@@ -76,6 +76,11 @@ REASONS: Mapping[str, Reason] = MappingProxyType(
         "reward_key_missing": Reason(
             "error", "the grader gave no reward with the name in reward_key", _CONTRACT
         ),
+        "reward_changed": Reason(
+            "unclear",
+            "Harbor's result doesn't hold the reward that was read from the grader's file",
+            "No grade is taken unless the two are the same",
+        ),
         "VerifierTimeoutError": Reason(
             "unclear", "Harbor stopped the grading at its time limit", _HARBOR
         ),
@@ -126,7 +131,7 @@ REASONS: Mapping[str, Reason] = MappingProxyType(
         "harbor_timeout": Reason("error", "Harbor didn't end in time and was stopped", _NOT_SENT),
         "logs_limit": Reason(
             "error",
-            "the task's log folders grew too large, so Harbor was stopped",
+            "the task's log folders grew too large or couldn't be listed, so Harbor was stopped",
             "Only this audit has that limit. Without it, the grader may have given any reward",
         ),
     }

@@ -1,16 +1,26 @@
-"""An agent for Harbor that runs one script in the task's container.
+"""What Harbor uses of ours: an agent that runs one script, limited containers, a careful reading.
 
 Harbor imports this module, in its own process on the host. The script itself is only copied: it
-runs in the container and nowhere else.
+runs in the task's container and nowhere else.
 """
 
+import json
 import secrets
 import shlex
+import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from harbor.agents.base import BaseAgent
 from harbor.agents.capabilities import AgentCapabilities
+from harbor.constants import MAIN_SERVICE_NAME
+from harbor.environments.docker.docker import DockerEnvironment
+from harbor.models.task.verifier_mode import resolve_verifier_environment_definition
+from harbor.models.trial.paths import TrialPaths
+from harbor.verifier.verifier import Verifier, VerifierOutputParseError
+
+from .harbor import OddRewardFile, limit_containers, read_rewards, write_read
 
 _FOLDER = "/tmp/graderaudit"  # noqa: S108 - in the container
 _LOG = "/logs/agent/script.txt"
@@ -27,6 +37,61 @@ class NetworkUnknownError(RuntimeError):
 
 class ScriptNotFinishedError(RuntimeError):
     """The script may not have run, or not to its end."""
+
+
+class LimitedDocker(DockerEnvironment):
+    """Harbor's containers, with limits."""
+
+    async def _write_resources_compose_file(self) -> Path:
+        path: Path = await super()._write_resources_compose_file()
+        names = [MAIN_SERVICE_NAME]
+        if self._enable_egress_control:  # then a second container filters the network
+            names.append(self._EGRESS_CONTROL_SERVICE_NAME)
+        limited = limit_containers(json.loads(path.read_text(encoding="utf-8")), names)
+        path.write_text(json.dumps(limited), encoding="utf-8")
+        return path
+
+
+class CheckedVerifier(Verifier):
+    """Harbor's grading. It takes the reward from copies of the files that passed our check.
+
+    So it doesn't matter how a file came to this machine, or what happens to it afterwards.
+    What it takes is also written to ``record``, to compare with the result.
+    """
+
+    trial_paths: TrialPaths
+
+    def __init__(self, *, task: Any, record: str, **settings: Any) -> None:
+        self._record = Path(record)
+        # Harbor tells only a verifier of its own that the grader's image already has the tests.
+        place = resolve_verifier_environment_definition(task.config, task.paths)
+        has_tests = place is not None and place.bundled_tests
+        super().__init__(task=task, skip_tests_upload=has_tests, **settings)
+
+    def _parse_reward_json(self) -> Any:
+        return self._checked(super()._parse_reward_json)
+
+    def _parse_reward_text(self) -> Any:
+        return self._checked(super()._parse_reward_text)
+
+    def _checked(self, parse: Callable[[], Any]) -> Any:
+        theirs = self.trial_paths
+        try:
+            found = read_rewards(theirs.verifier_dir)
+        except OddRewardFile as exc:
+            raise VerifierOutputParseError(str(exc)) from exc
+        with tempfile.TemporaryDirectory() as folder:
+            ours = TrialPaths(trial_dir=Path(folder))
+            ours.verifier_dir.mkdir(parents=True)
+            for name, content in found.items():
+                (ours.verifier_dir / name).write_bytes(content)
+            self.trial_paths = ours
+            try:
+                rewards = parse()
+            finally:
+                self.trial_paths = theirs
+        write_read(self._record, theirs.trial_dir.name, rewards)
+        return rewards
 
 
 class ScriptedAgent(BaseAgent):
