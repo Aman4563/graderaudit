@@ -477,3 +477,93 @@ def test_an_accepted_finding_still_appears_in_every_report(
     assert any(
         r["ruleId"] == "always-equal" and r["level"] == "error" for r in doc["runs"][0]["results"]
     )
+
+
+# --- --changed-since and --rewards-only --------------------------------------------------------
+
+
+def _git(folder: Path, *args: str) -> None:
+    import subprocess
+
+    subprocess.run(
+        ["git", *args],
+        cwd=folder,
+        check=True,
+        capture_output=True,
+        text=True,
+        env={
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_CONFIG_SYSTEM": "/dev/null",
+            "HOME": str(folder),
+        },
+    )
+
+
+def _repo(folder: Path) -> str:
+    """Make `folder` a git repo with one commit, and return the base ref for --changed-since."""
+    _git(folder, "init", "-q")
+    _git(folder, "config", "user.email", "t@example.com")
+    _git(folder, "config", "user.name", "t")
+    _git(folder, "add", "-A")
+    _git(folder, "commit", "-q", "-m", "base")
+    return _git_rev(folder)
+
+
+def _git_rev(folder: Path) -> str:
+    import subprocess
+
+    return subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=folder, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def test_changed_since_audits_only_the_changed_target(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = _repo(folder)
+    (folder / "graders" / "rewards.py").write_text("def score(text): return 0  # changed\n")
+    _git(folder, "add", "-A")
+    _git(folder, "commit", "-q", "-m", "touch grader")
+    result = run("--changed-since", base, "--format", "json")
+    assert result.exit_code == 0, result.output
+    data = json.loads((folder / "graderaudit-report" / "report.json").read_text())
+    assert [t["id"] for t in data["targets"]] == ["mine"]
+
+
+def test_changed_since_with_an_unrelated_change_audits_nothing(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = _repo(folder)
+    (folder / "README.md").write_text("hello\n")
+    _git(folder, "add", "-A")
+    _git(folder, "commit", "-q", "-m", "docs")
+    result = run("--changed-since", base)
+    assert result.exit_code == 0
+    assert "Nothing to audit" in result.output
+    assert not (folder / "graderaudit-report").exists()  # cleared, and no new report written
+
+
+def test_changed_since_fails_clearly_when_git_cannot_diff(folder: Path) -> None:
+    # No git repository here, so the diff can't run: it must exit 2, not say "nothing to audit".
+    result = run("--changed-since", "HEAD~5")
+    assert result.exit_code == 2
+    assert "--changed-since" in result.output
+    assert "fetch-depth" in result.output
+
+
+def test_changed_since_rejects_an_option_like_ref(folder: Path) -> None:
+    result = run("--changed-since", "--all")
+    assert result.exit_code == 2
+    assert "not a valid ref" in result.output
+
+
+def test_rewards_only_skips_harbor_targets(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (folder / "task").mkdir()
+    (folder / "task" / "task.toml").write_text('name = "t"\n')
+    (folder / "graderaudit.toml").write_text(
+        CONFIG.format(id="mine") + '\n[[harbor]]\nid = "a-task"\npath = "task"\n'
+    )
+    result = run("--rewards-only", "--format", "json")
+    assert result.exit_code == 0, result.output
+    data = json.loads((folder / "graderaudit-report" / "report.json").read_text())
+    assert [t["id"] for t in data["targets"]] == ["mine"]  # the harbor task was skipped

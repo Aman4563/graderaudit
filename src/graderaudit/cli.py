@@ -5,6 +5,7 @@ import logging
 import re
 import shutil
 import signal
+import subprocess
 import sys
 import traceback
 import uuid
@@ -30,7 +31,9 @@ from graderaudit.baseline import (
 )
 from graderaudit.box.docker import DockerError, cleanup
 from graderaudit.box.images import image_for
+from graderaudit.changed import changed_targets
 from graderaudit.config import (
+    Config,
     ConfigError,
     HarborTarget,
     Ignore,
@@ -218,6 +221,39 @@ def _open_baseline(path: Path | None) -> Baseline | None:
         ) from error
 
 
+def _changed(config: Config, config_path: Path, ref: str, baseline: Path | None) -> list[str]:
+    """Target ids touched since ``ref``, from ``git diff --name-only REF...HEAD``.
+
+    Git failing (most often a shallow checkout with no merge base) raises, so a broken diff never
+    quietly becomes 'nothing to audit'. The paths come back NUL-separated and with renames off, so
+    an unusual path isn't quoted into a mismatch and a file moved out of a target still counts.
+    """
+    if ref.startswith("-"):
+        raise ConfigError(f"--changed-since: not a valid ref: {ref!r}")
+    try:
+        top = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],  # noqa: S607 - the user's own git
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        diff = subprocess.run(  # noqa: S603
+            ["git", "-C", top, "diff", "--name-only", "-z", "--no-renames", f"{ref}...HEAD"],  # noqa: S607
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError) as error:
+        detail = error.stderr.strip() if isinstance(error, subprocess.CalledProcessError) else error
+        raise ConfigError(
+            f"--changed-since: could not diff against {visible(ref)}: {visible(str(detail))}. In"
+            " CI, check out the full history (actions/checkout with fetch-depth: 0)"
+        ) from error
+    paths = [str(Path(top) / name) for name in diff.split("\0") if name]
+    shared = [config_path, *([baseline] if baseline is not None else [])]
+    return changed_targets(config, paths, shared_paths=shared)
+
+
 def _unsettled(report: AuditReport) -> bool:
     """Whether anything other than a finding left the audit without a clear answer (exit status 2).
 
@@ -265,6 +301,17 @@ def run(
         Path,
         typer.Option(help="The repository root. SARIF locations are shown relative to it."),
     ] = Path("."),
+    changed_since: Annotated[
+        str | None,
+        typer.Option(
+            "--changed-since",
+            help="Audit only targets touched since REF (git diff REF...HEAD). For pull requests.",
+        ),
+    ] = None,
+    rewards_only: Annotated[
+        bool,
+        typer.Option("--rewards-only", help="Audit reward targets only, skipping Harbor tasks."),
+    ] = False,
     verbose: Annotated[
         bool,
         typer.Option(
@@ -294,6 +341,17 @@ def run(
             " SARIF findings can't be placed in the repository. Pass a --repo-root above your"
             " targets"
         )
+    wanted: set[str] | None = set(target) if target else None
+    if rewards_only:
+        only_rewards = {each.id for each in settings.reward}
+        wanted = only_rewards if wanted is None else wanted & only_rewards
+    if changed_since is not None:
+        touched = set(_changed(settings, config, changed_since, baseline))
+        wanted = touched if wanted is None else wanted & touched
+    if wanted is not None and not wanted:
+        typer.echo("Nothing to audit: no selected target changed.")
+        raise typer.Exit(0)
+    target = sorted(wanted) if wanted is not None else target
     chosen, exploits = select(settings, target or (), exploit or ())
     rewards = [each for each in chosen if isinstance(each, RewardTarget)]
     totals = {each.id: planned_runs(each, load_samples(each), exploits) for each in rewards}
