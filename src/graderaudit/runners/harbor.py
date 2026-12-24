@@ -256,11 +256,14 @@ def observe_harbor(
         require_compose(environment(work))
         missing = _run(work, name, limit_s, progress)
     finally:
-        _remove(name)
-        _unlock(work)
-        _drop_hidden(work / "jobs")
-        for folder in ("scripts", _DOCKER, _TEMPORARY):
-            _delete(work / folder)
+        # What is on this machine first. Asking Docker can fail, and must not leave files behind.
+        try:
+            _unlock(work)
+            _drop_hidden(work / "jobs")
+            for folder in ("scripts", _DOCKER, _TEMPORARY):
+                _delete(work / folder)
+        finally:
+            _remove(name)
     said = _end_of(work / "harbor.log")
     seen = collect(
         work / "jobs" / name,

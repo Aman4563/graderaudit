@@ -650,3 +650,30 @@ def test_what_cannot_be_removed_is_named(
     observe_with(tmp_path, monkeypatch, lambda work: (work / "tmp").mkdir())
     assert str(tmp_path / "tmp") in caplog.text
     assert "could not be removed" in caplog.text
+
+
+# --- a Docker that stops answering
+
+
+def test_a_failing_docker_does_not_keep_files_on_this_machine(
+    user: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept: list[Path] = []
+
+    def leave(work: Path) -> None:
+        verifier = work / "jobs/j/trial/verifier"
+        for name in ("repo/HEAD", "repo/config", ".envrc"):
+            script(verifier / name, "")
+        (work / "tmp").mkdir()
+        kept.append(verifier)
+        # From here on, Docker can't list anything.
+        script(tmp_path / "bin/docker", "exit 1")
+
+    with pytest.raises(DockerError):
+        observe_with(tmp_path, monkeypatch, leave)
+    [verifier] = kept
+    assert sorted(str(path.relative_to(verifier)) for path in verifier.rglob("*")) == [
+        "repo",
+        "repo/config",
+    ]
+    assert not [name for name in ("docker", "scripts", "tmp") if (tmp_path / name).exists()]
