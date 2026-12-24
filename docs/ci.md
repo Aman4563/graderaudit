@@ -100,13 +100,15 @@ Pass your own options with `args:`, for example `args: [--baseline, graderaudit-
 
 - A change under a reward target's `root`, to its samples, or inside a Harbor task's folder selects
   that target. So does a change to a symbolic link or submodule that leads there.
-- A change to the configuration, the baseline in use, or any `requirements` file selects every target.
+- A change to the configuration, the baseline in use, any `requirements` file or any `.gitattributes`
+  selects every target. The last can change the files that git checks out.
 - A target is always selected if the history can't show whether it changed: its `root`, samples or
   folder is outside the repository, is not tracked by git, or holds files that aren't (other than
   `__pycache__`). Examples are samples that a data tool downloads, and a checkout inside this one. A
   configuration, baseline or `requirements` file like that selects every target. One gap: if a
   submodule lies deeper inside a `root`, files that the submodule doesn't track are not noticed.
-- An unrelated change selects nothing, and the run exits 0. If git can't compare, it exits 2.
+- An unrelated change selects nothing, and the run exits 0. If git can't compare, or is older than
+  2.38, it exits 2.
 - Only commits count. Edits to tracked files that aren't committed are not noticed.
 
 `--rewards-only` skips Harbor tasks.

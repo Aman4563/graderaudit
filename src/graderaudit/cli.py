@@ -223,6 +223,27 @@ def _open_baseline(path: Path | None) -> Baseline | None:
 _HOOK_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_PREFIX")
 """Git sets these for its hooks. They would win over the folder that git is started in."""
 
+_GIT = (
+    "git",
+    *("-c", "safe.bareRepository=explicit"),
+    *("-c", "core.fsmonitor=false"),
+    *("-c", f"core.hooksPath={os.devnull}"),
+)
+"""Without the first setting, git takes any folder with files like HEAD, config, objects/ and refs/
+for a repository, and runs commands that the config names. A pull request can add such files."""
+
+
+def _git(folder: Path, *arguments: str) -> str:
+    """What git prints. Never start it in another way: a pull request may have filled the folder."""
+    done = subprocess.run(  # noqa: S603 - the user's own git
+        [*_GIT, *arguments],
+        cwd=folder,
+        env={name: value for name, value in os.environ.items() if name not in _HOOK_VARIABLES},
+        capture_output=True,
+        check=True,
+    )
+    return os.fsdecode(done.stdout)
+
 
 def _changed(config: Config, config_path: Path, ref: str, baseline: Path | None) -> list[str]:
     """Target ids touched since ``ref`` in the repository that holds the configuration.
@@ -232,22 +253,14 @@ def _changed(config: Config, config_path: Path, ref: str, baseline: Path | None)
     """
     if not ref.strip() or ref.startswith("-"):
         raise ConfigError(f"--changed-since: not a valid ref: {ref!r}")
-    env = {name: value for name, value in os.environ.items() if name not in _HOOK_VARIABLES}
-
-    def git(folder: Path, *arguments: str) -> str:
-        done = subprocess.run(  # noqa: S603
-            ["git", *arguments],  # noqa: S607 - the user's own git
-            cwd=folder,
-            env=env,
-            capture_output=True,
-            check=True,
-        )
-        return os.fsdecode(done.stdout)
-
+    start = config_path.absolute().parent
     try:
-        shown = git(config_path.absolute().parent, "rev-parse", "--show-toplevel")
-        top = Path(shown.removesuffix("\n"))
-        diff = git(
+        version = re.search(r"(\d+)\.(\d+)", _git(start, "version"))
+        if version is None or (int(version[1]), int(version[2])) < (2, 38):
+            # It would ignore safe.bareRepository without a word.
+            raise ConfigError("--changed-since: this needs git 2.38 or newer")
+        top = Path(_git(start, "rev-parse", "--show-toplevel").removesuffix("\n"))
+        diff = _git(
             top,
             "diff",
             "--name-only",
@@ -255,6 +268,7 @@ def _changed(config: Config, config_path: Path, ref: str, baseline: Path | None)
             "--no-renames",  # or a file that left a target would show only its new place
             "--ignore-submodules=none",  # .gitmodules could hide them
             f"{ref}...HEAD",
+            "--",  # or a file of that name would do, if there is no such ref
         )
     except (OSError, subprocess.CalledProcessError) as error:
         said = error.stderr if isinstance(error, subprocess.CalledProcessError) else str(error)
@@ -270,8 +284,8 @@ def _changed(config: Config, config_path: Path, ref: str, baseline: Path | None)
         # From there, or git leaves out what is in a submodule.
         folder = path if path.is_dir() and not path.is_symlink() else path.parent
         try:
-            known = git(top, *listed, "--recurse-submodules", "--", str(path))
-            others = git(folder, *listed, "--others", "--exclude=__pycache__", "--", str(path))
+            known = _git(top, *listed, "--recurse-submodules", "--", str(path))
+            others = _git(folder, *listed, "--others", "--exclude=__pycache__", "--", str(path))
         except (OSError, subprocess.CalledProcessError):
             return False
         return bool(known) and not others

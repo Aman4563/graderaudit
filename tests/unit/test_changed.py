@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from graderaudit import cli
 from graderaudit.changed import changed_targets
 from graderaudit.cli import _changed
 from graderaudit.config import Config, ConfigError, load_config
@@ -85,6 +86,15 @@ def test_a_change_to_the_baseline_selects_all(tmp_path: Path) -> None:
     baseline = tmp_path / "baseline.json"
     got = changed_targets(config, [str(baseline)], shared_paths=[config_file, baseline])
     assert set(got) == {"alpha", "beta", "task-one"}
+
+
+@pytest.mark.parametrize(
+    "name", [".gitattributes", "graders/alpha/.gitattributes", ".GitAttributes"]
+)
+def test_a_change_to_git_attributes_selects_all(tmp_path: Path, name: str) -> None:
+    """They can change the files that git checks out. On macOS, git finds them in any case."""
+    config, _ = build(tmp_path)
+    assert set(changed_targets(config, at(tmp_path, name))) == {"alpha", "beta", "task-one"}
 
 
 def test_an_unrelated_file_selects_none(tmp_path: Path) -> None:
@@ -378,6 +388,92 @@ def test_a_link_to_itself_is_named(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match=r"link.*itself.*round") as raised:
         touched(repo, base)
     assert "\n" not in str(raised.value)
+
+
+def plant(folder: Path, repo: Path) -> Path:
+    """Add files that git takes for a repository, as a pull request can: none is called .git.
+
+    It has the commits of ``repo``, and all files of the folder in its index. Its config names a
+    command. Returns the file that the command would write.
+    """
+    ran = repo.parent / "ran"
+    names = os.listdir(folder)
+    git(folder, "clone", "-q", "--bare", str(repo), "planted")
+    for each in (folder / "planted").iterdir():
+        each.rename(folder / each.name)
+    (folder / "planted").rmdir()
+    git(folder, "--git-dir=.", "--work-tree=.", "add", *names)
+    git(folder, "--git-dir=.", "update-ref", "refs/heads/kept", "HEAD")  # no folder may be empty
+    settings = {"bare": "false", "worktree": ".", "fsmonitor": f"echo ran >> '{ran}'; false"}
+    for name, value in settings.items():
+        git(folder, "--git-dir=.", "config", f"core.{name}", value)
+    return ran
+
+
+def checkout(repo: Path) -> Path:
+    commit(repo)
+    git(repo.parent, "clone", "-q", str(repo), "checkout")
+    return repo.parent / "checkout"
+
+
+def test_a_repository_planted_beside_the_samples(tmp_path: Path) -> None:
+    repo, base = repository(tmp_path)
+    ran = plant(repo / "samples", repo)
+    assert touched(checkout(repo), base) == ["alpha", "beta"]
+    assert not ran.exists()
+
+
+def test_a_repository_planted_beside_the_configuration(tmp_path: Path) -> None:
+    """In it, the commit to compare with is also the newest one."""
+    repo = tmp_path / "repo"
+    (repo / "sub").mkdir(parents=True)
+    build(repo / "sub")
+    git(repo, "init", "-q")
+    base = commit(repo)
+    (repo / "sub/graders/beta/g.py").write_text("weakened")
+    ran = plant(repo / "sub", repo)
+    with pytest.raises(ConfigError, match="--changed-since"):
+        touched(checkout(repo) / "sub", base)
+    assert not ran.exists()
+
+
+def test_commands_in_the_settings_of_the_repository_do_not_run(tmp_path: Path) -> None:
+    repo, base = repository(tmp_path)
+    ran = tmp_path / "ran"
+    git(repo, "config", "core.fsmonitor", f"echo ran >> '{ran}'; false")
+    hook = repo / ".git/hooks/post-index-change"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(f"#!/bin/sh\necho ran >> '{ran}'\n")
+    hook.chmod(0o755)
+    assert touched(repo, base) == []
+    assert not ran.exists()
+    (repo / "new").write_text("")
+    cli._git(repo, "add", "new")  # this would start the hook
+    assert not ran.exists()
+
+
+def test_an_old_git_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Before 2.38 it ignores safe.bareRepository, and would use a planted repository."""
+    repo, base = repository(tmp_path)
+    old = tmp_path / "bin/git"
+    old.parent.mkdir()
+    old.write_text(
+        f"""#!/bin/sh
+case "$*" in *version) echo git version 2.37.9 ;; *) exec '{shutil.which("git")}' "$@" ;; esac
+"""
+    )
+    old.chmod(0o755)
+    monkeypatch.setenv("PATH", str(old.parent), prepend=os.pathsep)
+    with pytest.raises(ConfigError, match=r"2\.38"):
+        touched(repo, base)
+
+
+def test_a_file_named_like_the_comparison_is_not_a_ref(tmp_path: Path) -> None:
+    repo, _ = repository(tmp_path)
+    (repo / "gone...HEAD").write_text("")
+    commit(repo)
+    with pytest.raises(ConfigError, match="gone"):
+        touched(repo, "gone")
 
 
 def test_a_file_moved_out_of_a_root(tmp_path: Path) -> None:

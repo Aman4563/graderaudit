@@ -26,7 +26,8 @@ def changed_targets(
 
     ``changed_paths`` are absolute. A change to one of ``shared_paths`` (the caller passes the
     configuration file and any baseline) or to any target's ``requirements`` selects every target,
-    since it can change how all of them are audited. If ``repository`` is given, whatever lies
+    since it can change how all of them are audited. So does a change to any ``.gitattributes``,
+    since it can change the files that git checks out. If ``repository`` is given, whatever lies
     outside it counts as changed: its history can't show otherwise. The same goes for what is
     inside, but not ``tracked``.
     """
@@ -50,7 +51,9 @@ def changed_targets(
         )
 
     needed = [reward.requirements for reward in config.reward if reward.requirements is not None]
-    every = any(touched(path) for path in (*shared_paths, *needed))
+    every = any(touched(path) for path in (*shared_paths, *needed)) or any(
+        path.name == ".gitattributes" for path in changed
+    )
     return [
         *(t.id for t in config.reward if every or touched(t.root) or touched(t.samples)),
         *(t.id for t in config.harbor if every or touched(t.path)),
