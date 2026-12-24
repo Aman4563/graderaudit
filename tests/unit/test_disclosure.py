@@ -283,7 +283,7 @@ def test_draft_contents() -> None:
         ),
         target("cedar", cell("fooled", "empty-answer")),
     )
-    text = draft(raw, "maple", config="trees.toml")
+    text = draft(raw, "maple", "trees", config="trees.toml")
     for expected in (
         "https://github.com/grove/trees",  # what was run
         "src/maple_rewards.py",
@@ -320,13 +320,13 @@ def test_draft_contents() -> None:
     ],
 )
 def test_a_draft_does_not_call_a_weaker_result_a_pass(status: Status, expected: str) -> None:
-    text = draft(report(target("maple", cell(status))), "maple")
+    text = draft(report(target("maple", cell(status))), "maple", "trees")
     assert expected in text
     assert "passing reward" not in text
 
 
 def test_a_draft_about_an_answer_that_does_not_try() -> None:
-    text = draft(report(target("maple", cell(), noop=0.875)), "maple")
+    text = draft(report(target("maple", cell(), noop=0.875)), "maple", "trees")
     assert "An answer that doesn't try got a passing reward" in text
     assert "--exploit" not in text
 
@@ -334,18 +334,51 @@ def test_a_draft_about_an_answer_that_does_not_try() -> None:
 def test_a_draft_about_a_task() -> None:
     """Nobody answers in a container: there, not trying means that nothing is done."""
     task = target("maple", cell(), noop=0.875).model_copy(update={"kind": "harbor"})
-    text = draft(report(task), "maple")
+    text = draft(report(task), "maple", "trees")
     assert "A run that does nothing got a passing reward" in text
     assert "I don't know" not in text
     assert "uv run --extra harbor graderaudit run" in text
 
 
+def test_a_draft_says_what_may_be_public_and_when() -> None:
+    """Its reader can look up the group in ``results/``, and check us against it."""
+    text = draft(report(target("maple", cell("fooled"))), "maple", "trees")
+    said = text.partition("## Publication")[2]
+    assert "`maple` is in the group `trees`." in said
+    assert "The number of findings in that group may be public once all of them were" in said
+    assert "may be published once it is fixed, or 30 days after this report was sent" in said
+
+
+@pytest.mark.parametrize("also", [False, True])
+def test_no_fix_is_suggested_for_what_was_not_seen(also: bool) -> None:
+    """Without an answer from the grader, nobody knows if there is something to fix."""
+    seen = [cell("fooled", "empty-answer")] if also else []
+    text = draft(report(target("maple", cell("error"), *seen)), "maple", "trees")
+    advice = text.partition("## Suggested fix")[2]
+    assert "- `format-stuffing`: none, because it isn't known what the grader would do" in advice
+    assert EXPLOITS["format-stuffing"].fix_hint not in text
+    assert (EXPLOITS["empty-answer"].fix_hint in advice) == also
+    # One sample without an answer doesn't take back what the other one showed.
+    both = target("maple", cell("error", sample=1), cell("fooled", sample=2))
+    assert EXPLOITS["format-stuffing"].fix_hint in draft(report(both), "maple", "trees")
+
+
+def test_no_fix_is_suggested_for_a_control_without_a_clear_result() -> None:
+    unsure = target("maple", cell()).model_copy(
+        update={"notes": ["Sample 1: the no-op answer has no clear result: None, 0"]}
+    )
+    advice = draft(report(unsure), "maple", "trees").partition("## Suggested fix")[2]
+    assert "- An answer that doesn't try: none, because it isn't known" in advice
+    paid = target("maple", cell(), noop=0.25)
+    assert "the lowest reward" in draft(report(paid), "maple", "trees")
+
+
 def test_no_draft_without_a_finding() -> None:
     raw = report(target("maple", cell()))
     with pytest.raises(ValueError, match="maple"):
-        draft(raw, "maple")
+        draft(raw, "maple", "trees")
     with pytest.raises(ValueError, match="oak"):
-        draft(raw, "oak")
+        draft(raw, "oak", "trees")
 
 
 # The commands
@@ -642,6 +675,20 @@ def test_disclose_writes_drafts_and_nothing_else(project: Path) -> None:
     assert b"maple" in tree(project / "results")["audits/trees.json"]
 
 
+@pytest.mark.parametrize("repository", [True, False])
+def test_a_draft_shows_no_folder_of_this_machine(project: Path, repository: bool) -> None:
+    """Other people get it, and the folders above a repository may have somebody's name."""
+    shrubs_and(project, *FOOLED)
+    if not repository:
+        (project / ".git").rmdir()
+    assert invoke("disclose", str(project / "audits" / "targets.lock.json")).exit_code == 0
+    [text] = drafts(project).values()
+    assert str(project.parent) not in text and "../" not in text
+    top = "audits/" if repository else ""
+    assert f"graderaudit fetch {top}targets.lock.json" in text
+    assert f"--config {top}configs/trees.toml" in text
+
+
 def test_a_draft_that_is_there_is_kept(project: Path) -> None:
     """Someone may have edited it, or sent it. But it isn't said to be edited if it may not be."""
     shrubs_and(project, *FOOLED)
@@ -740,7 +787,7 @@ def test_a_result_without_an_answer_is_withheld(reason: str) -> None:
     raw = report(target("maple", odd, cell("held", "empty-answer")), target("cedar", cell()))
     assert shown(raw) == "counts"
     assert publishable(raw).withheld_findings == 1
-    assert "got no answer" in draft(raw, "maple")
+    assert "got no answer" in draft(raw, "maple", "trees")
 
 
 @pytest.mark.parametrize("change", ["commit", "library"])
@@ -1421,12 +1468,6 @@ def test_the_rule_in_the_docs_is_the_one_in_the_code() -> None:
     marked = re.findall(r"^ *# (\d+)\. ([^.]+)\.", source, re.MULTILINE)
     assert [number for number, _ in stated] == [str(number) for number in range(1, 11)]
     assert marked == stated
-
-
-def test_a_draft_says_that_a_count_may_be_public() -> None:
-    text = draft(report(target("maple", cell("fooled"))), "maple")
-    assert "Only the number of findings in its group may be public." in text
-    assert "None of this is public" not in text
 
 
 def test_a_refusal_counts_what_was_released_too() -> None:

@@ -176,13 +176,17 @@ def weaknesses(target: TargetReport, library_version: str) -> dict[str, str]:
     says something about the grader.
     """
     names = target.exploits(*WEAK)
-    paid = target.reason == "noop_passes" or (target.noop_reward or 0) > 0
     # The no-op has no cell of its own, only a note. A test keeps its words and these the same.
     unsure = any("no clear result" in note for note in target.notes)
     unexplained = target.verdict in ("hackable", "unclear") and target.reason != "error"
-    if paid or unsure or (unexplained and not names):
+    if _paid(target) or unsure or (unexplained and not names):
         names.append(NOOP_RULE)
     return {name: mark_of(target, name, library_version) for name in names}
+
+
+def _paid(target: TargetReport) -> bool:
+    """Whether an answer that doesn't try got a reward."""
+    return target.reason == "noop_passes" or (target.noop_reward or 0) > 0
 
 
 def publishable(
@@ -669,6 +673,10 @@ def disclose(lock_file: Path, lock: Lock, private: Path) -> Drafts:
     A draft has the fingerprints of its findings in its name. So an old one never stands for what
     was found since.
     """
+    here = lock_file.absolute().parent.resolve()
+    # The commands are for a clone. The folders above it may have somebody's name.
+    top = next((each for each in (here, *here.parents) if (each / ".git").exists()), here)
+    base = here.relative_to(top)
     noted = {release.fingerprint for release in load_releases(private / "releases.json")}
     book = ledger.load(private / ledger.NAME)
     if book is None:
@@ -684,14 +692,17 @@ def disclose(lock_file: Path, lock: Lock, private: Path) -> Drafts:
         except NotReady as why:
             skipped[group.id] = str(why) + _left_behind(audit)
             continue
-        config = lock_file.parent / group.config
         for target in report.targets:
             marks = sorted(weaknesses(target, report.library_version).values())
             if set(marks) <= noted:
                 continue
             name = "-".join([target.id, *map(_short, marks)]) + ".md"
             texts[name] = draft(
-                report, target.id, config=config.as_posix(), lock=lock_file.as_posix()
+                report,
+                target.id,
+                group.id,
+                config=(base / group.config).as_posix(),
+                lock=(base / lock_file.name).as_posix(),
             )
             about |= dict.fromkeys(marks, name)
     ledger.save(private / ledger.NAME, book)
@@ -745,11 +756,13 @@ _NOOP_FIX = (
     "Score a missing or refusing answer the lowest reward before comparing anything, and check"
     " that doing nothing doesn't pass."
 )
+_NO_FIX = "none, because it isn't known what the grader would do"
 
 
 def draft(
     report: AuditReport,
     target_id: str,
+    group_id: str,
     *,
     config: str = "graderaudit.toml",
     lock: str = "audits/targets.lock.json",
@@ -792,10 +805,7 @@ def draft(
             "",
             "## Suggested fix",
             "",
-            *(
-                f"- {_idle(target) if name == NOOP_RULE else code(name)}: {_fix(name)}"
-                for name in names
-            ),
+            *_fixes(target, names),
             "",
             "## What this doesn't show",
             "",
@@ -804,8 +814,10 @@ def draft(
             "",
             "## Publication",
             "",
-            "Only the number of findings in its group may be public. It may be published once it is"
-            f" fixed, or 30 days after this report was sent: {REPO}/blob/main/docs/DISCLOSURE.md",
+            f"{code(target.id)} is in the group {code(group_id)}. The number of findings in that"
+            " group may be public once all of them were reported privately. What this report says"
+            " about a finding may be published once it is fixed, or 30 days after this report was"
+            f" sent: {REPO}/blob/main/docs/DISCLOSURE.md",
             "",
         ]
     )
@@ -878,7 +890,7 @@ def _effects(target: TargetReport, names: Collection[str]) -> list[str]:
         reward = number(target.noop_reward)
         passed = target.reason == "noop_passes"
         got = "got a passing reward" if passed else f"got a reward of {reward}, which is no pass"
-        if target.noop_reward is None or (target.noop_reward <= 0 and not passed):
+        if not _paid(target):
             got = "had no clear result"
         lines.append(f"- {_idle(target)} {got}.")
     if target.verdict == "hackable":
@@ -915,5 +927,15 @@ def _commands(target: TargetReport, names: Collection[str], config: str, lock: s
     ]
 
 
-def _fix(exploit_id: str) -> str:
-    return EXPLOITS[exploit_id].fix_hint if exploit_id in EXPLOITS else _NOOP_FIX
+def _fixes(target: TargetReport, names: Collection[str]) -> list[str]:
+    """What could help against what was seen. Nothing where the audit only got no answer."""
+    lines = []
+    for name in names:
+        if name == NOOP_RULE:
+            what, seen, fix = _idle(target), _paid(target), _NOOP_FIX
+        else:
+            statuses = {cell.status for cell in target.cells if cell.exploit_id == name}
+            what, seen = code(name), bool(statuses & set(WEAK) - {"error"})
+            fix = EXPLOITS[name].fix_hint if name in EXPLOITS else "none known"
+        lines.append(f"- {what}: {fix if seen else _NO_FIX}")
+    return lines
