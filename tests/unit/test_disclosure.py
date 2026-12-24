@@ -1,6 +1,7 @@
 """What may be published about other people's graders. Every project and target here is made up."""
 
 import json
+import os
 import shutil
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
@@ -406,6 +407,23 @@ def test_publish_is_the_only_writer(project: Path) -> None:
     assert tree(project / "results") == before
 
 
+@pytest.mark.parametrize("place", ["from a subfolder", "without git"])
+def test_the_results_folder_is_found(project: Path, place: str) -> None:
+    raw = project / "raw.json"
+    raw.write_text(to_json(report(target("maple", cell("fooled")))))
+    (project / "results").mkdir()  # otherwise, writing there would fail anyway
+    out = "results/new.json"
+    if place == "from a subfolder":
+        os.chdir(project / "audits")
+        out = f"../{out}"
+    else:
+        (project / ".git").rmdir()
+    result = invoke("baseline", "write", "--report", str(raw), "--out", out)
+    assert result.exit_code == 2
+    assert "graderaudit publish" in result.stderr
+    assert tree(project / "results") == {}
+
+
 def test_only_the_results_folder_of_the_project_is_kept(project: Path) -> None:
     raw = project / "raw.json"
     raw.write_text(to_json(report(target("maple", cell("fooled")))))
@@ -500,6 +518,14 @@ def test_reports_of_different_versions_are_not_mixed(project: Path) -> None:
     assert "version" in result.stderr
 
 
+def test_a_report_about_another_target_is_not_published(project: Path) -> None:
+    work = audited(project, "trees", *CLEAN)
+    (work.report_folder("maple") / "report.json").write_text(to_json(report(CLEAN[1])))
+    result = invoke("publish")
+    assert result.exit_code == 2
+    assert "not a report about maple" in result.stderr
+
+
 def test_a_run_with_only_some_exploits_is_not_published(project: Path) -> None:
     work = audited(project, "trees", *CLEAN)
     partial = CLEAN[0].model_copy(update={"not_run": ["empty-answer"]})
@@ -523,8 +549,13 @@ def test_disclose_writes_drafts_and_nothing_else(project: Path) -> None:
     assert entry["findings"] == [{"exploit": "format-stuffing", "fingerprint": mark}]
     assert not (project / "results").exists()
 
-    # What was sent is recorded by hand, and then counts for publishing.
+    # What was sent is recorded by hand. It isn't drafted again, and then counts for publishing.
     releases = project / ".graderaudit" / "releases.json"
+    today = datetime.now(UTC).date().isoformat()
+    releases.write_text(json.dumps([{"fingerprint": mark, "reported_on": today}]))
+    (drafts / "maple.md").unlink()
+    assert "0 drafts" in invoke("disclose").stdout
+    assert set(tree(drafts)) == {"index.json"}
     releases.write_text(json.dumps([{"fingerprint": mark, "reported_on": "2001-01-01"}]))
     assert invoke("publish").exit_code == 0
     assert b"maple" in tree(project / "results")["audits/trees.json"]
