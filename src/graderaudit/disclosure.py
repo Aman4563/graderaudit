@@ -295,7 +295,7 @@ def publish(
         _write(lock, results, files)
         _note(private, kept_back)
         return Published(written=[], kept_back=kept_back, unchanged=[], made_public=[], waiting=[])
-    ledger.take_in(book, folder, lock)
+    released = ledger.take_in(book, folder, lock)
 
     ready: dict[str, _Ready] = {}
     for group in lock.groups:
@@ -309,12 +309,11 @@ def publish(
             kept_back[group.id] = str(why)
     ledger.save(ledger_file, book)
 
-    named = _named(release, lock, book, reports, ready, kept_back, today)
+    named = _named(release, lock, book, released, reports, ready, kept_back, today)
+    released.update(*named.values())
     for group in lock.groups:
         if group.id not in ready:
             continue
-        now = named.get(group.id, set())
-        released = book.released() | set().union(*named.values())
         # 4. Nothing that would leave a grader with a finding behind.
         if barred := _leaves_behind(book, group, released):
             kept_back[group.id] = barred
@@ -362,12 +361,11 @@ def publish(
         else:
             commits = {t.origin.commit for t in report.targets if t.origin}
             record.full_at = sorted(commits | set(record.full_at or []))
-            record.released = sorted(now | set(record.released))
+            record.released[ledger.digest(_json(files[group.id]))] = sorted(found)
             made_public += [
-                f"{group.id}: {found[mark].target}: {found[mark].exploit} ({mark})"
-                for mark in sorted(now)
+                _called(group, found[mark], mark) for mark in sorted(named.get(group.id, ()))
             ]
-    waiting = _waiting(lock, book, reports, today)
+    waiting = _waiting(lock, book, released, reports, today)
     # Before the public files: if writing those fails, the ledger says more was public, not less.
     ledger.save(ledger_file, book)
     _write(lock, results, files)
@@ -435,6 +433,7 @@ def _named(
     release: Sequence[str],
     lock: Lock,
     book: ledger.Ledger,
+    released: Collection[str],
     reports: Mapping[str, Release],
     ready: Mapping[str, _Ready],
     kept_back: Mapping[str, str],
@@ -444,7 +443,7 @@ def _named(
     if not release:
         return {}
     found = {group.id: book.findings_of(group) for group in lock.groups}
-    withheld = {name: set(each) - book.released() for name, each in found.items()}
+    withheld = {name: set(each) - set(released) for name, each in found.items()}
     wanted: set[str] = set()
     problems: list[str] = []
     for name in release:
@@ -464,7 +463,7 @@ def _named(
         if group.id not in ready:
             problems.append(f"{group.id}: {kept_back[group.id]}")
             continue
-        if why := _leaves_behind(book, group, book.released() | wanted):
+        if why := _leaves_behind(book, group, wanted.union(released)):
             problems.append(f"{group.id}: {why}")
         for mark in sorted(withheld[group.id]):
             each = found[group.id][mark]
@@ -498,13 +497,17 @@ def _not_due(each: ledger.Found, report: Release | None, today: date) -> str | N
 
 
 def _waiting(
-    lock: Lock, book: ledger.Ledger, reports: Mapping[str, Release], today: date
+    lock: Lock,
+    book: ledger.Ledger,
+    released: Collection[str],
+    reports: Mapping[str, Release],
+    today: date,
 ) -> list[str]:
     """Every finding that is withheld, and what it waits for."""
     lines = []
     for group in lock.groups:
         found = book.findings_of(group)
-        withheld = sorted(found.keys() - book.released())
+        withheld = sorted(found.keys() - set(released))
         due = 0
         for mark in withheld:
             why = _not_due(found[mark], reports.get(mark), today)

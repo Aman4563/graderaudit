@@ -46,7 +46,8 @@ about it stays as it is.
    the private report to its maintainers, with dates that can be right. Until all have one, not even
    their number is written.
 6. **Results only once every finding is released.** Then every grader has a row, also a void one,
-   with its reason. This needs every finding in the ledger, not only those of the latest audit.
+   with its reason. This needs every finding in the ledger, not only those of the latest audit. A
+   release holds only while the file that it made is the public one.
 7. **Never counts after results.** If the group, or one of its graders, has been shown with rows,
    a new finding doesn't turn it into counts. With one grader changed since, "1 withheld" would
    name it.
@@ -106,7 +107,9 @@ released only as a whole, so every withheld finding of it has to be covered. For
 - it is fixed by today, or 30 days have passed since `reported_on`. Dates are those of UTC.
 
 If anything named can't be released, nothing is made public. After a release, the command prints
-what it has just made public. Look at it before you commit `results/`.
+what it has just made public. Look at it before you commit `results/`. To take it back, restore the
+last commit's `results/`, and delete a file that is new there. The findings are then withheld again,
+until the next `--release` names them.
 
 ## What to keep
 

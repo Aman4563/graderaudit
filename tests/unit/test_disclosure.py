@@ -807,6 +807,84 @@ def test_today_is_the_date_in_utc(project: Path, monkeypatch: pytest.MonkeyPatch
         time.tzset()
 
 
+# A release that was taken back
+
+
+def put_back(root: Path, files: dict[str, bytes]) -> None:
+    """What restoring an earlier state of ``results/`` does. A file that is new there goes."""
+    shutil.rmtree(root / "results")
+    for name, content in files.items():
+        file = root / "results" / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(content)
+
+
+@pytest.mark.parametrize("noted", [False, True])
+@pytest.mark.parametrize("before", ["absent", "counts", "results"])
+def test_a_release_that_was_taken_back_has_to_be_named_again(
+    project: Path, before: str, noted: bool
+) -> None:
+    """The owner looks at the files before committing them, and restores the earlier ones."""
+    shrubs_and(project, *(CLEAN if before == "results" else FOOLED))
+    if before == "counts":
+        note(project, sent())
+    invoke("publish")
+    assert status(project) == before
+    earlier = tree(project / "results")
+    audited(project, "trees", *FOOLED)
+    note(project, sent())
+    assert invoke("publish", "--release", "trees").exit_code == 0
+    assert "maple" in str(seen(project))
+    put_back(project, earlier)
+    if not noted:
+        note(project)
+    for _ in range(2):
+        result = invoke("publish")
+        assert tree(project / "results") == earlier
+        assert ("due, and still withheld" in result.stdout) == noted
+    again = invoke("publish", "--release", "trees")
+    assert again.exit_code == (0 if noted else 2)
+    assert ("Made public just now" in again.stdout) == noted
+    assert (tree(project / "results") == earlier) == (not noted)
+
+
+def disk_full(files: object) -> None:
+    raise OSError("disk full")
+
+
+def test_a_release_that_broke_off_is_not_finished_by_itself(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shrubs_and(project, *FOOLED)
+    note(project, sent())
+    assert invoke("publish").exit_code == 0
+    before = tree(project / "results")
+    with monkeypatch.context() as patch:
+        patch.setattr(disclosure, "write_all", disk_full)
+        assert invoke("publish", "--release", "trees").exit_code == 2
+    result = invoke("publish")
+    assert "due, and still withheld" in result.stdout
+    assert tree(project / "results") == before
+
+
+def test_a_release_holds_for_the_file_that_it_made(project: Path) -> None:
+    """Another branch may have older files. That doesn't undo what was released on this one."""
+    shrubs_and(project, *FOOLED)
+    note(project, sent())
+    assert invoke("publish").exit_code == 0
+    older = tree(project / "results")
+    assert invoke("publish", "--release", "trees").exit_code == 0
+    released = tree(project / "results")
+    put_back(project, older)
+    invoke("publish")
+    assert tree(project / "results") == older
+    put_back(project, released)
+    result = invoke("publish")
+    assert result.exit_code == 0, result.output
+    assert "withheld" not in result.stdout
+    assert tree(project / "results") == released
+
+
 # Private first
 
 
@@ -1026,7 +1104,7 @@ def test_a_ledger_is_started_from_the_public_files(project: Path) -> None:
     assert result.exit_code == 2
     assert "in full" in result.stderr
     assert tree(project / "results") == before
-    assert ledger.is_file()
+    assert json.loads(ledger.read_text())["groups"]["trees"]["full_at"] == [COMMIT]
     assert "already" in invoke("publish", "--start-ledger").stderr
 
 
@@ -1055,11 +1133,7 @@ def test_what_was_drafted_counts_as_seen(project: Path) -> None:
 def test_the_ledger_is_written_first(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A run that stops half way must not leave something public that the ledger doesn't know."""
     shrubs_and(project, *CLEAN)
-
-    def stop(files: object) -> None:
-        raise OSError("disk full")
-
-    monkeypatch.setattr(disclosure, "write_all", stop)
+    monkeypatch.setattr(disclosure, "write_all", disk_full)
     assert invoke("publish").exit_code == 2
     kept = json.loads((project / ".graderaudit" / "ledger.json").read_text())
     assert kept["groups"]["trees"]["full_at"] == [COMMIT]

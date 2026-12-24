@@ -4,6 +4,7 @@ The public files alone can't say that: they are replaced, and may be deleted. Wi
 nothing about a group is published, so it is never started without being asked for.
 """
 
+import hashlib
 import json
 from collections.abc import Collection
 from datetime import date
@@ -41,8 +42,12 @@ class Record(_Model):
     """Ids and paths of the graders that were audited or published under this name."""
     findings: dict[str, Found] = {}
     """By fingerprint."""
-    released: list[str] = []
-    """Fingerprints that ``publish --release`` named, and that are public since."""
+    released: dict[str, list[str]] = {}
+    """For each file with results, by its hash: the findings that it may show.
+
+    They are released only while that very file is the public one. So a release that broke off, or
+    that was taken back, has to be named again.
+    """
     full_at: list[str] | None = None
     """The commits at which the group was shown with a row for each grader. None: it never was."""
     counts: dict[str, Any] | None = None
@@ -90,8 +95,9 @@ class Ledger(_Model):
             )
         return found
 
-    def released(self) -> set[str]:
-        return {mark for record in self.groups.values() for mark in record.released}
+
+def digest(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 def load(path: Path) -> Ledger | None:
@@ -116,12 +122,17 @@ def save(path: Path, ledger: Ledger) -> None:
         raise OutputError(f"{path}: {exc}") from exc
 
 
-def take_in(ledger: Ledger, folder: Path, lock: Lock) -> None:
-    """Note what the public files show. So a ledger that is new or old doesn't lag behind them."""
+def take_in(ledger: Ledger, folder: Path, lock: Lock) -> set[str]:
+    """Note what the public files show. So a ledger that is new or old doesn't lag behind them.
+
+    Returns the findings that are released.
+    """
+    released: set[str] = set()
     _take_in_summary(ledger, folder.parent / "summary.json", lock)
     for file in sorted(folder.glob("*.json")):
         try:
-            public = json.loads(file.read_text(encoding="utf-8"))
+            text = file.read_text(encoding="utf-8")
+            public = json.loads(text)
             shown = public["shown"]
             rows = public["results"] if shown == "results" else []
             targets = [row["id"] for row in rows]
@@ -132,8 +143,8 @@ def take_in(ledger: Ledger, folder: Path, lock: Lock) -> None:
         record = ledger.of(file.stem)
         if shown == "results":
             record.add_graders(targets, paths)
-            if record.full_at is None:
-                record.full_at = commits
+            record.full_at = sorted({*commits, *(record.full_at or [])})
+            released.update(record.released.get(digest(text), []))
         elif record.counts != public:
             record.closed = True
             for group in lock.groups:
@@ -141,6 +152,7 @@ def take_in(ledger: Ledger, folder: Path, lock: Lock) -> None:
                     record.add_graders(
                         [t.id for t in group.targets], [t.path for t in group.targets]
                     )
+    return released
 
 
 def _take_in_summary(ledger: Ledger, file: Path, lock: Lock) -> None:
