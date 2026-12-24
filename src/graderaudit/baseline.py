@@ -14,11 +14,11 @@ from pydantic import BaseModel, ConfigDict
 
 from .config import Ignore
 from .report import AuditReport
-from .sarif import NOOP_RULE, Finding, fingerprint, findings
+from .sarif import NOOP_RULE, Finding, findings, fingerprint
 
 
 class Accepted(BaseModel):
-    """One finding a reviewer looked at and accepted. The fingerprint is what the gate matches on."""
+    """A finding a reviewer accepted. The fingerprint is what the gate matches on."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     fingerprint: str
@@ -54,8 +54,7 @@ def new_findings(
     return [
         found
         for found in findings(report)
-        if found.fingerprint not in accepted
-        and (found.target_id, found.exploit_id) not in ignored
+        if found.fingerprint not in accepted and (found.target_id, found.exploit_id) not in ignored
     ]
 
 
