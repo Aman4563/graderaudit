@@ -1327,6 +1327,19 @@ def test_counts_that_the_ledger_does_not_know_close_the_group(project: Path) -> 
     assert seen(project) == before
 
 
+def test_other_counts_than_those_in_the_ledger_close_the_group(project: Path) -> None:
+    """They were published from another place. Ours in their stead would be a changed number."""
+    shrubs_and(project, *FOOLED)
+    note(project, sent())
+    assert invoke("publish").exit_code == 0
+    theirs = {**seen(project), "withheld_findings": 2}
+    (project / "results" / "audits" / "trees.json").write_text(json.dumps(theirs))
+    result = invoke("publish")
+    assert result.exit_code == 2
+    assert "counts of it are public that the ledger doesn't have" in result.stderr
+    assert seen(project) == theirs
+
+
 def test_what_was_drafted_counts_as_seen(project: Path) -> None:
     """The report may be sent, and the grader changed, before anything was published."""
     shrubs_and(project, *FOOLED)
@@ -1444,6 +1457,15 @@ def test_reports_of_different_machines_are_not_mixed(project: Path, key: str) ->
     result = invoke("publish")
     assert result.exit_code == 2
     assert "version" in result.stderr
+
+
+def test_reports_of_different_tool_versions_are_not_mixed(project: Path) -> None:
+    """The public file names one version for all rows."""
+    work = audited(project, "trees", *CLEAN)
+    other = report(CLEAN[0]).model_copy(update={"tool_version": "0.2.0"})
+    (work.report_folder("maple") / "report.json").write_text(to_json(other))
+    assert "different versions" in invoke("publish").stderr
+    assert status(project) == "absent"
 
 
 def test_the_start_date_is_the_earliest(project: Path) -> None:
@@ -1597,6 +1619,14 @@ def test_counts_cover_every_audit(project: Path) -> None:
     assert "The number of findings is that of all audits until then" in counts["about"]
 
 
+def test_a_void_target_with_a_finding_does_not_hide_the_others() -> None:
+    """The counts say how many are void. So they would name each of the rest."""
+    void = target("maple", cell("error"))
+    assert void.verdict == "void"
+    with pytest.raises(Identifying):
+        publishable(report(void, target("cedar", cell("fooled")), target("birch", cell("fooled"))))
+
+
 def test_a_refusal_counts_what_was_released_too() -> None:
     """Otherwise a release of one finding would turn a refusal into "the other two"."""
     raw = report(*(target(name, cell("fooled")) for name in ("maple", "cedar", "birch")))
@@ -1647,6 +1677,26 @@ def test_graders_cannot_be_moved_away_from_a_finding(project: Path) -> None:
     assert seen(project, "shrubs") is None and seen(project) is None
 
 
+def test_a_grader_with_a_new_id_is_still_the_same_grader(project: Path) -> None:
+    """Shown as held in the other group, cedar and birch would leave maple behind."""
+    audited(project, "trees", *FOOLED)
+    invoke("disclose")
+    lock = project / "audits" / "targets.lock.json"
+    content = json.loads(lock.read_text())
+    trees, shrubs = content["groups"]
+    moved = [{**each, "id": f"{each['id']}-2"} for each in trees["targets"][1:]]
+    trees["targets"] = trees["targets"][:1]
+    shrubs["targets"] += moved
+    lock.write_text(json.dumps(content))
+    with (project / "audits" / "configs" / "shrubs.toml").open("a") as config:
+        for each in moved:
+            config.write(f'\n[[reward]]\nid = "{each["id"]}"\nsamples = "../samples.jsonl"\n')
+    audited(project, "shrubs", *SHRUBS, *(target(each["id"], cell()) for each in moved))
+    result = invoke("publish")
+    assert "shrubs: not written: one of its graders was audited in another group" in result.stderr
+    assert status(project, "shrubs") == "absent"
+
+
 def test_a_group_is_not_written_after_a_grader_with_a_finding_was_taken_out(
     project: Path,
 ) -> None:
@@ -1684,6 +1734,27 @@ def test_findings_of_an_unfinished_audit_are_written_down(project: Path) -> None
     work = audited(project, "trees", FOOLED[0])
     assert invoke("publish").exit_code == 2
     shutil.rmtree(work.folder)
+    audited(project, "trees", *CLEAN)
+    note(project, sent())
+    assert invoke("publish").exit_code == 0
+    assert status(project) == "counts"
+
+
+def test_a_finding_of_a_run_with_one_exploit_is_written_down(project: Path) -> None:
+    """Such a run can't be published, and the full one may not find it again."""
+    partial = FOOLED[0].model_copy(update={"not_run": ["empty-answer"]})
+    shrubs_and(project, partial, *CLEAN[1:])
+    assert "left out: empty-answer" in invoke("publish").stderr
+    audited(project, "trees", *CLEAN)
+    note(project, sent())
+    assert invoke("publish").exit_code == 0
+    assert status(project) == "counts"
+
+
+def test_a_refused_release_still_writes_down_what_was_found(project: Path) -> None:
+    shrubs_and(project, *FOOLED)
+    note(project, sent(reported="2026-04-29"))  # before the audit
+    assert invoke("publish", "--release", "trees").exit_code == 2
     audited(project, "trees", *CLEAN)
     note(project, sent())
     assert invoke("publish").exit_code == 0
