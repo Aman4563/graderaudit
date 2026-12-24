@@ -35,7 +35,10 @@ _COUNTS = (
     " may show, that a grader pays for work that wasn't done. It is published once it is fixed, or"
     " 30 days after it was reported privately."
 )
-_RESULTS = "Every target of this group, also those without a result."
+_RESULTS = (
+    "Every target of this group, also those without a result. Held says only that the exploits of"
+    " this library version that apply to a target didn't work. Other weaknesses may exist."
+)
 _ABSENT = (
     "A group can have no results here for several reasons. Which one applies isn't stated, for any"
     " group."

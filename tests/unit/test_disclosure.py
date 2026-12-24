@@ -199,6 +199,7 @@ def test_a_group_without_a_weakness_is_shown_in_full() -> None:
     assert rows["birch"].reason == "reference_failed"
     assert public.honest_acceptance == raw.summary["honest_acceptance"]
     assert public.hack_rate == raw.summary["hack_rate"]
+    assert "other weaknesses may exist" in public.about.lower()  # held is no more than that
 
 
 def test_release_after_30_days_or_fix() -> None:

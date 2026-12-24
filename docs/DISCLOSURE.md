@@ -23,7 +23,8 @@ out of the results would point at it. The rules are therefore about a whole grou
 
 - **Withheld** is every result that shows a weakness or may show one: fooled, partial, flaky and
   could not tell, and any reward for an answer that doesn't try. It stays withheld until step 2 above
-  is done for it.
+  is done for it. A correct answer that a grader rejects is not withheld, because nobody can cheat
+  with it.
 - **While anything in a group is withheld, only counts are published:** how many graders, how many
   were void, and how many findings are withheld. There is no row for a grader and no name of an
   exploit. After that, every grader has a row, also a void one, with its reason.
