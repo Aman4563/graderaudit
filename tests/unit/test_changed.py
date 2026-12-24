@@ -340,7 +340,18 @@ def test_a_link_that_git_ignores(tmp_path: Path) -> None:
     assert touched(repo, base) == ["beta"]
 
 
-def test_a_target_in_a_submodule_that_did_not_change(tmp_path: Path) -> None:
+def test_a_repository_reached_through_a_link(tmp_path: Path) -> None:
+    repo, base = repository(tmp_path)
+    alias = tmp_path / "alias"
+    alias.symlink_to(repo)
+    assert touched(alias, base) == []
+    (repo / "graders/beta/g.py").write_text("changed")
+    commit(repo)
+    assert touched(alias, base) == ["beta"]
+
+
+@pytest.mark.parametrize("folder", ["lib", "link-to-lib"])
+def test_a_target_in_a_submodule_that_did_not_change(tmp_path: Path, folder: str) -> None:
     repo, _ = repository(tmp_path)
     library = tmp_path / "library"
     library.mkdir()
@@ -349,9 +360,12 @@ def test_a_target_in_a_submodule_that_did_not_change(tmp_path: Path) -> None:
     git(library, "init", "-q")
     commit(library)
     git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(library), "lib")
+    (repo / "link-to-lib").symlink_to("lib")
     config_file = repo / "graderaudit.toml"
-    config_file.write_text(config_file.read_text().replace("graders/beta", "lib/graders/beta"))
+    text = config_file.read_text().replace("graders/beta", f"{folder}/graders/beta")
+    config_file.write_text(text)
     base = commit(repo)
+    (repo / "lib/notes.txt").write_text("not a part of the target")
     assert touched(repo, base) == []
     (repo / "lib/graders/beta/words.txt").write_text("downloaded")
     assert touched(repo, base) == ["beta"]
