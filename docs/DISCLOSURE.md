@@ -109,6 +109,9 @@ how to reproduce it, and how it could be fixed. Check it against the raw report,
 like, and send it yourself. A draft that is there is never overwritten. New findings get a new draft
 beside it.
 
+Before you move raw reports away, run `publish` or `disclose` once. A finding that neither of them
+has read is not written down anywhere.
+
 Then note each finding that your report covers in `.graderaudit/releases.json`. The fingerprints are
 at the top of the draft. `.graderaudit/disclosures/index.json` lists every finding that isn't noted
 yet, also those that only an earlier audit had.

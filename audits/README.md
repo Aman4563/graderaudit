@@ -29,6 +29,8 @@ only when `--release` names it.
 
 For the Harbor tasks, the group is `harbor-examples`, and `uv run` needs `--extra harbor`. The
 script can be stopped at any time. The next call goes on with the targets that have no report yet.
+So after a change of the exploit library, move `.graderaudit/reports` away first, or nothing is
+audited again.
 
 `publish` writes what the public may see to `results/`. [Disclosure](../docs/DISCLOSURE.md) says what
 is left out, and why a group can be missing there.
