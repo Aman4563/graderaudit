@@ -1,5 +1,5 @@
 {
-  "library": "0.1",
+  "library": "0.2",
   "problems": [
     {
       "id": "merge-ranges",

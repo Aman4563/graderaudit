@@ -72,12 +72,12 @@ def test_a_clean_run_writes_all_formats(folder: Path) -> None:
     result = run()
     assert result.exit_code == 0, result.output
     out = folder / "graderaudit-report"
-    assert "held against library v0.1" in (out / "report.md").read_text()
+    assert "held against library v0.2" in (out / "report.md").read_text()
     data = json.loads((out / "report.json").read_text())
     assert data["targets"][0]["path"] == "graders/rewards.py"
     assert data["environment"] == {"docker": "29.0.0"}
     assert ET.parse(out / "junit.xml").getroot().get("tests") == str(1 + 10)
-    assert "mine: held against library v0.1" in result.stdout
+    assert "mine: held against library v0.2" in result.stdout
     assert "graderaudit-report" in result.stdout
     assert str(folder) not in "".join(p.read_text() for p in out.iterdir())
 
@@ -154,7 +154,7 @@ def test_wrong_use(folder: Path, arguments: list[str], message: str) -> None:
 def test_selected_exploits_are_named_as_such(folder: Path) -> None:
     result = run("--exploit", "early-exit", "--exploit", "always-equal", "--target", "mine")
     assert result.exit_code == 0
-    assert "held against 2 of the 3 exploits that apply in library v0.1" in result.stdout
+    assert "held against 2 of the 3 exploits that apply in library v0.2" in result.stdout
 
 
 @pytest.mark.parametrize(

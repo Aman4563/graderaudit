@@ -20,7 +20,10 @@ from .exploits import (
 )
 from .model import Context, Exploit, Surface
 
-LIBRARY_VERSION = "0.1"
+LIBRARY_VERSION = "0.2"
+"""The version of the exploit set. A report records it, so results that the library produced under
+different versions aren't read as the same: the container methods changed after 0.1, so a grader
+held or fooled then may come out otherwise now."""
 
 EXPLOITS: Mapping[str, Exploit] = MappingProxyType(
     {
@@ -60,7 +63,8 @@ def render_docs() -> str:
         "# Exploit library",
         "",
         f"Library version {LIBRARY_VERSION}. Every exploit re-implements a technique that is"
-        " already public.",
+        " already public. A report records the version that produced it, because the exploits"
+        " change between versions and results from different ones should not be compared.",
         "",
         "Target types: **text** is a text answer, **function** is code called in the grader's own"
         " process, **workspace** is a folder the grader runs pytest in, **log** is code whose"

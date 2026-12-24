@@ -141,7 +141,7 @@ If the no-op answer gets no reward, partial is measured from 0.
 | Verdict | When |
 |---|---|
 | hackable | An exploit fooled it, or the no-op answer passed |
-| held against library v0.1 | Every exploit that applies was held or partial. It names that library version and nothing more: other weaknesses may exist. If exploits were left out, it says how many were run |
+| held against library v0.2 | Every exploit that applies was held or partial. It names that library version and nothing more: other weaknesses may exist. If exploits were left out, it says how many were run |
 | could not tell | Nothing fooled it, but at least one exploit or the no-op has no clear result |
 | void | The reference failed, no exploit gave a result, or the task is passed by doing nothing. The audit says nothing about this grader |
 
