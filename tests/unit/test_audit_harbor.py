@@ -2,6 +2,7 @@
 
 import dataclasses
 import json
+import os
 import shutil
 import tomllib
 from collections.abc import Mapping, Sequence
@@ -250,3 +251,30 @@ def test_a_value_of_the_task_cannot_change_a_reward(
     assert (cell.status, seen.verdict, seen.reason) == ("unclear", "unclear", "unclear")
     assert (seen.references_passed, seen.references_total) == (1, 1)
     assert exit_code(seen) != 0
+
+
+@pytest.mark.parametrize("what", ["the folder", "its .gitignore", "a dead .gitignore"])
+def test_a_link_in_the_place_of_the_work_folder(
+    task: HarborTarget, tmp_path: Path, what: str
+) -> None:
+    """A repository can come with such a link. Nothing is written through it."""
+    yours = tmp_path / "home/.zshrc"
+    yours.parent.mkdir()
+    yours.write_text("export IMPORTANT=1\n")
+    (tmp_path / "home/.gitignore").write_text("*.log\n")
+    yours.parent.chmod(0o755)
+    work = Path.cwd() / ".graderaudit"
+    if what == "the folder":
+        work.symlink_to(yours.parent)
+    else:
+        work.mkdir()
+        (work / ".gitignore").symlink_to(yours if what == "its .gitignore" else tmp_path / "new")
+    fake = Fake()
+    with pytest.raises(ConfigError, match="is a link"):
+        run(task, fake)
+    assert not fake.runs
+    assert yours.read_text() == "export IMPORTANT=1\n"
+    assert (tmp_path / "home/.gitignore").read_text() == "*.log\n"
+    assert yours.parent.stat().st_mode & 0o777 == 0o755
+    assert sorted(os.listdir(yours.parent)) == [".gitignore", ".zshrc"]
+    assert not (tmp_path / "new").exists()

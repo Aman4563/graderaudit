@@ -294,13 +294,32 @@ def work_folder(target: HarborTarget) -> Path:
             f"{target.id}: path: the task's folder must not contain the current one, because "
             f"{_WORK} would be written into the task. Run the command from another folder"
         )
+    for path in (folder, folder / ".gitignore"):
+        if path.is_symlink():  # a repository can come with one, to any place of the user's
+            raise ConfigError(
+                f"{path} is a link, and the audit writes only to files and folders of its own. "
+                "Remove the link, or run the command from another folder"
+            )
     try:
         folder.mkdir(exist_ok=True)
-        folder.chmod(0o700)
-        (folder / ".gitignore").write_text("*\n", encoding="utf-8")
+        _without_links(folder, os.O_RDONLY | os.O_DIRECTORY, lambda each: os.fchmod(each, 0o700))
+        _without_links(
+            folder / ".gitignore",
+            os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NONBLOCK,  # or a pipe would hang it
+            lambda each: os.write(each, b"*\n"),
+        )
     except OSError as exc:
         raise ConfigError(f"{folder}: {exc}") from exc
     return folder
+
+
+def _without_links(path: Path, flags: int, use: Callable[[int], object]) -> None:
+    """Open ``path`` and ``use`` it. Raises ``OSError`` if it is a link."""
+    number = os.open(path, flags | os.O_NOFOLLOW, 0o666)
+    try:
+        use(number)
+    finally:
+        os.close(number)
 
 
 def job(
