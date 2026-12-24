@@ -85,9 +85,9 @@ yourself anyway.
 Docker gets a configuration of its own for this, with your context and plugins but without your
 registry logins. So a task can't use them: downloads are anonymous, and fail for an image that needs
 a login. Images are built with Docker's standard builder, also if you have chosen another one. A
-build can still use the images on this machine. It can reach whatever a container can reach there
-and in its network, including services that are open to containers. It shares Docker's build cache
-with your other builds, and can spoil it for them.
+build can still use the images on this machine. It can also reach services on this machine and on
+its network, as a container can. It shares Docker's build cache with your other builds, and can
+spoil it for them.
 
 Each container gets 4 GiB of memory, unless the task sets its own limit, and at most 4,096
 processes. A task may set any memory for itself. Building has no such limits, and neither has what Docker itself stores. Every two seconds,

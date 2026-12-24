@@ -482,9 +482,9 @@ def levels(number: int) -> str:
 def test_the_slow_parser_gets_only_a_small_task_toml(
     task: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str, fine: bool
 ) -> None:
-    """The parser that keeps comments is far slower than the standard one. So the file has at most
-    16 KiB, 500 keys and 10 levels. That isn't enough for every shape: dotted keys under a header,
-    within all three limits, still took 145 s in all (11 KB, an 8-core Mac, tomlkit 0.15.3)."""
+    """Reading with the comments kept takes far longer than reading without. So the file has at
+    most 16 KiB, 500 keys and 10 levels. The slowest file found within them still took 145 s on an
+    8-core Mac."""
     (task / "task.toml").write_text(text)
     parsed: list[int] = []
     parse = harbor_stage.tomlkit.parse

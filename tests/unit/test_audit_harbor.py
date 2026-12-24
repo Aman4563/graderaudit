@@ -18,7 +18,7 @@ from graderaudit.core.registry import EXPLOITS
 from graderaudit.report import AuditReport, TargetReport
 from graderaudit.runners import harbor
 from graderaudit.runners.harbor import HarborRun, observe_harbor
-from graderaudit.runners.harbor_stage import REFUSALS, Staged
+from graderaudit.runners.harbor_stage import PASSED_ON, REFUSALS, Staged
 from graderaudit.runners.reward import Observation
 
 FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "harbor" / "shared-root"
@@ -233,6 +233,9 @@ def test_a_value_of_the_task_cannot_change_a_reward(
     """The grader gives the cheat 1.0. The result then says 0.0, so no grade comes from it."""
     with (task.path / "task.toml").open("a") as file:
         file.write(f"\n[verifier.env]\nAPI_KEY = {json.dumps(VALUE)}\n")
+    for name in PASSED_ON:  # and Docker's configuration is a made-up one, not the user's
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     docker = tmp_path / "bin/docker"
     docker.parent.mkdir()
     docker.write_text('#!/bin/sh\n[ "$*" = "compose version --short" ] && echo 2.39.3\nexit 0\n')
