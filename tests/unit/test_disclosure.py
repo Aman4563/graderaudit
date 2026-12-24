@@ -1243,6 +1243,61 @@ def test_the_ledger_is_written_first(project: Path, monkeypatch: pytest.MonkeyPa
     assert kept["groups"]["trees"]["full_at"] == [COMMIT]
 
 
+# What only the owner is told
+
+
+OLDER = "its public file is older"
+
+
+@pytest.mark.parametrize("before", ["absent", "counts", "results"])
+@pytest.mark.parametrize("change", ["pin", "sample", "setting"])
+def test_the_owner_is_told_that_a_public_file_is_older(
+    project: Path, before: str, change: str
+) -> None:
+    """Anyone can compare it with the lock file, the samples and the settings of today."""
+    shrubs_and(project, *(CLEAN if before == "results" else FOOLED))
+    if before == "counts":
+        note(project, sent())
+    result = invoke("publish")
+    assert status(project) == before
+    assert OLDER not in result.output
+    if change == "pin":
+        move_pin(project)
+    elif change == "sample":
+        samples = project / "audits" / "samples.jsonl"
+        samples.write_text(samples.read_text().replace('"p"', '"q"'))
+    else:
+        config = project / "audits" / "configs" / "trees.toml"
+        config.write_text(config.read_text() + "timeout_s = 7\n")
+    public = seen(project)
+    told = [f"trees: {OLDER}" in invoke("publish").stderr]  # not audited again yet
+    forget_reports(project)
+    shrubs_and(project, *FOOLED)
+    result = invoke("publish")
+    told.append(f"trees: {OLDER}" in result.stderr)
+    assert told == [before != "absent"] * 2
+    assert f"shrubs: {OLDER}" not in result.stderr  # it was written again
+    # In public there is nothing but the old file.
+    assert seen(project) == public
+    assert b"older" not in b"".join(tree(project / "results").values())
+
+
+def test_a_new_library_makes_a_public_file_older(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The summary then has two versions side by side, and one group stays behind."""
+    shrubs_and(project, *CLEAN)
+    assert invoke("publish").exit_code == 0
+    audited(project, "trees", *FOOLED)
+    monkeypatch.setattr(disclosure, "LIBRARY_VERSION", "0.2")
+    audited(project, "shrubs", *SHRUBS, library="0.2")
+    result = invoke("publish")
+    summary = json.loads((project / "results" / "summary.json").read_text())
+    assert [group["library_version"] for group in summary["groups"]] == ["0.1", "0.2"]
+    assert f"trees: {OLDER}" in result.stderr
+    assert f"shrubs: {OLDER}" not in result.stderr
+
+
 # What a public report must not have
 
 

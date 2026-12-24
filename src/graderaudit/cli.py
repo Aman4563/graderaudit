@@ -501,6 +501,8 @@ def publish(
         typer.echo(f"{name}: {RESULTS}/audits/{name}.json{first}")
     for name, why in done.kept_back.items():
         _say(f"{name}: not written: {why}")
+    for line in done.older:
+        _say(line)
     if done.made_public:
         typer.echo("Made public just now:")
         for line in done.made_public:
@@ -509,7 +511,7 @@ def publish(
         typer.echo("Withheld:")
         for line in done.waiting:
             typer.echo(f"  {visible(line, limit=None)}")
-    if done.kept_back or done.waiting or done.made_public:
+    if done.kept_back or done.older or done.waiting or done.made_public:
         _say("Keep what is said here to yourself, unless it is in results/.")
     if done.kept_back:
         raise typer.Exit(2)

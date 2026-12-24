@@ -61,6 +61,12 @@ about it stays as it is.
 its settings may have changed since, or one of the steps above may hold it back. Which of these it
 is isn't stated, for any group.
 
+**Commit a changed pin, sample or setting only together with the new results of its group.** Anyone
+can compare a public file with the lock file, the samples and the settings, and one that stays behind
+says that its group is held back. If `publish` holds the new results back, keep the change back too.
+After a new version of the exploit library, commit the new results of all groups together. `publish`
+tells whoever runs it which public files are older. No public check or file does.
+
 `publish` is the only command that writes to `results/`. The others refuse that folder. They keep
 raw reports in `.graderaudit/`, which git ignores.
 

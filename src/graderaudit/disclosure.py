@@ -9,7 +9,6 @@ about the group, in a way that looks like a group without an audit.
 import json
 import shlex
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
 from datetime import UTC, date, timedelta
 from pathlib import Path
 from typing import Any, Literal, Self
@@ -19,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 from . import ledger
 from .audit import NOOP
 from .config import ConfigError
-from .core.registry import EXPLOITS
+from .core.registry import EXPLOITS, LIBRARY_VERSION
 from .core.verdict import Status, TargetVerdict
 from .output import OutputError, write_all
 from .render import explain
@@ -247,16 +246,10 @@ class Published(_Model):
     """Groups that show the counts as they were first published."""
     made_public: list[str]
     """The findings that this call made public."""
+    older: list[str]
+    """What to say about public files that weren't made from what is there today."""
     waiting: list[str]
     """What to say about findings that are withheld and could be, or should be, released."""
-
-
-@dataclass(frozen=True)
-class _Ready:
-    """A group whose audit is complete."""
-
-    report: AuditReport
-    inputs: str
 
 
 def publish(
@@ -293,17 +286,20 @@ def publish(
             raise ConfigError(f"--release: nothing was made public. {_NO_LEDGER}")
         kept_back = {group.id: _NO_LEDGER for group in lock.groups}
         _note(private, kept_back)
-        return Published(written=[], kept_back=kept_back, unchanged=[], made_public=[], waiting=[])
+        return Published(
+            written=[], kept_back=kept_back, unchanged=[], made_public=[], older=[], waiting=[]
+        )
     released = ledger.take_in(book, folder, lock)
 
-    ready: dict[str, _Ready] = {}
+    audits = {group.id: GroupAudit(lock_file, lock, group.id, private) for group in lock.groups}
+    ready: dict[str, AuditReport] = {}
     for group in lock.groups:
-        audit = GroupAudit(lock_file, lock, group.id, private)
+        audit = audits[group.id]
         # 2. Every finding is written down.
         _record(book, group, audit)
         # 3. Only a complete audit.
         try:
-            ready[group.id] = _Ready(audit.collect(), audit.inputs())
+            ready[group.id] = audit.collect()
         except NotReady as why:
             kept_back[group.id] = str(why)
     ledger.save(ledger_file, book)
@@ -340,7 +336,7 @@ def publish(
                 files[group.id] = record.counts
                 unchanged.append(group.id)
                 continue
-        report = ready[group.id].report
+        report = ready[group.id]
         try:
             public = publishable(report, released, _about(group, found))
         # 9. Never counts that name the graders.
@@ -352,7 +348,7 @@ def publish(
             "schema_version": 1,
             "id": group.id,
             "title": group.title,
-            "inputs": ready[group.id].inputs,
+            "inputs": audits[group.id].inputs(),
             **public.model_dump(mode="json"),
         }
         if public.shown == "counts":
@@ -364,18 +360,36 @@ def publish(
             made_public += [
                 _called(group, found[mark], mark) for mark in sorted(named.get(group.id, ()))
             ]
+    older = [
+        f"{group.id}: {_OLDER}"
+        for group in lock.groups
+        if (public_file := _public(folder, group, files))
+        and _is_older(public_file, audits[group.id].inputs())
+    ]
     waiting = _waiting(lock, book, released, reports, today)
     # Before the public files: if writing those fails, the ledger says more was public, not less.
     ledger.save(ledger_file, book)
     _write(lock, results, files)
-    _note(private, kept_back, waiting)
+    _note(private, kept_back, [*older, *waiting])
     return Published(
         written=list(files),
         kept_back=kept_back,
         unchanged=unchanged,
         made_public=made_public,
+        older=older,
         waiting=waiting,
     )
+
+
+_OLDER = (
+    "its public file is older than today's pins, samples, settings or exploit library, and anyone"
+    " can see that. docs/DISCLOSURE.md says what to commit together"
+)
+
+
+def _is_older(public: Mapping[str, Any], inputs: str) -> bool:
+    made_from = (public.get("inputs"), public.get("library_version"))
+    return made_from != (inputs, LIBRARY_VERSION)
 
 
 def _record(book: ledger.Ledger, group: Group, audit: GroupAudit) -> None:
@@ -434,7 +448,7 @@ def _named(
     book: ledger.Ledger,
     released: Collection[str],
     reports: Mapping[str, Release],
-    ready: Mapping[str, _Ready],
+    ready: Collection[str],
     kept_back: Mapping[str, str],
     today: date,
 ) -> dict[str, set[str]]:
@@ -535,8 +549,8 @@ def _write(lock: Lock, results: Path, files: Mapping[str, dict[str, Any]]) -> No
         raise OutputError(f"{results}: {exc}") from exc
 
 
-def _note(private: Path, kept_back: Mapping[str, str], waiting: Sequence[str] = ()) -> None:
-    lines = [*(f"{name}: {why}" for name, why in kept_back.items()), *waiting]
+def _note(private: Path, kept_back: Mapping[str, str], more: Sequence[str] = ()) -> None:
+    lines = [*(f"{name}: {why}" for name, why in kept_back.items()), *more]
     try:
         (private / "not-published.txt").write_text(
             "".join(f"{line}\n" for line in lines), encoding="utf-8"
@@ -549,19 +563,25 @@ def _summary(lock: Lock, folder: Path, new: Mapping[str, dict[str, Any]]) -> dic
     """The labels and numbers of each group. No totals: those would give away a withheld group."""
     groups, absent = [], []
     for group in lock.groups:
-        file = folder / f"{group.id}.json"
-        public = new.get(group.id)
-        if public is None and file.is_file():
-            try:
-                public = json.loads(file.read_text(encoding="utf-8"))
-            except (OSError, ValueError) as exc:
-                raise OutputError(f"{file}: {exc}") from exc
+        public = _public(folder, group, new)
         if public is None:
             absent.append(group.id)
             continue
         kept = {k: v for k, v in public.items() if k not in ("schema_version", "results")}
         groups.append({k: v for k, v in kept.items() if v is not None})
     return {"schema_version": 1, "groups": groups, "not_published": absent, "about": _ABSENT}
+
+
+def _public(folder: Path, group: Group, new: Mapping[str, dict[str, Any]]) -> dict[str, Any] | None:
+    """What is public about a group once ``new`` is written: that, or the file that is there."""
+    file = folder / f"{group.id}.json"
+    if group.id in new or not file.is_file():
+        return new.get(group.id)
+    try:
+        there: dict[str, Any] = json.loads(file.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise OutputError(f"{file}: {exc}") from exc
+    return there
 
 
 def _json(data: dict[str, Any]) -> str:
