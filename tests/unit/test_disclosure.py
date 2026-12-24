@@ -1340,6 +1340,27 @@ def test_other_counts_than_those_in_the_ledger_close_the_group(project: Path) ->
     assert seen(project) == theirs
 
 
+def test_a_finding_dropped_by_hand_comes_back_from_its_report(project: Path) -> None:
+    """It turned out to be wrong. The page says to move the raw report away as well."""
+    ledger = project / ".graderaudit" / "ledger.json"
+
+    def drop() -> None:
+        content = json.loads(ledger.read_text())
+        content["groups"]["trees"]["findings"] = {}
+        ledger.write_text(json.dumps(content))
+
+    shrubs_and(project, *FOOLED)
+    invoke("publish")
+    drop()
+    assert invoke("publish").exit_code == 2
+    assert MAPLE in ledger.read_text()
+    drop()
+    forget_reports(project)
+    shrubs_and(project, *CLEAN)
+    assert invoke("publish").exit_code == 0
+    assert status(project) == "results"
+
+
 def test_what_was_drafted_counts_as_seen(project: Path) -> None:
     """The report may be sent, and the grader changed, before anything was published."""
     shrubs_and(project, *FOOLED)

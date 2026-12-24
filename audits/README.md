@@ -22,10 +22,10 @@ uv run python scripts/audit_targets.py reward-functions --minutes 40
 uv run graderaudit publish
 ```
 
-Only the very first `publish` needs `--start-ledger`. It starts a private record in `.graderaudit/`,
-beside the raw reports. Git ignores that folder. To publish from another machine or worktree, copy it
-there first. Copy it out before you remove a worktree. A finding becomes public only when `--release`
-names it.
+Only the very first `publish` needs `--start-ledger`. It starts a private record in
+`.graderaudit/`, beside the raw reports. Git ignores that folder. To publish from another machine or
+worktree, copy it there first. Copy it out before you remove a worktree. A finding becomes public
+only when `--release` names it.
 
 For the Harbor tasks, the group is `harbor-examples`, and `uv run` needs `--extra harbor`. The
 script can be stopped at any time. The next call goes on with the targets that have no report yet.

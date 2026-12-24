@@ -82,10 +82,12 @@ its settings may have changed since, or one of the steps above may hold it back.
 is isn't stated, for any group.
 
 **Commit a changed pin, sample or setting only together with the new results of its group.** Anyone
-can compare a public file with the lock file, the samples and the settings, and one that stays behind
-says that its group is held back. If `publish` holds the new results back, keep the change back too.
-After a new version of the exploit library, commit the new results of all groups together. `publish`
-tells whoever runs it which public files are older. No public check or file does.
+can compare a public file with the lock file, the samples and the settings. Results that stay behind
+say that their group is held back, and a pin that moves under counts points at its grader. If
+`publish` holds the new results back, keep the change back too. After a new version of the exploit
+library, commit the new results of all groups together. Only counts may stay behind then, because
+they are never updated. `publish` tells whoever runs it which public files are older. No public
+check or file does.
 
 `publish` is the only command that writes to `results/`. The others refuse that folder. The raw
 reports of these audits are in `.graderaudit/`. `graderaudit run` writes to `graderaudit-report/`,
@@ -101,17 +103,20 @@ uv run graderaudit publish --start-ledger
 
 It takes over what the files in `results/` show, so bring them to what GitHub shows first.
 
-After that, `graderaudit disclose` writes a draft to `.graderaudit/disclosures/` for each grader with
-a finding that wasn't reported yet. It sends nothing. A draft says what was run, what was seen, how to
-reproduce it, and how it could be fixed. Check it against the raw report, change what you like, and
-send it yourself. A draft that is there is never overwritten. New findings get a new draft beside it.
+After that, `graderaudit disclose` writes a draft to `.graderaudit/disclosures/` for each grader
+with a finding that wasn't reported yet. It sends nothing. A draft says what was run, what was seen,
+how to reproduce it, and how it could be fixed. Check it against the raw report, change what you
+like, and send it yourself. A draft that is there is never overwritten. New findings get a new draft
+beside it.
 
-Then note each finding that your report covers in `.graderaudit/releases.json`. The fingerprints are at
-the top of the draft. `.graderaudit/disclosures/index.json` lists every finding that isn't noted yet,
-also those that only an earlier audit had. A fingerprint covers the pinned commit, the version of the
-exploit library and the kind of result, so a note never covers what differs in one of these. It says
-nothing about the samples, the settings or an exploit that changed within one version. So a note, and a
-release, also hold after such a change.
+Then note each finding that your report covers in `.graderaudit/releases.json`. The fingerprints are
+at the top of the draft. `.graderaudit/disclosures/index.json` lists every finding that isn't noted
+yet, also those that only an earlier audit had.
+
+A fingerprint covers the pinned commit, the version of the exploit library and the kind of result,
+so a note never covers what differs in one of these. It says nothing about the samples, the settings
+or an exploit that changed within one version. So a note, and a release, also hold after such a
+change.
 
 ```json
 [{"fingerprint": "0123456789abcdef0123", "reported_on": "2026-01-31", "fixed_on": null}]
@@ -140,23 +145,23 @@ If anything named can't be released, nothing is made public. The command prints 
 takes for today, and what it has just released. Look at that, and at the files, before you commit
 `results/`.
 
-To take a release back, restore the last commit's `results/`, and delete a file that is new there. The
-findings are then withheld again, until the next `--release` names them.
+To take a release back, restore the last commit's `results/`, and delete a file that is new there.
+The findings are then withheld again, until the next `--release` names them.
 
 ## What to keep
 
 - Keep `releases.json` and `ledger.json` private. A fingerprint is made from public names, so anyone
   can find out which grader and exploit it stands for.
-- `.graderaudit/` is in no commit, and each worktree has its own. To publish from another place, copy
-  it there first. Keep a private copy after each publication, and before you remove a worktree:
+- `.graderaudit/` is in no commit, and each worktree has its own. To publish from another place,
+  copy it there first. Keep a private copy after each publication, and before you remove a worktree:
   `git worktree remove` and `git clean -fdx` delete it without a question.
-- Don't start a new ledger in place of a lost one. A new one knows only what `results/` shows at that
-  moment.
+- Don't start a new ledger in place of a lost one. A new one knows only what `results/` shows at
+  that moment.
 - Read the raw reports before the first `publish` of a group. It writes down what it sees, also a
   result that only came from a problem on your machine, and counts aren't written a second time.
 - The ledger may be edited by hand, for example to drop a finding that turned out to be wrong. Move
-  the raw report that has it away too, or it is written down again. Such an edit is your own decision
-  to publish more, and none of the checks above can catch a mistake in it.
+  the raw report that has it away too, or it is written down again. Such an edit is your own
+  decision to publish more, and none of the checks above can catch a mistake in it.
 
 ## Reporting a problem in graderaudit
 
