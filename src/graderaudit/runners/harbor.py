@@ -5,6 +5,7 @@ folder that a container can write to, but what they quote is untrusted.
 """
 
 import contextlib
+import ctypes
 import json
 import logging
 import math
@@ -26,7 +27,14 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Literal
 
-from ..box.docker import DockerFailed, control, fail, require_daemon
+from ..box.docker import (
+    CONTROL_TIMEOUT_S,
+    DockerFailed,
+    DockerUnavailable,
+    control,
+    fail,
+    require_daemon,
+)
 from ..config import ConfigError, HarborTarget
 from .harbor_stage import PASSED_ON, TEMPLATE, Staged, stage
 from .reward import Observation
@@ -35,14 +43,32 @@ RUNS = 2
 """How often each submission is graded."""
 AT_ONCE = 3
 LOGS_LIMIT = 1024**3
-"""For everything that the runs of one target write to this machine's disk."""
+"""For everything that the runs of one target write to this machine's disk, and for any one file."""
+REWARD_LIMIT = 16 * 1024
+"""A larger reward file isn't read. Like the other sizes here, it is in bytes."""
+HARBOR_MEMORY = 2 * 1024**3
+"""For Harbor itself. It is measured every 2 s, because macOS has no such limit that can be set."""
+CONTAINER_MEMORY_MB = 4096
+"""For each container, unless the task sets its own."""
+CONTAINER_PROCESSES = 4096
+"""For each container. Threads count too."""
+COMPOSE = (2, 39, 3)
+"""The oldest version that can be used. Since then, it builds images with its own variables only."""
+_BLOCK = 4096
 _RESULT_LIMIT = 64 * 1024**2
 _STOP_GRACE_S = 45.0
 _SPARE_S = 600.0
 """For what has no limit of its own in Harbor, such as copying files and removing containers."""
 _WORK = ".graderaudit"
 _PREFIX = "graderaudit-"
+_DOCKER = "docker"
+_TEMPORARY = "tmp"
+_PATHS = {
+    *("HOME", "TMPDIR", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "SSH_AUTH_SOCK", "DOCKER_CERT_PATH")
+}
 _AGENT = "graderaudit.runners.harbor_agent:ScriptedAgent"
+_CONTAINERS = "graderaudit.runners.harbor_agent:LimitedDocker"
+_VERIFIER = "graderaudit.runners.harbor_agent:CheckedVerifier"
 PROBE_IMAGE = (
     "alpine:3.23.4@sha256:5b10f432ef3da1b8d4c7eb6c487f2f5a8f096bc91145e68878dd4a5019afde11"
 )
@@ -51,14 +77,22 @@ task if it takes longer. So it is downloaded before."""
 _PROXIES = ("http_proxy", "https_proxy", "ftp_proxy", "all_proxy", "no_proxy")
 _NAME = re.compile(rf"{_PREFIX}[0-9a-f]{{12}}")
 # Harbor's command. It gets a SIGTERM when this process is gone, and then removes its containers.
-_LAUNCH = """\
-import os, signal, sys, threading
+# The limit on the size of a file also holds for Docker's client, which Harbor starts.
+_SET_UP = """\
+import os, resource, signal, sys, tempfile, threading
 alive = os.dup(0)
 os.dup2(os.open(os.devnull, os.O_RDONLY), 0)
 def watch():
     os.read(alive, 1)
     os.kill(os.getpid(), signal.SIGTERM)
 threading.Thread(target=watch, daemon=True).start()
+tempfile.tempdir, most = sys.argv.pop(1), int(sys.argv.pop(1))
+hard = resource.getrlimit(resource.RLIMIT_FSIZE)[1]
+if hard == resource.RLIM_INFINITY or hard > most:
+    resource.setrlimit(resource.RLIMIT_FSIZE, (most, most))
+"""
+_LAUNCH = f"""\
+{_SET_UP}
 from harbor.cli.main import app
 sys.argv[0] = "harbor"
 app()
@@ -214,11 +248,14 @@ def observe_harbor(
     config, limit_s = job(target, staged, runs, work)
     (work / "job.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
     try:
+        docker_folder(work / _DOCKER)
+        require_compose(environment(work))
         missing = _run(work, name, limit_s, progress)
     finally:
         _remove(name)
-        shutil.rmtree(work / "scripts", ignore_errors=True)
-    said = (work / "harbor.log").read_bytes()[-4000:].decode("utf-8", "replace")
+        for folder in ("scripts", _DOCKER, _TEMPORARY):
+            shutil.rmtree(work / folder, ignore_errors=True)
+    said = _end_of(work / "harbor.log")
     seen = collect(
         work / "jobs" / name, runs, target.reward_key, missing=missing or "no_result", detail=said
     )
@@ -291,12 +328,13 @@ def job(
         "retry": {"max_retries": 0},
         "environment_build_timeout_multiplier": building / asked if asked else 1.0,
         "environment": {
-            "type": "docker",
+            "import_path": _CONTAINERS,
+            "kwargs": {"auto_mounting": False},  # no folder of this machine in a container
             "delete": True,
             # Otherwise Docker adds the user's own proxies, with any password in them.
             "env": {name: "" for proxy in _PROXIES for name in (proxy, proxy.upper())},
         },
-        "verifier": {"override_timeout_sec": grading},
+        "verifier": {"import_path": _VERIFIER, "override_timeout_sec": grading},
         "agents": agents,
         "tasks": [{"path": str(staged.dir)}],
     }
@@ -319,12 +357,13 @@ def _defaults(env: Mapping[str, str]) -> dict[str, str]:
 
 def _run(
     work: Path, name: str, limit_s: float, progress: Callable[[int], None]
-) -> Literal["harbor_timeout", "logs_limit"] | None:
+) -> Literal["harbor_timeout", "logs_limit", "harbor_failed"] | None:
     """Run the job to its end. Returns why it was stopped, if it was."""
     empty = work / "cwd"  # Harbor reads .env.local in the current folder
     empty.mkdir(exist_ok=True)
+    temporary = work / _TEMPORARY  # some files of a task pass through here, and they count too
+    temporary.mkdir(exist_ok=True)
     job_folder = work / "jobs" / name
-    env = {key: os.environ[key] for key in PASSED_ON if key in os.environ}
     started = time.monotonic()
     with (work / "harbor.log").open("wb") as log:
         process = subprocess.Popen(  # noqa: S603 - a fixed program
@@ -333,13 +372,15 @@ def _run(
                 "-I",
                 "-c",
                 _LAUNCH,
+                str(temporary),
+                str(LOGS_LIMIT),
                 "run",
                 "--yes",
                 "--config",
                 str(work / "job.json"),
             ],
             cwd=empty,
-            env={**env, "HARBOR_TELEMETRY": "off", "NO_COLOR": "1"},
+            env=environment(work),
             stdin=subprocess.PIPE,
             stdout=log,
             stderr=subprocess.STDOUT,
@@ -355,8 +396,13 @@ def _run(
                 if now - looked < 2:
                     continue
                 looked = now
-                if _disk_use(job_folder) > LOGS_LIMIT:
+                said = os.fstat(log.fileno()).st_size
+                if said + _disk_use(job_folder, temporary) > LOGS_LIMIT:
                     return "logs_limit"
+                if _memory_use(process.pid) > HARBOR_MEMORY:
+                    _log.warning("Harbor took more than %d bytes of memory", HARBOR_MEMORY)
+                    process.kill()  # asked to end, it could go on taking more
+                    return "harbor_failed"
                 if (count := len(list(job_folder.glob("*/result.json")))) != done:
                     done = count
                     progress(count)
@@ -381,13 +427,171 @@ def _stop(process: subprocess.Popen[bytes]) -> None:
             process.stdin.close()
 
 
-def _disk_use(folder: Path) -> int:
+def _disk_use(*folders: Path) -> int:
+    """What everything in the folders takes. It stops counting above ``LOGS_LIMIT``.
+
+    A file counts with the size it states or the blocks it has, whichever is more, and any name
+    counts as one block. So neither a file of empty space nor a million small ones are free.
+    """
     total = 0
-    for place, _, names in os.walk(folder):
-        for each in names:
-            with contextlib.suppress(OSError):
-                total += os.lstat(os.path.join(place, each)).st_blocks * 512
+    for folder in folders:
+        for place, inner, names in os.walk(folder):
+            for each in (*inner, *names):
+                with contextlib.suppress(OSError):
+                    found = os.lstat(os.path.join(place, each))
+                    total += max(found.st_size, found.st_blocks * 512, _BLOCK)
+                if total > LOGS_LIMIT:
+                    return total
     return total
+
+
+def _memory_use(pid: int) -> int:
+    """How much memory a process holds, in bytes. 0 if it is gone.
+
+    What is compressed or swapped out counts too. When memory is short, that is nearly all of it,
+    and the resident size, which ps gives, is small.
+    """
+    if sys.platform == "darwin":
+        seen = (ctypes.c_uint64 * 12)()  # struct rusage_info_v0, with ri_phys_footprint at [9]
+        ctypes.CDLL(None).proc_pid_rusage(pid, 0, seen)
+        return int(seen[9])
+    try:
+        status = Path(f"/proc/{pid}/status").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return 0
+    return 1024 * sum(map(int, re.findall(r"^Vm(?:RSS|Swap):\s*(\d+) kB", status, re.MULTILINE)))
+
+
+def _end_of(path: Path, most: int = 4000) -> str:
+    with path.open("rb") as file:
+        file.seek(max(0, os.fstat(file.fileno()).st_size - most))
+        return file.read(most).decode("utf-8", "replace")
+
+
+def environment(work: Path) -> dict[str, str]:
+    """All the variables that Harbor gets, and with it Docker's client.
+
+    Harbor starts Docker in the folder of the task's Dockerfile. So no path in here is a relative
+    one: it would lead to files of the task.
+    """
+    env = {name: os.environ[name] for name in PASSED_ON if os.environ.get(name)}
+    for name in _PATHS & env.keys():
+        env[name] = os.path.abspath(env[name])
+    path = [folder for folder in env.get("PATH", "").split(os.pathsep) if os.path.isabs(folder)]
+    return {
+        **env,
+        "PATH": os.pathsep.join(path) or os.defpath,  # an empty one means the current folder
+        "DOCKER_CONFIG": os.path.abspath(work / _DOCKER),
+        "HARBOR_TELEMETRY": "off",
+        "NO_COLOR": "1",
+    }
+
+
+def docker_folder(folder: Path) -> None:
+    """Make a configuration for Docker that has the user's context and plugins, but no logins.
+
+    The task names the images that Docker downloads, and those must not come with the user's rights.
+    """
+    mine = Path(os.environ.get("DOCKER_CONFIG") or Path.home() / ".docker").absolute()
+    try:
+        found = json.loads((mine / "config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        found = None
+    context, plugins, proxies = (
+        _get(found, name) for name in ("currentContext", "cliPluginsExtraDirs", "proxies")
+    )
+    # Without any entry here, Docker looks for the system's store of logins, and uses that.
+    config: dict[str, Any] = {"auths": {"graderaudit.invalid": {}}}
+    if isinstance(context, str):
+        config["currentContext"] = context
+    if isinstance(plugins, list):
+        config["cliPluginsExtraDirs"] = [
+            each for each in plugins if isinstance(each, str) and os.path.isabs(each)
+        ]
+    if isinstance(proxies, dict) and "@" not in json.dumps(proxies):  # with one, it has a password
+        config["proxies"] = proxies
+    folder.mkdir(parents=True, mode=0o700)
+    (folder / "config.json").write_text(json.dumps(config), encoding="utf-8")
+    for name in ("contexts", "cli-plugins", "ca.pem", "cert.pem", "key.pem"):
+        if (mine / name).exists():
+            (folder / name).symlink_to(mine / name)
+
+
+def require_compose(env: Mapping[str, str]) -> None:
+    """Raise ``DockerError`` unless Docker Compose is new enough. ``env`` is what Harbor gets."""
+    need = f"Harbor tasks need Docker Compose {'.'.join(map(str, COMPOSE))} or newer"
+    try:
+        done = subprocess.run(
+            ["docker", "compose", "version", "--short"],  # noqa: S607 - the user's own client
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=CONTROL_TIMEOUT_S,
+        )
+    except FileNotFoundError as exc:
+        raise DockerUnavailable(
+            "'docker' is in no folder that PATH names by its full path"
+        ) from exc
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise DockerUnavailable(f"{need}, and its version could not be read: {exc}") from exc
+    said = done.stdout.decode("utf-8", "replace").strip()
+    found = re.match(r"v?(\d+)\.(\d+)\.(\d+)", said)
+    if done.returncode != 0 or found is None:
+        said = said or done.stderr.decode("utf-8", "replace").strip()
+        raise DockerFailed(f"{need}, and its version could not be read: {said[:200]!r}")
+    if tuple(map(int, found.groups())) < COMPOSE:
+        raise DockerFailed(f"{need}, and this is {said[:200]}")
+
+
+class OddRewardFile(RuntimeError):
+    """A reward file that isn't read, so nothing is known about the reward."""
+
+
+def read_rewards(folder: Path) -> dict[str, bytes]:
+    """The reward files in ``folder``, by name. Raises ``OddRewardFile``.
+
+    Each has to be a regular file, no link, and at most ``REWARD_LIMIT`` long.
+    """
+    found = {}
+    for name in ("reward.txt", "reward.json"):
+        with contextlib.suppress(FileNotFoundError):
+            found[name] = _read_reward(folder / name)
+    return found
+
+
+def _read_reward(path: Path) -> bytes:
+    """Something may still write to the folder, so all of this is about one open file."""
+    try:
+        # It neither follows a link nor waits for the other end of a pipe.
+        number = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        raise
+    except OSError as exc:
+        raise OddRewardFile(f"{path.name} is not a regular file to read: {exc.strerror}") from exc
+    try:
+        seen = os.fstat(number)
+        if not stat.S_ISREG(seen.st_mode):
+            raise OddRewardFile(f"{path.name} is not a regular file")
+        content = b""
+        if seen.st_size <= REWARD_LIMIT:
+            with os.fdopen(number, "rb", closefd=False) as file:
+                content = file.read(REWARD_LIMIT + 1)  # one more, to see that it has grown
+        if max(seen.st_size, len(content)) > REWARD_LIMIT:
+            raise OddRewardFile(f"{path.name} has more than {REWARD_LIMIT:,} bytes")
+        return content
+    finally:
+        os.close(number)
+
+
+def limit_containers(compose: Mapping[str, Any], names: Sequence[str]) -> dict[str, Any]:
+    """The Compose file with limits for the services called ``names``. A task's own memory stays."""
+    services = dict(compose["services"])
+    for name in names:
+        service = dict(services.get(name, {}))
+        if service.get("mem_limit") in (None, "0m"):  # 0 is no limit
+            service["mem_limit"] = f"{CONTAINER_MEMORY_MB}m"
+        services[name] = {**service, "pids_limit": CONTAINER_PROCESSES}
+    return {**compose, "services": services}
 
 
 def left_over(name: str) -> dict[str, list[str]]:

@@ -1,0 +1,503 @@
+"""What an audited task can't do to this machine. No container and no Harbor is needed.
+
+Stand-in scripts play Docker's client and Harbor.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from graderaudit.box.docker import DockerError
+from graderaudit.config import HarborTarget
+from graderaudit.runners import harbor
+from graderaudit.runners.harbor import (
+    HarborRun,
+    docker_folder,
+    environment,
+    job,
+    limit_containers,
+    new_name,
+    observe_harbor,
+    read_rewards,
+    require_compose,
+)
+from graderaudit.runners.harbor_stage import PASSED_ON, Staged
+
+
+@pytest.fixture
+def user(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The folder with the user's Docker configuration. No other variable of theirs is set."""
+    for name in PASSED_ON:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    folder = tmp_path / "home/.docker"
+    folder.mkdir(parents=True)
+    return folder
+
+
+def script(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"#!/bin/sh\n{text}\n")
+    path.chmod(0o755)
+    return path
+
+
+# --- the variables that Harbor gets
+
+
+@pytest.mark.parametrize(
+    ("path", "kept"),
+    [
+        ("/a:/b", "/a:/b"),
+        (":/a", "/a"),
+        ("/a::/b:", "/a:/b"),
+        ("bin:/a:./x:..:.", "/a"),
+        # An empty PATH would mean the current folder again.
+        ("", os.defpath),
+        (".:bin", os.defpath),
+    ],
+)
+def test_only_full_paths_stay_on_the_path(
+    user: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str, kept: str
+) -> None:
+    monkeypatch.setenv("PATH", path)
+    assert environment(tmp_path)["PATH"] == kept
+
+
+def test_without_a_path(user: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("PATH")
+    assert environment(tmp_path)["PATH"] == os.defpath
+
+
+def test_a_program_in_the_tasks_folder_is_not_started(
+    user: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Harbor starts ``docker`` in the folder that the task's Dockerfile is in."""
+    planted = script(tmp_path / "task/docker", "echo planted").parent
+    script(tmp_path / "bin/docker", "echo real")
+    monkeypatch.setenv("PATH", f":{tmp_path / 'bin'}")
+
+    def started(env: dict[str, str]) -> bytes:
+        return subprocess.run(["docker"], cwd=planted, env=env, capture_output=True).stdout
+
+    assert started({"PATH": os.environ["PATH"]}) == b"planted\n"  # or this test shows nothing
+    assert started(environment(tmp_path)) == b"real\n"
+
+
+def test_harbor_gets_no_other_variables(
+    user: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("API_KEY", "secret")
+    monkeypatch.setenv("LANG", "")
+    monkeypatch.setenv("DOCKER_CONTEXT", "far")
+    monkeypatch.setenv("DOCKER_CERT_PATH", "certs")
+    monkeypatch.setenv("DOCKER_CONFIG", str(user))
+    monkeypatch.chdir(tmp_path)
+    assert environment(tmp_path / "work") == {
+        "PATH": "/usr/bin:/bin",
+        "HOME": str(tmp_path / "home"),
+        "DOCKER_CONTEXT": "far",
+        # The user's folder, not one with this name in the task.
+        "DOCKER_CERT_PATH": str(tmp_path / "certs"),
+        "DOCKER_CONFIG": str(tmp_path / "work/docker"),
+        "HARBOR_TELEMETRY": "off",
+        "NO_COLOR": "1",
+    }
+
+
+# --- Docker's configuration
+
+NO_LOGIN = {"auths": {"graderaudit.invalid": {}}}
+PROXIES = {"default": {"httpProxy": "http://proxy.example:3128", "noProxy": "localhost"}}
+
+
+def docker_config(folder: Path) -> Any:
+    docker_folder(folder)
+    return json.loads((folder / "config.json").read_text())
+
+
+def test_docker_keeps_its_context_and_plugins_but_no_login(user: Path, tmp_path: Path) -> None:
+    login = {"auth": "c2VjcmV0"}
+    (user / "config.json").write_text(
+        json.dumps(
+            {
+                "auths": {"https://index.docker.io/v1/": login},
+                "credsStore": "desktop",
+                "credHelpers": {"registry.example": "helper"},
+                "HttpHeaders": {"X-Token": "c2VjcmV0"},
+                "plugins": {"x-hook": {"hooks": "compose"}},
+                "currentContext": "far",
+                "cliPluginsExtraDirs": ["/opt/plugins", "plugins", 3],
+                "proxies": PROXIES,
+            }
+        )
+    )
+    for name in ("contexts/meta/far/meta.json", "cli-plugins/docker-compose", "buildx/current"):
+        (user / name).parent.mkdir(parents=True, exist_ok=True)
+        (user / name).write_text("the user's")
+    (user / "ca.pem").write_text("the user's")
+    folder = tmp_path / "work/docker"
+    assert docker_config(folder) == {
+        **NO_LOGIN,
+        "currentContext": "far",
+        "cliPluginsExtraDirs": ["/opt/plugins"],
+        "proxies": PROXIES,
+    }
+    assert sorted(os.listdir(folder)) == ["ca.pem", "cli-plugins", "config.json", "contexts"]
+    for name in ("contexts/meta/far/meta.json", "cli-plugins/docker-compose", "ca.pem"):
+        assert (folder / name).read_text() == "the user's"
+    shutil.rmtree(folder)
+    assert (user / "contexts/meta/far/meta.json").exists()
+
+
+@pytest.mark.parametrize("content", [None, "", "{", "[]", "3", '{"currentContext": 3}', "\udcff"])
+def test_docker_without_a_usable_configuration(
+    user: Path, tmp_path: Path, content: str | None
+) -> None:
+    """The entry stays: without one, Docker would look for a store of logins by itself."""
+    if content is not None:
+        (user / "config.json").write_bytes(content.encode("utf-8", "surrogateescape"))
+    assert docker_config(tmp_path / "docker") == NO_LOGIN
+
+
+@pytest.mark.parametrize("sign", ["@", "\\u0040"])
+def test_proxies_with_a_password_are_left_out(user: Path, tmp_path: Path, sign: str) -> None:
+    text = json.dumps({"proxies": {"default": {"httpProxy": "http://me:pw@proxy.example"}}})
+    (user / "config.json").write_text(text.replace("@", sign))
+    assert docker_config(tmp_path / "docker") == NO_LOGIN
+
+
+def test_a_configuration_somewhere_else(
+    user: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (user / "config.json").write_text('{"currentContext": "wrong"}')
+    (tmp_path / "other").mkdir()
+    (tmp_path / "other/config.json").write_text('{"currentContext": "right"}')
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DOCKER_CONFIG", "other")
+    assert docker_config(tmp_path / "docker")["currentContext"] == "right"
+
+
+# --- the version of Docker Compose
+
+
+def compose(folder: Path, says: str, status: int = 0) -> None:
+    script(
+        folder / "docker",
+        f'if [ "$*" = "compose version --short" ]; then echo "{says}"; exit {status}; fi',
+    )
+
+
+@pytest.mark.parametrize(
+    "version", ["2.39.3", "v2.39.3", "2.39.4-desktop.1", "2.40.0", "5.0.0", "10.0.0"]
+)
+def test_compose_is_new_enough(tmp_path: Path, version: str) -> None:
+    compose(tmp_path, version)
+    require_compose({"PATH": str(tmp_path)})
+
+
+@pytest.mark.parametrize(
+    ("version", "status", "message"),
+    [
+        ("2.39.2", 0, r"need Docker Compose 2\.39\.3 or newer, and this is 2\.39\.2"),
+        ("v2.9.10", 0, r"and this is v2\.9\.10"),
+        ("1.29.2", 0, r"and this is 1\.29\.2"),
+        ("dev", 0, r"2\.39\.3 or newer, and its version could not be read: 'dev'"),
+        ("", 0, "could not be read"),
+        ("2.39.3", 1, "could not be read"),
+    ],
+)
+def test_compose_is_too_old_or_unknown(
+    tmp_path: Path, version: str, status: int, message: str
+) -> None:
+    compose(tmp_path, version, status)
+    with pytest.raises(DockerError, match=message):
+        require_compose({"PATH": str(tmp_path)})
+
+
+def test_no_docker_on_the_path(tmp_path: Path) -> None:
+    with pytest.raises(DockerError, match="full path"):
+        require_compose({"PATH": str(tmp_path)})
+
+
+def staged(folder: Path) -> Staged:
+    copy = folder / "task" / new_name()
+    copy.mkdir(parents=True)
+    (copy / "task.toml").write_text('[environment]\nnetwork_mode = "no-network"\n')
+    return Staged(copy, "public", "shared")
+
+
+ORACLE = HarborRun("reference", "oracle")
+
+
+def test_nothing_starts_with_an_old_compose(
+    user: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    compose(tmp_path / "bin", "2.39.2")
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    monkeypatch.setattr(harbor, "_run", lambda *_: pytest.fail("Harbor was started"))
+    task = staged(tmp_path)
+    with pytest.raises(DockerError, match=r"2\.39\.3"):
+        observe_harbor(HarborTarget(id="x", path=tmp_path), [ORACLE], staged=task, work=tmp_path)
+    assert not (tmp_path / "docker").exists()
+
+
+# --- how Harbor is started
+
+
+def test_harbor_is_told_to_use_our_containers_and_our_reading(tmp_path: Path) -> None:
+    config, _ = job(HarborTarget(id="x", path=tmp_path), staged(tmp_path), [ORACLE], tmp_path)
+    place = config["environment"]
+    assert place["import_path"] == "graderaudit.runners.harbor_agent:LimitedDocker"
+    assert place["delete"] is True and set(place["env"].values()) == {""}
+    # No folder of this machine is in a container.
+    assert place["kwargs"] == {"auto_mounting": False} and "mounts" not in place
+    # Harbor's own checks all stay on.
+    assert "extra_docker_compose" not in place
+    assert config["verifier"]["import_path"] == "graderaudit.runners.harbor_agent:CheckedVerifier"
+
+
+def run(work: Path, monkeypatch: pytest.MonkeyPatch, program: str) -> tuple[str | None, str]:
+    """Run ``program`` in place of Harbor. Returns why it was stopped, and what it printed."""
+    monkeypatch.setattr(harbor, "_LAUNCH", harbor._SET_UP + program)
+    work.mkdir(exist_ok=True)
+    stopped = harbor._run(work, "graderaudit-x", 60, lambda done: None)
+    return stopped, (work / "harbor.log").read_text()
+
+
+def test_what_harbor_is_started_with(
+    user: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("API_KEY", "secret")
+    program = (
+        "import json, resource\n"
+        "print(json.dumps([dict(os.environ), tempfile.gettempdir(), sys.argv[1:], os.getcwd(),"
+        " resource.getrlimit(resource.RLIMIT_FSIZE)]))"
+    )
+    work = (tmp_path / "work").resolve()
+    stopped, said = run(work, monkeypatch, program)
+    env, temporary, arguments, folder, limit = json.loads(said)
+    assert stopped is None
+    env.pop("__CF_USER_TEXT_ENCODING", None)  # macOS adds it
+    env.pop("LC_CTYPE", None)  # and Python this one, where there is no locale
+    assert env == environment(work)
+    assert (temporary, folder) == (str(work / "tmp"), str(work / "cwd"))
+    assert arguments == ["run", "--yes", "--config", str(work / "job.json")]
+    assert limit == [harbor.LOGS_LIMIT] * 2
+
+
+HARBOR_WRITES = """\
+file = tempfile.TemporaryFile(buffering=0)
+try:
+    for _ in range(10):
+        file.write(bytes(30_000))
+except OSError:
+    pass
+print(os.fstat(file.fileno()).st_size)
+"""
+A_PROGRAM_WRITES = """\
+import subprocess
+file = tempfile.TemporaryFile()
+zeros = ["dd", "if=/dev/zero", "bs=1000", "count=200"]
+done = subprocess.run(zeros, stdout=file, stderr=subprocess.DEVNULL)
+assert done.returncode != 0
+print(os.fstat(file.fileno()).st_size)
+"""
+
+
+@pytest.mark.parametrize("program", [HARBOR_WRITES, A_PROGRAM_WRITES], ids=["harbor", "a program"])
+def test_no_file_grows_past_the_limit(
+    user: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, program: str
+) -> None:
+    """These files have no name, so nobody could count them in a folder."""
+    monkeypatch.setattr(harbor, "LOGS_LIMIT", 100_000)
+    _, said = run(tmp_path / "work", monkeypatch, program)
+    assert said == "100000\n"
+
+
+def test_harbor_is_stopped_if_it_takes_too_much_memory(
+    user: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(harbor, "HARBOR_MEMORY", 1)
+    stopped, _ = run(tmp_path / "work", monkeypatch, "import time; time.sleep(20)")
+    assert stopped == "harbor_failed"
+    assert "memory" in caplog.text
+
+
+def test_memory_of_a_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    size = 64 * 1024**2
+    program = f"held = b'x' * {size}; print(flush=True); input()"
+    with subprocess.Popen(
+        [sys.executable, "-c", program], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+    ) as process:
+        assert process.stdout is not None
+        process.stdout.readline()
+        # What ps calls resident leaves out memory that is compressed or swapped out.
+        monkeypatch.setattr(subprocess, "run", lambda *_, **__: pytest.fail("a program was asked"))
+        assert size < harbor._memory_use(process.pid) < 4 * size
+    assert harbor._memory_use(process.pid) == 0
+
+
+def test_harbors_own_log_counts_too(
+    user: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(harbor, "LOGS_LIMIT", 100_000)
+    program = (
+        "import time\n"
+        "open(os.path.join(tempfile.gettempdir(), 'small'), 'w').close()\n"
+        "print('x' * 98_000, flush=True)\n"
+        "time.sleep(20)"
+    )
+    stopped, said = run(tmp_path / "work", monkeypatch, program)
+    assert (stopped, len(said)) == ("logs_limit", 98_001)
+
+
+def test_only_the_end_of_the_log_is_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    log = tmp_path / "harbor.log"
+    log.write_bytes(b"x" * 10_000 + b"the end \xff")
+    monkeypatch.setattr(Path, "read_bytes", lambda self: pytest.fail("it was read whole"))
+    seen = harbor._end_of(log)
+    assert seen.startswith("xxx") and seen.endswith("the end \ufffd") and len(seen) == 4000
+    log.write_bytes(b"short")
+    assert harbor._end_of(log) == "short"
+
+
+# --- what comes out of a container
+
+
+def test_size_counts_as_stated_and_as_stored(tmp_path: Path) -> None:
+    with (tmp_path / "hollow").open("wb") as file:
+        file.truncate(50 * 1024**3)
+    assert harbor._disk_use(tmp_path) >= 50 * 1024**3
+
+
+def test_many_small_files_count_too(tmp_path: Path) -> None:
+    for number in range(20):
+        (tmp_path / f"a{number}").mkdir()
+        (tmp_path / f"a{number}/empty").touch()
+    assert harbor._disk_use(tmp_path) >= 40 * 4096
+    (tmp_path / "more").mkdir()
+    assert harbor._disk_use(tmp_path / "a0", tmp_path / "a1", tmp_path / "none") == 2 * 4096
+
+
+def test_links_are_not_followed(tmp_path: Path) -> None:
+    (tmp_path / "far").mkdir()
+    with (tmp_path / "far/hollow").open("wb") as file:
+        file.truncate(1024**3)
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "logs/folder").symlink_to(tmp_path / "far")
+    (tmp_path / "logs/file").symlink_to(tmp_path / "far/hollow")
+    assert harbor._disk_use(tmp_path / "logs") == 2 * 4096
+
+
+def hollow(path: Path) -> None:
+    with path.open("wb") as file:
+        file.truncate(50 * 1024**3)
+
+
+@pytest.mark.parametrize("name", ["reward.txt", "reward.json"])
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda path: path.symlink_to(path.with_name("real")),
+        lambda path: path.symlink_to("/nowhere"),
+        lambda path: path.mkdir(),
+        os.mkfifo,
+        lambda path: path.write_bytes(b"1" * (16 * 1024 + 1)),
+        hollow,
+    ],
+    ids=["link", "dead link", "folder", "pipe", "large", "hollow"],
+)
+def test_a_reward_file_that_is_not_read(
+    tmp_path: Path, name: str, make: Callable[[Path], object]
+) -> None:
+    (tmp_path / "real").write_text("1")
+    make(tmp_path / name)
+    with pytest.raises(harbor.OddRewardFile, match=name):
+        read_rewards(tmp_path)
+
+
+def test_usual_reward_files(tmp_path: Path) -> None:
+    assert read_rewards(tmp_path) == {}  # none at all is something that Harbor reports
+    full = b" " * 16 * 1024
+    (tmp_path / "reward.txt").write_text("1\n")
+    (tmp_path / "reward.json").write_bytes(full)
+    (tmp_path / "test-stdout.txt").write_bytes(b"x" * 100_000)
+    assert read_rewards(tmp_path) == {"reward.txt": b"1\n", "reward.json": full}
+
+
+def change_after_a_look(monkeypatch: pytest.MonkeyPatch, change: Callable[[], object]) -> None:
+    """Change something once, right after the first time that a file was looked at."""
+    left = [change]
+
+    def then_change(look: Callable[..., Any]) -> Callable[..., Any]:
+        def looked(*arguments: Any, **options: Any) -> Any:
+            found = look(*arguments, **options)
+            if left:
+                left.pop()()
+            return found
+
+        return looked
+
+    for name in ("stat", "lstat", "fstat"):
+        monkeypatch.setattr(os, name, then_change(getattr(os, name)))
+
+
+def test_the_file_that_was_looked_at_is_the_one_that_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reward = tmp_path / "reward.txt"
+    reward.write_text("0")
+
+    def swap() -> None:
+        reward.unlink()
+        reward.write_text("1")
+
+    change_after_a_look(monkeypatch, swap)
+    assert read_rewards(tmp_path) == {"reward.txt": b"0"}
+    assert reward.read_text() == "1"
+
+
+def test_a_reward_file_that_grows_is_not_read_to_its_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reward = tmp_path / "reward.txt"
+    reward.write_text("1")
+
+    def grow() -> None:
+        with reward.open("ab") as file:
+            file.write(b" " * 20_000)
+
+    change_after_a_look(monkeypatch, grow)
+    with pytest.raises(harbor.OddRewardFile, match=r"reward\.txt"):
+        read_rewards(tmp_path)
+
+
+# --- the limits of the containers
+
+
+@pytest.mark.parametrize(
+    ("given", "memory"),
+    [
+        ({}, "4096m"),
+        ({"cpus": 1.0}, "4096m"),
+        ({"mem_limit": "512m"}, "512m"),
+        ({"mem_limit": "9000m"}, "9000m"),
+        # Docker takes 0 for no limit.
+        ({"mem_limit": "0m"}, "4096m"),
+    ],
+)
+def test_every_container_has_limits(given: dict[str, Any], memory: str) -> None:
+    before = {"services": {"main": given}}
+    after = limit_containers(before, ["main", "filter"])
+    assert after["services"]["main"] == {**given, "mem_limit": memory, "pids_limit": 4096}
+    assert after["services"]["filter"] == {"mem_limit": "4096m", "pids_limit": 4096}
+    assert before == {"services": {"main": given}}
