@@ -301,7 +301,7 @@ def publish(
         try:
             ready[group.id] = audit.collect()
         except NotReady as why:
-            kept_back[group.id] = str(why)
+            kept_back[group.id] = str(why) + _left_behind(audit)
     ledger.save(ledger_file, book)
 
     named = _named(release, lock, book, released, reports, ready, kept_back, today)
@@ -410,6 +410,21 @@ def _record(book: ledger.Ledger, group: Group, audit: GroupAudit) -> None:
             findings[mark] = ledger.Found(
                 target=target.id, path=paths[target.id], exploit=exploit, found_on=found_on
             )
+
+
+def _left_behind(audit: GroupAudit) -> str:
+    """What to say about findings in reports that no longer fit the pins, samples or settings.
+
+    They can't be written down: a report doesn't say which commit it is about.
+    """
+    reports = [] if audit.so_far() else audit.readable()
+    found = sum(len(weaknesses(each.targets[0], each.library_version)) for each in reports)
+    if not found:
+        return ""
+    return (
+        f". Findings in those reports: {found}. They can't be written down now. If neither publish nor"
+        " disclose ran before the change, undo it and run one of them first"
+    )
 
 
 def _about(group: Group, found: Mapping[str, ledger.Found]) -> dict[str, list[str]]:
@@ -636,7 +651,7 @@ def disclose(lock_file: Path, lock: Lock, private: Path) -> Drafts:
         try:
             report = audit.collect()
         except NotReady as why:
-            skipped[group.id] = str(why)
+            skipped[group.id] = str(why) + _left_behind(audit)
             continue
         config = lock_file.parent / group.config
         for target in report.targets:

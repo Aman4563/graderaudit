@@ -35,7 +35,9 @@ about it stays as it is.
 1. **The ledger comes first.** `.graderaudit/ledger.json` is the private record of what was public
    and which findings were seen. If it is missing or can't be read, nothing in `results/` changes.
 2. **Every finding is written down.** Also one of an audit that isn't complete. It stays in the
-   ledger, also if a later audit doesn't find it again or its grader is moved to another group.
+   ledger, also if a later audit doesn't find it again or its grader is moved to another group. Only
+   reports from before a change of the pins, samples or settings can't be used. Whoever runs the
+   command is then told how many findings they have.
 3. **Only a complete audit.** Every target has a report, made with the same versions, pins,
    settings and samples.
 4. **Nothing that would leave a grader with a finding behind.** A group is not written if it shares

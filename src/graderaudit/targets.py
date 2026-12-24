@@ -395,6 +395,10 @@ class GroupAudit:
             self._check_inputs()
         except NotReady:
             return []
+        return self.readable()
+
+    def readable(self) -> list[AuditReport]:
+        """The readable reports there are, whatever they were made from."""
         reports = []
         for pinned in self.group.targets:
             with suppress(NotReady):

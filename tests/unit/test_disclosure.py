@@ -1298,6 +1298,26 @@ def test_a_new_library_makes_a_public_file_older(
     assert f"shrubs: {OLDER}" not in result.stderr
 
 
+@pytest.mark.parametrize("command", ["publish", "disclose"])
+def test_the_owner_is_told_of_findings_in_reports_that_no_longer_fit(
+    project: Path, command: str
+) -> None:
+    """The pin moved before anything read them. They don't say which commit they are about."""
+    shrubs_and(project, *FOOLED)
+    lock = project / "audits" / "targets.lock.json"
+    pinned = lock.read_text()
+    move_pin(project)
+    trees, shrubs = (line for line in invoke(command).stderr.splitlines() if "changed" in line)
+    assert "Findings in those reports: 1." in trees and "undo it" in trees
+    assert "Findings" not in shrubs
+    ledger = project / ".graderaudit" / "ledger.json"
+    assert MAPLE not in ledger.read_text()
+    # What the message says to do.
+    lock.write_text(pinned)
+    invoke(command)
+    assert MAPLE in ledger.read_text()
+
+
 # What a public report must not have
 
 
