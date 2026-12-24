@@ -278,3 +278,21 @@ def test_a_link_in_the_place_of_the_work_folder(
     assert yours.parent.stat().st_mode & 0o777 == 0o755
     assert sorted(os.listdir(yours.parent)) == [".gitignore", ".zshrc"]
     assert not (tmp_path / "new").exists()
+
+
+def test_a_value_that_is_not_text_ends_only_this_task(task: HarborTarget, tmp_path: Path) -> None:
+    """Alternatives are run with the solution's variables, so those are read on this machine."""
+    with (task.path / "task.toml").open("a") as file:
+        file.write("\n[solution.env]\nA = 5\n")
+    fake = Fake()
+
+    def observe(
+        target: HarborTarget, staged: Staged, runs: Sequence[HarborRun]
+    ) -> Mapping[str, Sequence[Observation]]:
+        harbor.job(target, staged, runs, tmp_path / "work")
+        return fake(target, staged, runs)
+
+    target = task.model_copy(update={"alternatives": ("count.sh",)})
+    seen = audit_harbor(target, task.path.parent, set(EXPLOITS), observe)
+    assert (seen.verdict, seen.reason) == ("void", "bad_config")
+    assert not fake.runs

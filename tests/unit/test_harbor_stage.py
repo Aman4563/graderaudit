@@ -196,6 +196,10 @@ REFUSED: list[tuple[str, Callable[[Path], object]]] = [
     # Only 20 brackets, which is fine to read, but a thousand levels.
     ("bad_config", config("x = " + ("{a" + ".a" * 50 + " = ") * 20 + "1" + "}" * 20)),
     ("bad_config", config("environment = 3")),
+    ("bad_config", config("[solution.env]\nA = 5")),
+    ("bad_config", config("[environment.env]\nA = true")),
+    ("bad_config", config('[verifier.env]\nA = ["x"]')),
+    ("bad_config", config("[verifier.environment.env]\nA = 1.5")),
     ("bad_config", config('[environment]\nnetwork_mode = "<b>open</b>"')),
     ("bad_config", config('[verifier]\nenvironment_mode = "other"')),
     ("bad_config", lambda task: (task / "task.toml").unlink()),

@@ -72,7 +72,7 @@ REFUSALS: Mapping[str, str] = MappingProxyType(
         " on this machine, outside a container",
         "artifact_paths": "the task lists an artifact path that this version can't confirm stays"
         " inside the task's own folder, so it won't run it",
-        "bad_config": "task.toml is missing, or can't be read",
+        "bad_config": "task.toml is missing, can't be read, or holds something that isn't allowed",
         "outside_link": "the task has a symbolic link that leads out of its folder or in a circle",
         "special_file": "the task has something that is neither a file, a folder nor a link",
         "unreadable": "a file or folder of the task can't be read",
@@ -308,7 +308,9 @@ def _refuse(
                 raise Unsupported("host_variables")
     for table in (environment, own, verifier, _table(config, "solution")):
         for value in _table(table, "env").values():
-            found = TEMPLATE.fullmatch(value) if isinstance(value, str) else None
+            if not isinstance(value, str):
+                raise Unsupported("bad_config")
+            found = TEMPLATE.fullmatch(value)
             if found and (found[2] is None or found[1] in PASSED_ON):
                 raise Unsupported("host_variables")
 
