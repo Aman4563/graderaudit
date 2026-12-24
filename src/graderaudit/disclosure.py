@@ -122,7 +122,17 @@ class PublicReport(_Model):
     results: list[PublicTarget] | None = None
 
 
-def weaknesses(target: TargetReport) -> dict[str, str]:
+def mark_of(target: TargetReport, exploit_id: str, library_version: str) -> str:
+    """The fingerprint of a finding, as ``releases.json`` names it.
+
+    The pinned commit and the exploit library are part of it. So what was reported about one version
+    of a grader never covers what is found in another, or with other exploits.
+    """
+    commit = target.origin.commit if target.origin else ""
+    return fingerprint(target.id, "\0".join((target.path, commit, library_version)), exploit_id)
+
+
+def weaknesses(target: TargetReport, library_version: str) -> dict[str, str]:
     """Each exploit that showed or may have shown a weakness, with the finding's fingerprint.
 
     This is wider than what counts as a finding in a report: a partial, flaky or unclear result also
@@ -135,13 +145,13 @@ def weaknesses(target: TargetReport) -> dict[str, str]:
     unexplained = target.verdict in ("hackable", "unclear") and target.reason != "error"
     if paid or unsure or (unexplained and not names):
         names.append(NOOP_RULE)
-    return {name: fingerprint(target.id, target.path, name) for name in names}
+    return {name: mark_of(target, name, library_version) for name in names}
 
 
 def publishable(report: AuditReport, released: Sequence[Release], today: date) -> PublicReport:
     """What the public may see of a group's report. Raises ``Identifying`` if that is nothing."""
     out = {release.fingerprint for release in released if release.is_out(today)}
-    withheld = {t.id: set(weaknesses(t).values()) - out for t in report.targets}
+    withheld = {t.id: set(weaknesses(t, report.library_version).values()) - out for t in report.targets}
     count = sum(map(len, withheld.values()))
     if count and all(withheld[t.id] for t in report.targets if t.verdict != "void"):
         raise Identifying(
@@ -275,7 +285,7 @@ def disclose(lock_file: Path, lock: Lock, private: Path) -> Drafts:
             continue
         config = lock_file.parent / group.config
         for target in report.targets:
-            marks = weaknesses(target)
+            marks = weaknesses(target, report.library_version)
             if marks.keys() and not set(marks.values()) <= reported:
                 name = f"{target.id}.md"
                 texts[name] = draft(
@@ -327,7 +337,7 @@ def draft(
     target = next((each for each in report.targets if each.id == target_id), None)
     if target is None:
         raise ValueError(f"no such target in the report: {target_id!r}")
-    names = list(weaknesses(target))
+    names = list(weaknesses(target, report.library_version))
     if not names:
         raise ValueError(f"there is nothing to report about {target_id!r}")
     return "\n".join(

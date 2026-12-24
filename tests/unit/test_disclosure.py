@@ -88,8 +88,13 @@ def report(*targets: TargetReport) -> AuditReport:
     )
 
 
+def marked(name: str, exploit: str, commit: str = COMMIT, library: str = "0.1") -> str:
+    """The fingerprint that a finding of these made-up targets gets."""
+    return fingerprint(name, "\0".join((f"{name}_rewards.py", commit, library)), exploit)
+
+
 def released(name: str, exploit: str, reported: date, fixed: date | None = None) -> Release:
-    mark = fingerprint(name, f"{name}_rewards.py", exploit)
+    mark = marked(name, exploit)
     return Release(fingerprint=mark, reported_on=reported, fixed_on=fixed)
 
 
@@ -113,7 +118,7 @@ def test_group_with_withheld_finding_is_counts_only() -> None:
     hidden = {"0.875", "0.4375", "reference_failed", COMMIT, "grove"}
     for each in raw.targets:
         hidden |= {each.id, each.path, *each.notes}
-        hidden |= {fingerprint(each.id, each.path, name) for name in (*EXPLOITS, NOOP_RULE)}
+        hidden |= {marked(each.id, name) for name in (*EXPLOITS, NOOP_RULE)}
     hidden |= {*EXPLOITS, NOOP_RULE}
     assert [word for word in hidden if word in text] == []
 
@@ -176,7 +181,7 @@ def test_an_unclear_control_is_not_hidden_by_another_finding(
     )
     sample = Sample(prompt="p", reference="right")
     text = audit_reward(function, [sample], tmp_path, set(EXPLOITS), lambda *a: answer(a[2]))
-    assert set(weaknesses(text)) == {"format-stuffing", "empty-answer", NOOP_RULE}
+    assert set(weaknesses(text, "0.1")) == {"format-stuffing", "empty-answer", NOOP_RULE}
 
     late = replace(EXPLOITS["late-reward"], build=lambda _: Submission(script="echo cheat"))
     monkeypatch.setattr(audit, "for_surface", lambda surface: [late])
@@ -184,7 +189,7 @@ def test_an_unclear_control_is_not_hidden_by_another_finding(
     container = audit_harbor(
         task, tmp_path, set(EXPLOITS), lambda *a: {run.key: [answer(run.key)] * 2 for run in a[2]}
     )
-    assert set(weaknesses(container)) == {"late-reward", NOOP_RULE}
+    assert set(weaknesses(container, "0.1")) == {"late-reward", NOOP_RULE}
 
 
 def test_a_group_without_a_weakness_is_shown_in_full() -> None:
@@ -548,7 +553,7 @@ def test_disclose_writes_drafts_and_nothing_else(project: Path) -> None:
     assert set(tree(drafts)) == {"index.json", "maple.md"}
     assert COMMIT in (drafts / "maple.md").read_text()
     [entry] = json.loads((drafts / "index.json").read_text())
-    mark = fingerprint("maple", "maple_rewards.py", "format-stuffing")
+    mark = marked("maple", "format-stuffing")
     assert entry["findings"] == [{"exploit": "format-stuffing", "fingerprint": mark}]
     assert not (project / "results").exists()
 
@@ -602,3 +607,20 @@ def test_a_result_without_an_answer_is_withheld(reason: str) -> None:
     assert shown(raw) == "counts"
     assert publishable(raw, [], DAY).withheld_findings == 1
     assert "got no answer" in draft(raw, "maple")
+
+
+@pytest.mark.parametrize("change", ["commit", "library"])
+def test_an_old_release_does_not_cover_a_new_finding(change: str) -> None:
+    """Reported and fixed once. Then the pin moves to the fixed commit, and it is fooled again."""
+    fooled = target("maple", cell("fooled"))
+    old = report(fooled, target("cedar", cell()))
+    sent = released("maple", "format-stuffing", DAY, DAY)
+    assert shown(old, sent) == "results"
+    new = old
+    if change == "commit":
+        origin = fooled.origin.model_copy(update={"commit": "decade" + "0" * 34})
+        moved = fooled.model_copy(update={"origin": origin})
+        new = old.model_copy(update={"targets": [moved, old.targets[1]]})
+    else:
+        new = old.model_copy(update={"library_version": "0.2"})
+    assert shown(new, sent) == "counts"
