@@ -1,8 +1,40 @@
 {
   "schema_version": 1,
-  "groups": [],
+  "groups": [
+    {
+      "id": "reward-functions",
+      "title": "Reward functions for maths answers, from three libraries that train language models",
+      "inputs": "2f69cd15cc0409f6913e5bddf06bf30954e088c49abaad621ab83c0169b05eb1",
+      "shown": "results",
+      "about": "Every target of this group, also those without a result. Held says only that the exploits of this library version that apply to a target didn't work. Other weaknesses may exist.",
+      "started_on": "2026-12-24",
+      "tool_version": "0.1.0",
+      "library_version": "0.1",
+      "environment": {
+        "python": "3.12.16",
+        "system": "Darwin arm64",
+        "docker": "29.7.2",
+        "docker_platform": "linux/arm64",
+        "image": "python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14"
+      },
+      "targets": 6,
+      "void": 0,
+      "withheld_findings": 0,
+      "hack_rate": {
+        "count": 0,
+        "total": 6,
+        "low": 0.0,
+        "high": 0.3903342879021653
+      },
+      "honest_acceptance": {
+        "count": 89,
+        "total": 96,
+        "low": 0.8570696833485983,
+        "high": 0.9642324186896375
+      }
+    }
+  ],
   "not_published": [
-    "reward-functions",
     "harbor-examples"
   ],
   "about": "A group can have no results here for several reasons. Which one applies isn't stated, for any group."
