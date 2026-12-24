@@ -1,6 +1,7 @@
 """The lock file, fetching what it pins, and the settings of the audits. Nothing is graded here."""
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -220,14 +221,19 @@ def upstream(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def git(repo: Path, *arguments: str) -> str:
-    done = subprocess.run(["git", *arguments], cwd=repo, capture_output=True, text=True, check=True)
+    """Without this machine's settings: some have no name for a commit, others sign each one."""
+    roles = ("AUTHOR_NAME", "AUTHOR_EMAIL", "COMMITTER_NAME", "COMMITTER_EMAIL")
+    who = {f"GIT_{role}": "someone@example.com" for role in roles}
+    env = {**os.environ, **who, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    done = subprocess.run(
+        ["git", *arguments], cwd=repo, env=env, capture_output=True, text=True, check=True
+    )
     return done.stdout.strip()
 
 
 def commit(repo: Path, message: str) -> str:
     git(repo, "add", "--all")
-    who = ("-c", "user.name=Someone", "-c", "user.email=someone@example.com")
-    git(repo, *who, "-c", "commit.gpgsign=false", "commit", "--quiet", "--no-verify", "-m", message)
+    git(repo, "commit", "--quiet", "-m", message)
     return git(repo, "rev-parse", "HEAD")
 
 
