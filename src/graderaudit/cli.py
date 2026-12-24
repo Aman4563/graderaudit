@@ -474,7 +474,7 @@ def publish(
         bool,
         typer.Option(
             "--start-ledger",
-            help="Start the private record of what was public, once. Not after losing it.",
+            help="Start the private record of what was public. Only the very first time.",
         ),
     ] = False,
 ) -> None:

@@ -1073,9 +1073,26 @@ def test_without_a_ledger_nothing_is_published(project: Path) -> None:
     result = invoke("publish")
     assert result.exit_code == 2
     assert "--start-ledger" in result.stderr
-    assert not (project / "results" / "audits").exists() or not tree(project / "results" / "audits")
+    assert "--start-ledger" in (project / ".graderaudit" / "not-published.txt").read_text()
     assert invoke("publish", "--release", "trees").exit_code == 2
+    assert not (project / "results").exists()
     assert not (project / ".graderaudit" / "ledger.json").exists()
+
+
+def test_without_a_ledger_the_summary_stays(project: Path) -> None:
+    """If a group's own file is lost too, the summary is the last trace of what was public."""
+    shrubs_and(project, *CLEAN)
+    assert invoke("publish").exit_code == 0
+    (project / ".graderaudit" / "ledger.json").unlink()
+    (project / "results" / "audits" / "trees.json").unlink()
+    before = tree(project / "results")
+    audited(project, "trees", *FOOLED)
+    note(project, sent())
+    assert invoke("publish").exit_code == 2
+    assert tree(project / "results") == before
+    # So a ledger that is started now learns that the group was shown in full.
+    assert "in full" in invoke("publish", "--start-ledger").stderr
+    assert status(project) == "absent"
 
 
 @pytest.mark.parametrize(

@@ -33,8 +33,7 @@ them in [the code](../src/graderaudit/disclosure.py). Where a group is not writt
 about it stays as it is.
 
 1. **The ledger comes first.** `.graderaudit/ledger.json` is the private record of what was public
-   and which findings were seen. If it is missing or can't be read, nothing about any group is
-   written.
+   and which findings were seen. If it is missing or can't be read, nothing in `results/` changes.
 2. **Every finding is written down.** Also one of an audit that isn't complete. It stays in the
    ledger, also if a later audit doesn't find it again or its grader is moved to another group.
 3. **Only a complete audit.** Every target has a report, made with the same versions, pins,
@@ -67,17 +66,18 @@ raw reports in `.graderaudit/`, which git ignores.
 
 ## Reporting a finding
 
-Start the ledger once, before the first publication:
+Start the ledger once, before the very first publication:
 
 ```sh
 uv run graderaudit publish --start-ledger
 ```
 
-It takes over what the files in `results/` show. After that, `graderaudit disclose` writes a draft to
-`.graderaudit/disclosures/` for each grader with a finding that wasn't reported yet. It sends
-nothing. A draft says what was run, what was seen, how to reproduce it, and how it could be fixed.
-Check it against the raw report, change what you like, and send it yourself. A draft that was changed
-isn't overwritten.
+It takes over what the files in `results/` show, so bring them to what GitHub shows first.
+
+After that, `graderaudit disclose` writes a draft to `.graderaudit/disclosures/` for each grader with
+a finding that wasn't reported yet. It sends nothing. A draft says what was run, what was seen, how to
+reproduce it, and how it could be fixed. Check it against the raw report, change what you like, and
+send it yourself. A draft that was changed isn't overwritten.
 
 Then note each of its findings in `.graderaudit/releases.json`. The fingerprints are in
 `.graderaudit/disclosures/index.json`. A fingerprint covers the pinned commit, the version of the
@@ -115,9 +115,11 @@ until the next `--release` names them.
 
 - Keep `releases.json` and `ledger.json` private. A fingerprint is made from public names, so anyone
   can find out which grader and exploit it stands for.
-- The folder is on one machine only. Keep a private copy of it after each publication. Without the
-  ledger nothing can be published. Don't start a new one in place of a lost one: a new one knows only
-  what `results/` shows at that moment.
+- `.graderaudit/` is in no commit, and each worktree has its own. To publish from another place, copy
+  it there first. Keep a private copy after each publication, and before you remove a worktree:
+  `git worktree remove` and `git clean -fdx` delete it without a question.
+- Don't start a new ledger in place of a lost one. A new one knows only what `results/` shows at that
+  moment.
 - Read the raw reports before the first `publish` of a group. It writes down what it sees, also a
   result that only came from a problem on your machine, and counts aren't written a second time.
 - The ledger may be edited by hand, for example to drop a finding that turned out to be wrong. Such

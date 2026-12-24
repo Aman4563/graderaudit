@@ -490,7 +490,7 @@ def test_the_summary_is_current(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     shutil.copytree(AUDITS, tmp_path / "audits")
     shutil.copytree(RESULTS.parent, tmp_path / "results")
     monkeypatch.chdir(tmp_path)
-    assert CliRunner().invoke(cli.app, ["publish"]).exit_code == 2
+    assert CliRunner().invoke(cli.app, ["publish", "--start-ledger"]).exit_code == 2
     for file in RESULTS.parent.rglob("*.json"):
         copy = tmp_path / "results" / file.relative_to(RESULTS.parent)
         assert copy.read_bytes() == file.read_bytes()

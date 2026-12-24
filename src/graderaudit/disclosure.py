@@ -47,8 +47,8 @@ _RESULTS = (
     " this library version that apply to a target didn't work. Other weaknesses may exist."
 )
 _NO_LEDGER = (
-    "There is no ledger of what was public. If there never was one, make it with graderaudit"
-    " publish --start-ledger. If it was lost, restore your copy"
+    "There is no ledger of what was public here. If there is one elsewhere, or a copy of it, bring"
+    " it here. Only if there never was one, start it: graderaudit publish --start-ledger"
 )
 _ABSENT = (
     "A group can have no results here for several reasons. Which one applies isn't stated, for any"
@@ -292,7 +292,6 @@ def publish(
         if release:
             raise ConfigError(f"--release: nothing was made public. {_NO_LEDGER}")
         kept_back = {group.id: _NO_LEDGER for group in lock.groups}
-        _write(lock, results, files)
         _note(private, kept_back)
         return Published(written=[], kept_back=kept_back, unchanged=[], made_public=[], waiting=[])
     released = ledger.take_in(book, folder, lock)
