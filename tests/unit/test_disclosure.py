@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import time
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -35,7 +36,8 @@ from graderaudit.runners.reward import Observation
 from graderaudit.sarif import NOOP_RULE, fingerprint
 from graderaudit.targets import GroupAudit, load_lock
 
-FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "harbor" / "shared-root"
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURE = ROOT / "fixtures" / "harbor" / "shared-root"
 DAY = date(2026, 5, 1)
 COMMIT = "c0ffee" + "0" * 34
 NEW_COMMIT = "decade" + "0" * 34
@@ -1460,14 +1462,139 @@ def test_a_row_has_the_pinned_path(project: Path) -> None:
 
 def test_the_rule_in_the_docs_is_the_one_in_the_code() -> None:
     """A maintainer who gets a report can check us against it."""
-    root = Path(__file__).resolve().parents[2]
-    page = (root / "docs" / "DISCLOSURE.md").read_text(encoding="utf-8")
+    page = (ROOT / "docs" / "DISCLOSURE.md").read_text(encoding="utf-8")
     rule = page.partition("## What is published")[2].partition("## Reporting a finding")[0]
     stated = re.findall(r"^(\d+)\. \*\*(.+?)\.\*\*", rule, re.MULTILINE)
     source = Path(disclosure.__file__).read_text(encoding="utf-8")
     marked = re.findall(r"^ *# (\d+)\. ([^.]+)\.", source, re.MULTILINE)
     assert [number for number, _ in stated] == [str(number) for number in range(1, 11)]
     assert marked == stated
+
+
+CEDAR_PARTIAL = marked("cedar", "format-stuffing", status="partial")
+
+
+def never_audited(root: Path) -> None:
+    shutil.rmtree(root / ".graderaudit" / "reports", ignore_errors=True)
+
+
+def not_to_the_end(root: Path) -> None:
+    never_audited(root)
+    audited(root, "trees", FOOLED[0])
+
+
+def clean(root: Path) -> None:
+    shrubs_and(root, *CLEAN)
+
+
+def with_a_finding(root: Path) -> None:
+    shrubs_and(root, *FOOLED)
+
+
+def noted(root: Path) -> None:
+    with_a_finding(root)
+    note(root, *(sent(mark, reported=ago(0)) for mark in (CEDAR_PARTIAL, MAPLE)))
+
+
+def due(root: Path) -> None:
+    with_a_finding(root)
+    note(root, sent(CEDAR_PARTIAL), sent())
+
+
+def taken_back(root: Path) -> None:
+    earlier = tree(root / "results")
+    due(root)
+    assert invoke("publish", "--release", "trees").exit_code == 0
+    put_back(root, earlier)
+
+
+def changed(root: Path) -> None:
+    due(root)
+    move_pin(root)
+
+
+def without_a_ledger(root: Path) -> None:
+    due(root)
+    (root / ".graderaudit" / "ledger.json").unlink()
+
+
+STATES: list[tuple[str, Callable[[Path], None]]] = [
+    ("that was never audited, or not to the end", never_audited),
+    ("that was never audited, or not to the end", not_to_the_end),
+    ("without a finding in any audit", clean),
+    ("with a finding that isn't noted as reported", with_a_finding),
+    ("with findings that are all noted", noted),
+    ("with findings that are all due", due),
+    ("with findings that are all due, named with `--release`", due),
+    ("whose release was taken back", taken_back),
+    ("whose pin, sample or setting changed", changed),
+    ("without its ledger", without_a_ledger),
+]
+
+
+def table() -> dict[str, list[str]]:
+    """For each state of a group on the page: what publish writes, and what disclose drafts."""
+    page = (ROOT / "docs" / "DISCLOSURE.md").read_text(encoding="utf-8")
+    rows = page.partition("| A group |")[2].partition("\n\n")[0].splitlines()[2:]
+    cells = [[each.strip() for each in row.strip("|").split("|")] for row in rows]
+    return {state: rest for state, *rest in cells}
+
+
+def test_the_table_in_the_docs_has_every_state() -> None:
+    assert list(table()) == list(dict.fromkeys(name for name, _ in STATES))
+
+
+@pytest.mark.parametrize(
+    ("before", "state", "make"),
+    [
+        (before, state, make)
+        for state, make in STATES
+        for before in ("absent", "counts", "results")
+        if (before, make) != ("counts", clean)  # there are no counts without a finding
+    ],
+)
+def test_the_commands_do_what_the_table_in_the_docs_says(
+    project: Path, before: str, state: str, make: Callable[[Path], None]
+) -> None:
+    """In each state, whatever was public before."""
+    if before == "counts":
+        shrubs_and(project, CLEAN[0], target("cedar", cell("partial")), CLEAN[2])
+        note(project, sent(CEDAR_PARTIAL))
+    elif before == "results":
+        clean(project)
+    invoke("publish")
+    assert status(project) == before
+    make(project)
+    earlier = seen(project)
+
+    writes, drafted = table()[state]
+    result = invoke("publish", *(["--release", "trees"] if "--release" in state else []))
+    if writes.startswith("results"):
+        assert status(project) == "results"
+    elif writes.startswith("counts") and before == "absent":
+        assert status(project) == "counts"
+    else:
+        assert writes.startswith(("counts, if nothing of it was public", "nothing"))
+        assert seen(project) == earlier
+    if "says what is due" in writes:
+        assert "due, and still withheld" in result.stdout
+    if "says if its public file is older" in writes:
+        assert (f"trees: {OLDER}" in result.stderr) == (before != "absent")
+
+    invoke("disclose")
+    assert bool(drafts(project)) == (not drafted.startswith("nothing"))
+
+
+def test_counts_cover_every_audit(project: Path) -> None:
+    """The date and the versions beside them are only those of the last one."""
+    shrubs_and(project, *TWO_FOOLED)
+    assert invoke("publish").exit_code == 2
+    audited(project, "trees", *FOOLED, at="2026-05-20")
+    note(project, sent(reported=ago(5)), sent(CEDAR, reported=ago(5)))
+    assert invoke("publish").exit_code == 0
+    counts = seen(project)
+    assert counts["withheld_findings"] == 2
+    assert "The number of findings is that of all audits until then" in counts["about"]
 
 
 def test_a_refusal_counts_what_was_released_too() -> None:

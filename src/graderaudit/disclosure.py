@@ -40,6 +40,8 @@ _COUNTS = (
     " may show, that a grader pays for work that wasn't done. Each one counted here was reported"
     " privately first. Results can follow once every such finding is fixed, or was reported at"
     " least 30 days before. These counts are those of the first publication and aren't updated."
+    " The number of findings is that of all audits until then. The date and the versions are those"
+    " of the last one."
 )
 _RESULTS = (
     "Every target of this group, also those without a result. Held says only that the exploits of"
@@ -263,7 +265,7 @@ class Published(_Model):
     older: list[str]
     """What to say about public files that weren't made from what is there today."""
     waiting: list[str]
-    """What to say about findings that are withheld and could be, or should be, released."""
+    """Each finding that is withheld, and what it waits for."""
 
 
 def publish(

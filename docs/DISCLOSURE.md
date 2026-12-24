@@ -58,7 +58,24 @@ about it stays as it is.
 9. **Never counts that name the graders.** If every grader with a result has a finding, released or
    not, nothing is written.
 10. **Otherwise, counts.** How many graders, how many were void, and how many findings there are.
-    There is no row for a grader, no rate and no name of an exploit.
+    There is no row for a grader, no rate and no name of an exploit. The number of findings is that
+    of all audits until then. The date and the versions are those of the last one. The graders are
+    public, so somebody who reads them can still narrow down which ones a count is about.
+
+This is what the two commands do with a group. "Nothing" means that what is public stays as it is.
+Steps 4 and 9 can hold back more than the table says.
+
+| A group | `publish` writes | `disclose` drafts |
+|---|---|---|
+| that was never audited, or not to the end | nothing | nothing |
+| without a finding in any audit | results | nothing |
+| with a finding that isn't noted as reported | nothing | a report about it |
+| with findings that are all noted | counts, if nothing of it was public | nothing |
+| with findings that are all due | counts, if nothing of it was public, and says what is due | nothing |
+| with findings that are all due, named with `--release` | results | nothing |
+| whose release was taken back | nothing, until it is named again | nothing |
+| whose pin, sample or setting changed | nothing, until it is audited again, and says if its public file is older | nothing, until then |
+| without its ledger | nothing, about any group | nothing, about any group |
 
 **A group can have no results.** It may not have been audited yet, its audit may not be complete,
 its settings may have changed since, or one of the steps above may hold it back. Which of these it
@@ -70,8 +87,9 @@ says that its group is held back. If `publish` holds the new results back, keep 
 After a new version of the exploit library, commit the new results of all groups together. `publish`
 tells whoever runs it which public files are older. No public check or file does.
 
-`publish` is the only command that writes to `results/`. The others refuse that folder. They keep
-raw reports in `.graderaudit/`, which git ignores.
+`publish` is the only command that writes to `results/`. The others refuse that folder. The raw
+reports of these audits are in `.graderaudit/`. `graderaudit run` writes to `graderaudit-report/`,
+unless `--out` names another folder. Git ignores these two.
 
 ## Reporting a finding
 
@@ -91,7 +109,9 @@ send it yourself. A draft that is there is never overwritten. New findings get a
 Then note each finding that your report covers in `.graderaudit/releases.json`. The fingerprints are at
 the top of the draft. `.graderaudit/disclosures/index.json` lists every finding that isn't noted yet,
 also those that only an earlier audit had. A fingerprint covers the pinned commit, the version of the
-exploit library and the kind of result, so a note never covers what differs in one of these.
+exploit library and the kind of result, so a note never covers what differs in one of these. It says
+nothing about the samples, the settings or an exploit that changed within one version. So a note, and a
+release, also hold after such a change.
 
 ```json
 [{"fingerprint": "0123456789abcdef0123", "reported_on": "2026-01-31", "fixed_on": null}]
@@ -134,9 +154,9 @@ findings are then withheld again, until the next `--release` names them.
   moment.
 - Read the raw reports before the first `publish` of a group. It writes down what it sees, also a
   result that only came from a problem on your machine, and counts aren't written a second time.
-- The ledger may be edited by hand, for example to drop a finding that turned out to be wrong. Such
-  an edit is your own decision to publish more, and none of the checks above can catch a mistake in
-  it.
+- The ledger may be edited by hand, for example to drop a finding that turned out to be wrong. Move
+  the raw report that has it away too, or it is written down again. Such an edit is your own decision
+  to publish more, and none of the checks above can catch a mistake in it.
 
 ## Reporting a problem in graderaudit
 
