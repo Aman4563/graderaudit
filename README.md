@@ -71,6 +71,17 @@ npx playwright install && npm test    # the same page in three browser engines
 
 [How it is isolated, and what it can't stop](docs/browser-playground.md)
 
+## Continuous integration
+
+A composite [GitHub Action](action.yml) and a [pre-commit hook](.pre-commit-hooks.yaml) run the audit
+automatically. On a pull request the Action writes the report to the job summary, uploads SARIF to
+code scanning so a fooled grader shows as an annotation on the changed line, and fails the check with
+a new finding. With a baseline, only findings you haven't accepted fail it.
+
+![A pull request check failing, with a code-scanning annotation on the weakened grader](docs/images/demo-action.png)
+
+[How to set it up, and why its permissions are what they are](docs/ci.md)
+
 ## Policies
 
 - [Disclosure](docs/DISCLOSURE.md): how weaknesses in other people's graders are reported.

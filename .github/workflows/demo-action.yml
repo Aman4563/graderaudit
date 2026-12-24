@@ -1,0 +1,35 @@
+# Runs the graderaudit Action on this repository's own fixtures, to show it in a pull request.
+# It is deliberately an `on: pull_request` workflow with least privilege. Never use
+# `pull_request_target`: that runs with this repository's write token against a fork's code.
+name: demo-action
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # --changed-since needs the history back to the pull request's base
+      # The fixtures don't change when the tool does, so changed-only would then audit nothing.
+      - id: scope
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # Any failure of git counts as a change.
+          if git diff --quiet "${BASE}...HEAD" -- \
+            action.yml src pyproject.toml .github/workflows/demo-action.yml
+          then echo "changed-only=true" >> "$GITHUB_OUTPUT"
+          else echo "changed-only=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: ./
+        with:
+          config: fixtures/reward/hardened.toml
+          changed-only: ${{ steps.scope.outputs.changed-only }}
