@@ -56,9 +56,9 @@ image with the run's name. After SIGKILL, Harbor itself notices that the audit i
 
 ### Times and sizes
 
-All tests passed on both machines: GitHub's hosted `ubuntu-latest` (Docker 29.4.2, linux/amd64) and
-a Mac with Docker Desktop (29.7.2, linux/arm64). The whole test run took 10 and 18 minutes. The Mac
-was busy with other work, so its times are only a rough guide.
+All tests above passed on both machines: GitHub's hosted `ubuntu-latest` (Docker 29.4.2,
+linux/amd64) and a Mac with Docker Desktop (29.7.2, linux/arm64). The whole test run took 10 and 18
+minutes. The Mac was busy with other work, so its times are only a rough guide.
 
 One job is three submissions, each run twice, at most three at once.
 
@@ -79,6 +79,19 @@ With a separate grader, the grading time includes starting its container.
 These are the sizes that `docker image inspect` gives.
 
 Harbor removes the image of a task after each run. The last two and Docker's build cache stay.
+
+### What a task gets from the machine, and leaves on it
+
+These tests are newer, and ran only on GitHub's hosted machine.
+
+- Every container of a run had a limit on its memory and on its processes, and no folder of the
+  machine in it.
+- A task that sets `PLAIN = "$$HOME"` got a container that started with `$HOME` in it. What the
+  solution and the grader saw was `$$HOME`.
+- A registry that wants a login was asked by a build and by a download, and was sent none. The same
+  Docker sent one when it was asked directly.
+- A submission that left a file of 20 GiB in its logs was graded as usual, and no file above the
+  limit stayed on the machine. The test sets that limit to 100 MiB.
 
 ## What was only read in Harbor's source
 
@@ -105,12 +118,18 @@ on their own, unless it says so.
   like one that was held. So the audit wants proof that the script ran to its end, and otherwise
   reports an error.
 - **Environment variables.** A task can ask for variables of the machine that runs Harbor. The audit
-  refuses such tasks, and passes on only what Docker needs.
+  refuses such tasks, and passes on only what Docker needs. In what a container starts with, Docker
+  Compose also fills in `$NAME`, and takes `$$` for a plain dollar, as
+  [documented](https://docs.docker.com/reference/compose-file/interpolation/).
+- **The version of Docker Compose.** This was read in its own release notes and source. Since
+  [2.39.3](https://github.com/docker/compose/releases/tag/v2.39.3), a build starts with the
+  variables of the machine only, and not with those of the task. Older versions are refused.
 
 ## What this doesn't show
 
 - Pings and IPv6 weren't tried. Harbor's rules cover both, but that was only read.
-- Building the image has a network. Turning it off there would break most tasks.
+- Building the image has a network. Turning it off there would break most tasks. Nothing limits the
+  memory or the processes of a build either, or the space that Docker uses.
 - A container shares the kernel with its host, or with Docker's virtual machine. This doesn't
   protect against a flaw in the kernel or in Docker.
 - Podman, remote Docker hosts and Harbor's cloud environments weren't tried.

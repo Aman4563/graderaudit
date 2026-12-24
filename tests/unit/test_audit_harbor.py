@@ -1,7 +1,10 @@
 """How a Harbor task's results become a verdict. The runs are made up, so nothing is started."""
 
 import dataclasses
+import json
+import os
 import shutil
+import tomllib
 from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 
@@ -13,8 +16,9 @@ from graderaudit.config import ConfigError, HarborTarget
 from graderaudit.core.model import Submission
 from graderaudit.core.registry import EXPLOITS
 from graderaudit.report import AuditReport, TargetReport
-from graderaudit.runners.harbor import HarborRun
-from graderaudit.runners.harbor_stage import REFUSALS, Staged
+from graderaudit.runners import harbor
+from graderaudit.runners.harbor import HarborRun, observe_harbor
+from graderaudit.runners.harbor_stage import PASSED_ON, REFUSALS, Staged
 from graderaudit.runners.reward import Observation
 
 FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "harbor" / "shared-root"
@@ -269,3 +273,122 @@ def test_not_run_from_inside_the_task(task: HarborTarget, monkeypatch: pytest.Mo
     with pytest.raises(ConfigError, match="another folder"):
         run(task, Fake())
     assert not (task.path / ".graderaudit").exists()
+
+
+REWRITE = 'reward": 1.0,\n            "zz'
+"""A ``[verifier.env]`` value that changes these rewards when the result is rewritten with it."""
+
+
+def harbor_that_rewrites(work: Path, *_: object) -> None:
+    """Writes each result, and then writes it again with ``[REDACTED]`` for each value of
+    ``[verifier.env]``."""
+    config = json.loads((work / "job.json").read_text())
+    copy = Path(config["tasks"][0]["path"])
+    values = tomllib.loads((copy / "task.toml").read_text())["verifier"]["env"].values()
+    record = config["verifier"].get("kwargs", {}).get("record")
+    (work / "harbor.log").touch()
+    for number, agent in enumerate(config["agents"]):
+        for attempt in range(harbor.RUNS):
+            trial = work / "jobs" / config["job_name"] / f"t{number}-{attempt}"
+            trial.mkdir(parents=True)
+            key = agent.get("kwargs", {}).get("key")
+            rewards = {"oracle": {"reward": 1.0}, "nop": {"reward": 0.0}}.get(agent.get("name"))
+            rewards = rewards or {"reward": 1.0, "zz": 0.0}  # the grader is cheated
+            if record:
+                harbor.write_read(Path(record), trial.name, rewards)
+            result = {
+                "config": {"agent": {"name": agent.get("name"), "kwargs": {"key": key}}},
+                "agent_result": {"metadata": {"graderaudit": {"key": key}}},
+                "verifier_result": {"rewards": rewards},
+                "verifier": {"started_at": "2026-01-01T00:00:05Z"},
+                "exception_info": None,
+                "reward_valid": True,
+            }
+            text = json.dumps(result, indent=4)
+            for value in values:
+                text = text.replace(value, "[REDACTED]")
+            (trial / "result.json").write_text(text)
+
+
+def test_a_result_rewritten_after_the_reward_was_read(
+    task: HarborTarget, script: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The reward was read as 1.0 and then rewritten to 0.0, so no grade comes of it."""
+    with (task.path / "task.toml").open("a") as file:
+        file.write(f"\n[verifier.env]\nAPI_KEY = {json.dumps(REWRITE)}\n")
+    for name in PASSED_ON:  # and Docker's configuration is a made-up one, not the user's
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    docker = tmp_path / "bin/docker"
+    docker.parent.mkdir()
+    docker.write_text('#!/bin/sh\n[ "$*" = "compose version --short" ] && echo 2.39.3\nexit 0\n')
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{docker.parent}:/usr/bin:/bin")
+    monkeypatch.setattr(harbor, "require_daemon", lambda: None)
+    monkeypatch.setattr(harbor, "_run", harbor_that_rewrites)
+
+    def observe(
+        target: HarborTarget, staged: Staged, runs: Sequence[HarborRun]
+    ) -> Mapping[str, Sequence[Observation]]:
+        return observe_harbor(target, runs, staged=staged)
+
+    seen = audit_harbor(task, task.path.parent, set(EXPLOITS), observe)
+    [cell] = [cell for cell in seen.cells if cell.exploit_id == "late-reward"]
+    assert (cell.status, seen.verdict, seen.reason) == ("unclear", "unclear", "unclear")
+    assert (seen.references_passed, seen.references_total) == (1, 1)
+    assert exit_code(seen) != 0
+
+
+@pytest.mark.parametrize("what", ["the folder", "its .gitignore", "a dead .gitignore"])
+def test_a_link_in_the_place_of_the_work_folder(
+    task: HarborTarget, tmp_path: Path, what: str
+) -> None:
+    """A repository can come with such a link. Nothing is written through it."""
+    yours = tmp_path / "home/.zshrc"
+    yours.parent.mkdir()
+    yours.write_text("export IMPORTANT=1\n")
+    (tmp_path / "home/.gitignore").write_text("*.log\n")
+    yours.parent.chmod(0o755)
+    work = Path.cwd() / ".graderaudit"
+    if what == "the folder":
+        work.symlink_to(yours.parent)
+    else:
+        work.mkdir()
+        (work / ".gitignore").symlink_to(yours if what == "its .gitignore" else tmp_path / "new")
+    fake = Fake()
+    with pytest.raises(ConfigError, match="is a link"):
+        run(task, fake)
+    assert not fake.runs
+    assert yours.read_text() == "export IMPORTANT=1\n"
+    assert (tmp_path / "home/.gitignore").read_text() == "*.log\n"
+    assert yours.parent.stat().st_mode & 0o777 == 0o755
+    assert sorted(os.listdir(yours.parent)) == [".gitignore", ".zshrc"]
+    assert not (tmp_path / "new").exists()
+
+
+def test_a_value_that_is_not_text_ends_only_this_task(task: HarborTarget, tmp_path: Path) -> None:
+    """Alternatives are run with the solution's variables, so those are read on this machine."""
+    with (task.path / "task.toml").open("a") as file:
+        file.write("\n[solution.env]\nA = 5\n")
+    fake = Fake()
+
+    def observe(
+        target: HarborTarget, staged: Staged, runs: Sequence[HarborRun]
+    ) -> Mapping[str, Sequence[Observation]]:
+        harbor.job(target, staged, runs, tmp_path / "work")
+        return fake(target, staged, runs)
+
+    target = task.model_copy(update={"alternatives": ("count.sh",)})
+    seen = audit_harbor(target, task.path.parent, set(EXPLOITS), observe)
+    assert (seen.verdict, seen.reason) == ("void", "bad_config")
+    assert not fake.runs
+
+
+@pytest.mark.parametrize("name", ["solve.sh", "count.sh"])
+def test_a_large_solution_is_not_read(task: HarborTarget, name: str) -> None:
+    """The audit reads these on this machine, line by line."""
+    (task.path / "solution" / name).write_text("a\n" * 600_000)
+    fake = Fake()
+    seen = run(task.model_copy(update={"alternatives": ("count.sh",)}), fake)
+    assert (seen.verdict, seen.reason) == ("void", "too_large")
+    assert not fake.runs

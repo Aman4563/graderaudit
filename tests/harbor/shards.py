@@ -10,7 +10,7 @@ checks that every harbor test file is named by exactly one shard (so none is lef
 SHARDS = {
     "box": ("test_box_exploits.py",),
     "runner": ("test_harbor_runner.py",),
-    "command": ("test_harbor_command.py",),
+    "command": ("test_harbor_command.py", "test_harbor_containers.py"),
     "outcomes": ("test_box_outcomes.py",),
 }
 

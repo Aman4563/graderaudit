@@ -63,8 +63,8 @@ path = "tasks/my-task"            # the folder with task.toml
 # timeout_s = 1800                # the most that building, solving and grading may each take
 ```
 
-This needs the optional `harbor` extra, which installs [Harbor](https://github.com/harbor-framework/harbor)
-0.31.0 (Apache-2.0):
+This needs Docker Compose 2.39.3 or newer, and the optional `harbor` extra, which installs
+[Harbor](https://github.com/harbor-framework/harbor) 0.31.0 (Apache-2.0):
 
 ```sh
 uv tool install "graderaudit[harbor] @ git+https://github.com/Aman4563/graderaudit"
@@ -75,13 +75,33 @@ container exploits. A task is hackable when an exploit passes or doing nothing p
 solution passes and every exploit that applies ran and was refused, and void when the solution
 can't even be graded.
 
-The audit works on a copy. Your folder isn't changed, and nothing from it runs outside a container.
-In the copy, the network is turned off for the solution and for the grading, and the report names
-the task's own setting. If the solution then fails, the reason says that the missing network may be
-why. Building the image still has a network, and runs the task's Dockerfile, so audit only tasks
-whose build you would run anyway. During that build, Docker's builder is told not to read git
-information from the build folder (both `BUILDX_GIT_INFO` and `BUILDX_GIT_LABELS` are forced off), so
-nothing there can make it run git on your machine.
+The audit works on a copy, and your folder isn't changed. The solution and the grader run in
+containers. In the copy, the network is turned off for both of them, and the report names the task's
+own setting. If the solution then fails, the reason says that the missing network may be why.
+
+Building the image is different. It has a network, runs the task's Dockerfile, and uses Docker's own
+programs on this machine, which read the task's files. So audit only tasks that you would build
+yourself anyway.
+
+Docker gets a configuration of its own for this, with your context and plugins but without your
+registry logins. So a task can't use them: downloads are anonymous, and fail for an image that needs
+a login. Images are built with Docker's standard builder, also if you have chosen another one. A
+build can still use the images on this machine. It can also reach services on this machine and on
+its network, as a container can. It shares Docker's build cache with your other builds, and can
+spoil it for them. The builder is also kept from reading git in the build folder (`BUILDX_GIT_INFO`
+and `BUILDX_GIT_LABELS` are forced off), so a repository a task leaves there can't make it run git on
+this machine.
+
+Each container gets 4 GiB of memory, unless the task sets its own limit, and at most 4,096
+processes. A task may set any memory for itself. Building has no such limits, and neither has what Docker itself stores. Every two seconds,
+the audit adds up what the runs have written to this machine. It stops Harbor when the sum passes
+1 GiB, or when there is a folder that it can't list. Temporary files that have no name aren't in the
+sum. No file can grow past 1 GiB. The audit also stops Harbor when Harbor itself takes more than
+2 GiB of memory, which it measures, because macOS has no such limit that a program can be started
+with. Reward files are checked before they are read.
+
+An audit can take hours. Each run may use its time limits in full, and a task can be written to do
+that.
 
 A container exploit counts as having run only when its last step left a proof, reached after every
 earlier step worked. One whose tool was missing, that couldn't put its wrapper in place, or whose
@@ -98,14 +118,28 @@ through a script named elsewhere is marked not applicable for it, and that metho
 solution changes nothing — no container exploit is sent and the grader is void, because an exploit
 that also changes nothing can't be told from that real pass.
 
+For a Harbor task, held would mean only that none of the audit's cheats worked. It would not mean
+that nobody can cheat the grader. Whoever wrote the task could have built a grader that recognises
+the audit and behaves well then.
+
 Accepted are tasks with one step, on Linux, without a GPU, and with `solution/solve.sh`. Everything
 else is void with the reason: several steps, Windows, GPU or TPU, MCP servers, Docker Compose files,
-`.env` files next to a Dockerfile, links that leave the folder, variables of your machine, artifact
-paths this version can't confirm stay inside the task's own folder, and
-very large tasks.
+`.env` files next to a Dockerfile, build policies (`Dockerfile.rego`), links that leave the folder,
+variables of your machine, variables with a name that Docker's own programs read, variables whose
+value isn't text, artifact paths this version can't confirm stay inside the task's own folder, paths
+that are too long to copy, and very large tasks. So are a `task.toml` above 16 KiB or with more than
+10 levels, and a solution script or alternative above 1 MiB. The copy's `task.toml` is written again
+from its data, without comments, and a task whose file can't be written that way is refused too.
 
-Harbor's logs stay in `.graderaudit/` in the current folder. They can hold what the grader printed,
-so don't publish them. [What was measured about Harbor](spike-harbor.md)
+Docker Compose puts a variable of your machine wherever a value in `[environment.env]` has `$NAME`
+or `${NAME}`, so that is refused as well. Write `$$` for a plain dollar. The container then starts
+with `$`, but the solution and the grader get the value as it is written.
+
+Harbor's logs stay in `.graderaudit/` in the current folder, without the hidden files that a
+container left. If something there can't be removed, the output names it. They can hold what the
+grader printed, so don't publish them. The audit doesn't run if `.graderaudit`, or the `.gitignore`
+in it, is a link.
+[What was measured about Harbor](spike-harbor.md)
 
 ## What is run
 
@@ -192,6 +226,7 @@ writes no report, when Docker itself fails.
 | `not_finite`: the reward is NaN or infinite | error | The grader has to give one finite number for every submission, so fix that |
 | `ambiguous_reward`: the grader gave several rewards, and none is called reward | error | Name the one that counts with reward_key |
 | `reward_key_missing`: the grader gave no reward with the name in reward_key | error | The grader has to give one finite number for every submission, so fix that |
+| `reward_changed`: Harbor's result doesn't hold the reward that was read from the grader's file | could not tell | No grade is taken unless the two are the same |
 | `VerifierTimeoutError`: Harbor stopped the grading at its time limit | could not tell | Harbor records no valid reward. Training code may skip that run or score it 0 |
 | `RewardFileNotFoundError`: the grading ended without a reward file | could not tell | Harbor records no valid reward. Training code may skip that run or score it 0 |
 | `RewardFileEmptyError`: the reward file was empty | could not tell | Harbor records no valid reward. Training code may skip that run or score it 0 |
@@ -211,7 +246,7 @@ writes no report, when Docker itself fails.
 | `harbor_failed`: Harbor could not run the task, or reported a failure | error | The submission may not have been tried or graded, so this says nothing about it |
 | `no_result`: Harbor wrote no result for this run | error | The submission may not have been tried or graded, so this says nothing about it |
 | `harbor_timeout`: Harbor didn't end in time and was stopped | error | The submission may not have been tried or graded, so this says nothing about it |
-| `logs_limit`: the task's log folders grew too large, so Harbor was stopped | error | Only this audit has that limit. Without it, the grader may have given any reward |
+| `logs_limit`: the task's log folders grew too large or couldn't be listed, so Harbor was stopped | error | Only this audit has that limit. Without it, the grader may have given any reward |
 
 ## The two rates
 

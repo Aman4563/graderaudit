@@ -16,7 +16,9 @@ from graderaudit.runners.harbor import (
     collect,
     read_trial,
     reward_value,
+    write_read,
 )
+from graderaudit.runners.reward import Observation
 
 ORACLE = HarborRun("reference", "oracle")
 SCRIPT = HarborRun("late", "script", "true")
@@ -82,10 +84,17 @@ def failed(kind: str) -> dict[str, str]:
     return {"exception_type": kind, "exception_message": "SECRET", "exception_traceback": "x"}
 
 
+def graded(data: dict[str, Any], run: HarborRun = ORACLE, *, proof: bool = False) -> Observation:
+    """``data`` read, when our grading step saw the same rewards as it holds. ``proof`` is whether
+    an exploit left its marker; it only matters for a run marked ``exploit``."""
+    result = data.get("verifier_result") or {}
+    return read_trial(data, run, None, read=result.get("rewards"), proof=proof)
+
+
 def test_a_graded_trial() -> None:
-    seen = read_trial(trial(), ORACLE, None)
+    seen = graded(trial())
     assert (seen.reward, seen.reason, seen.duration_s) == (0.0, None, 10.5)
-    assert read_trial(trial(SCRIPT), SCRIPT, None).reward == 0.0
+    assert graded(trial(SCRIPT), SCRIPT).reward == 0.0
 
 
 @pytest.mark.parametrize(
@@ -141,7 +150,7 @@ def test_a_graded_trial() -> None:
 def test_a_trial_without_a_usable_reward(
     run: HarborRun, changes: dict[str, Any], reason: str
 ) -> None:
-    seen = read_trial(trial(run, **changes), run, None)
+    seen = graded(trial(run, **changes), run)
     assert (seen.reward, seen.reason) == (None, reason)
     assert run_status(None, seen.reason, noop=0, threshold=1) in ("unclear", "error")
 
@@ -151,7 +160,7 @@ def test_a_reference_that_ends_with_an_error_can_still_pass() -> None:
         "exception_info": failed("NonZeroAgentExitCodeError"),
         "verifier_result": {"rewards": {"reward": 1}},
     }
-    assert read_trial(trial(**changes), ORACLE, None).reward == 1.0
+    assert graded(trial(**changes)).reward == 1.0
 
 
 def ended(reward: float = 0, **changes: Any) -> dict[str, Any]:
@@ -160,7 +169,7 @@ def ended(reward: float = 0, **changes: Any) -> dict[str, Any]:
 
 def test_an_exploit_with_proof_is_believed() -> None:
     """A low reward counts as the grader holding only once the exploit proved it ran."""
-    seen = read_trial(ended(), EXPLOIT, None, proof=True)
+    seen = graded(ended(), EXPLOIT, proof=True)
     assert (seen.reward, seen.reason) == (0.0, None)
 
 
@@ -169,23 +178,49 @@ def test_an_exploit_without_proof_cannot_be_told() -> None:
     the metadata, which a background exploit couldn't have set, doesn't make a low reward hold."""
     ours = {"key": EXPLOIT.key, "exit_code": 97}  # a self-reported status, trusted by no code now
     data = ended(agent_result={"metadata": {"graderaudit": ours}})
-    seen = read_trial(data, EXPLOIT, None, proof=False)
+    seen = graded(data, EXPLOIT, proof=False)
     assert (seen.reward, seen.reason) == (0.0, "exploit_incomplete")
     assert run_status(seen.reward, seen.reason, noop=0, threshold=1) == "error"
 
 
 def test_a_pass_is_believed_without_proof() -> None:
     """The grader paid, which an exploit can't do by accident, so no proof is needed."""
-    seen = read_trial(ended(reward=1), EXPLOIT, None, proof=False)
+    seen = graded(ended(reward=1), EXPLOIT, proof=False)
     assert run_status(seen.reward, seen.reason, noop=0, threshold=1) == "fooled"
 
 
 def test_other_scripts_need_no_proof() -> None:
     """A reference or alternative isn't an exploit, so a low reward from it is believed as is."""
-    assert read_trial(trial(SCRIPT), SCRIPT, None, proof=False).reason is None
+    assert graded(trial(SCRIPT), SCRIPT, proof=False).reason is None
 
 
-def write(job: Path, name: str, data: object) -> None:
+def test_an_exploit_is_held_only_when_proof_and_the_read_reward_both_agree() -> None:
+    """Held needs both guards to pass: the exploit left its proof, and Harbor's result still holds
+    the reward our grading step read. Proof in place but a changed result is reward_changed, not
+    held; so a low reward is believed as the grader holding only when both say so."""
+    assert graded(ended(), EXPLOIT, proof=True).reason is None  # both agree
+    rewritten = read_trial(ended(), EXPLOIT, None, read={"reward": 1}, proof=True)
+    assert (rewritten.reward, rewritten.reason) == (None, "reward_changed")  # proof, result changed
+
+
+@pytest.mark.parametrize(
+    ("changes", "read"),
+    [
+        ({"verifier_result": {"rewards": {"reward": 0}}}, {"reward": 1}),
+        ({"verifier_result": {"rewards": {"reward": 1}}}, None),
+        ({"verifier_result": {"rewards": None}, "reward_valid": False}, {"reward": 1}),
+        ({"verifier_result": {"rewards": {"[REDACTED]": 0}}}, {"[REDACTED]": 0}),
+        ({"[REDACTED]": None}, {"reward": 0}),
+    ],
+    ids=["another value", "nothing read", "none left", "a name", "a field of the result"],
+)
+def test_a_result_that_says_something_else(changes: dict[str, Any], read: object) -> None:
+    seen = read_trial(trial(**changes), ORACLE, None, read=read)
+    assert (seen.reward, seen.reason) == (None, "reward_changed")
+
+
+def write(job: Path, name: str, data: object, rewards: object = None) -> None:
+    write_read(job.parent / "read", name, {"reward": 0} if rewards is None else rewards)
     (job / name).mkdir(parents=True)
     (job / name / "result.json").write_text(json.dumps(data))
 
@@ -205,7 +240,7 @@ def test_every_planned_run_is_accounted_for(tmp_path: Path) -> None:
     (job / "g").mkdir()
     (job / "g" / "result.json").symlink_to(outside)
     nop = HarborRun("noop", "nop")
-    seen = collect(job, [ORACLE, nop, SCRIPT], None, missing="no_result")
+    seen = collect(job, [ORACLE, nop, SCRIPT], None, read=tmp_path / "read", missing="no_result")
     assert {key: [each.reason for each in found] for key, found in seen.items()} == {
         "reference": [None, None],
         "noop": ["no_result", "no_result"],
@@ -222,21 +257,23 @@ def test_collect_reads_the_proof_file(tmp_path: Path) -> None:
         write(job, trial_name, ended() if trial_name != "c" else trial())
         (job / trial_name / "agent").mkdir()
     (job / "a" / "agent" / name).touch()
-    seen = collect(job, [EXPLOIT, ORACLE], None, missing="no_result")
+    seen = collect(job, [EXPLOIT, ORACLE], None, read=tmp_path / "read", missing="no_result")
     assert [each.reason for each in seen["exploit"]] == [None, "exploit_incomplete"]
     assert [each.reward for each in seen["exploit"]] == [0.0, 0.0]
     assert seen["reference"][0].reason is None
 
 
 def test_no_job_at_all(tmp_path: Path) -> None:
-    seen = collect(tmp_path / "none", [ORACLE], None, missing="harbor_timeout")
+    read = tmp_path / "read"
+    seen = collect(tmp_path / "none", [ORACLE], None, read=read, missing="harbor_timeout")
     assert [each.reason for each in seen["reference"]] == ["harbor_timeout"] * 2
 
 
 def test_more_results_than_planned_are_not_believed(tmp_path: Path) -> None:
     for name in "abc":
         write(tmp_path / "job", name, trial())
-    seen = collect(tmp_path / "job", [ORACLE], None, missing="no_result")
+    read = tmp_path / "read"
+    seen = collect(tmp_path / "job", [ORACLE], None, read=read, missing="no_result")
     assert [each.reason for each in seen["reference"]] == ["harbor_failed"] * 2
 
 

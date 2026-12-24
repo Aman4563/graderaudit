@@ -4,6 +4,7 @@ import json
 import os
 import socket
 import tempfile
+import time
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
@@ -90,7 +91,7 @@ def test_stage_forces_no_network(task: Path, tmp_path: Path) -> None:
     assert data["verifier"]["timeout_sec"] == 30.0
     assert "network_mode" not in data["verifier"]
     assert "allowed_hosts" not in text and "allow_internet" not in text
-    for kept in ("# who wrote this", "# kept", "# kept too", 'WORDS = "a b"', '"odd key"'):
+    for kept in ('WORDS = "a b"', '"odd key"'):
         assert kept in text
     assert data["metadata"] == {"odd key": "ünïcode"}
     assert result.mode == "separate"
@@ -175,6 +176,13 @@ REFUSED: list[tuple[str, Callable[[Path], object]]] = [
     ("host_variables", config('[verifier.env]\nKEY = "${HOME:-x}"')),
     ("host_variables", config('[solution.env]\nKEY = "${API_KEY}"')),
     ("host_variables", config('[verifier.environment.env]\nKEY = "${API_KEY}"')),
+    ("host_variables", config('[verifier.environment.env]\nKEY = "$HOME"')),
+    ("docker_names", config('[environment.env]\nCOMPOSE_PROFILES = "x"')),
+    ("docker_names", config('[environment.env]\nDOCKER_DEFAULT_PLATFORM = "x"')),
+    ("docker_names", config('[environment.env]\nBUILDX_GIT_INFO = "x"')),
+    ("docker_names", config('[verifier.environment.env]\nBUILDKIT_PROGRESS = "x"')),
+    ("build_policy", add("environment/Dockerfile.rego")),
+    ("build_policy", add("tests/dockerfile.Rego")),
     ("artifact_paths", config('artifacts = ["/logs/artifacts/a/b", "/logs/artifacts"]')),
     ("artifact_paths", config('artifacts = ["/Logs/Artifacts/a"]')),
     ("artifact_paths", config('artifacts = ["/logs"]')),
@@ -182,10 +190,18 @@ REFUSED: list[tuple[str, Callable[[Path], object]]] = [
     ("artifact_paths", config('[[artifacts]]\nsource = "/a"\ndestination = "logs/artifacts/b"')),
     ("artifact_paths", config('[[artifacts]]\nsource = "/a"\ndestination = "./LOGS//artifacts/b"')),
     ("artifact_paths", config('[[artifacts]]\nsource = "/logs/artifacts"\nexclude = ["x"]')),
+    ("too_large", add("solution/solve.sh", "a\n" * (512 * 1024) + "a")),
     ("bad_config", config("artifacts = 3")),
     ("bad_config", config("artifacts = [3]")),
     ("bad_config", config("not toml")),
+    ("bad_config", config("# " + "x" * 16 * 1024)),
+    # Only 20 brackets, which is fine to read, but a thousand levels.
+    ("bad_config", config("x = " + ("{a" + ".a" * 50 + " = ") * 20 + "1" + "}" * 20)),
     ("bad_config", config("environment = 3")),
+    ("bad_config", config("[solution.env]\nA = 5")),
+    ("bad_config", config("[environment.env]\nA = true")),
+    ("bad_config", config('[verifier.env]\nA = ["x"]')),
+    ("bad_config", config("[verifier.environment.env]\nA = 1.5")),
     ("bad_config", config('[environment]\nnetwork_mode = "<b>open</b>"')),
     ("bad_config", config('[verifier]\nenvironment_mode = "other"')),
     ("bad_config", lambda task: (task / "task.toml").unlink()),
@@ -344,8 +360,73 @@ def test_what_cannot_be_read(task: Path, tmp_path: Path, name: str) -> None:
         (task / name).chmod(mode)
 
 
-def test_an_unset_variable_with_a_default_is_fine(task: Path, tmp_path: Path) -> None:
-    config('[environment.env]\nMODE = "${MODE:-fast}"\nPLAIN = "$HOME ${x"')(task)
+@pytest.mark.parametrize(
+    "value",
+    [
+        "$HOME",
+        "$home",
+        "a $_x",
+        "a${HOME}b",
+        "${HOME:-x} and more",
+        "${HOME?}",
+        "${1}",
+        "${",
+        "${HOME",
+        # The first two are one dollar, and the third begins a name.
+        "$$$HOME",
+        "$$ $HOME",
+        # Harbor takes the default, and Compose then looks at that.
+        "${X:-$HOME}",
+        "${X:-${HOME}}",
+    ],
+)
+def test_values_that_compose_would_fill_in(task: Path, tmp_path: Path, value: str) -> None:
+    """The rules: https://docs.docker.com/reference/compose-file/interpolation/"""
+    config(f"[environment.env]\nKEY = {json.dumps(value)}")(task)
+    with pytest.raises(Unsupported, match="host_variables"):
+        stage(task, tmp_path / "copy")
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        "plain",
+        "$$HOME",
+        "$$$$HOME",
+        "$${HOME}",
+        "$",
+        "$ HOME",
+        "costs $5",
+        "^done$",
+        "$(date)",
+        "$-x",
+        "${MODE:-fast}",
+        "${MODE:-}",
+        "${MODE:-$$HOME}",
+        "${MODE:-^done$}",
+    ],
+)
+def test_other_dollars_are_fine(task: Path, tmp_path: Path, value: str) -> None:
+    config(f"[environment.env]\nKEY = {json.dumps(value)}")(task)
+    data = tomllib.loads(staged_config(task, tmp_path))
+    assert data["environment"]["env"] == {"KEY": value}
+
+
+def test_what_compose_never_sees_may_have_any_dollar(task: Path, tmp_path: Path) -> None:
+    config('[verifier.env]\nA = "$HOME"\n[solution.env]\nB = "${x"\nCOMPOSE_C = "1"')(task)
+    stage(task, tmp_path / "copy")
+
+
+@pytest.mark.parametrize("name", ["COMPOSER_HOME", "DOCKERFILE", "MY_DOCKER_HOST"])
+def test_names_that_only_look_like_dockers(task: Path, tmp_path: Path, name: str) -> None:
+    config(f'[environment.env]\n{name} = "x"')(task)
+    stage(task, tmp_path / "copy")
+
+
+def test_a_policy_elsewhere_is_only_a_file(task: Path, tmp_path: Path) -> None:
+    add("environment/policies/Dockerfile.rego")(task)
+    add("environment/app.rego")(task)
     stage(task, tmp_path / "copy")
 
 
@@ -357,5 +438,176 @@ def test_the_copy_never_goes_into_the_task(task: Path) -> None:
 
 
 def test_every_refusal_is_explained() -> None:
-    tested = {reason for reason, _ in REFUSED} | {"too_large", "unreadable"}
+    tested = {reason for reason, _ in REFUSED} | {"too_large", "unreadable", "rewrite"}
     assert tested == set(REFUSALS)
+
+
+def test_a_path_that_is_too_long_to_copy_ends_only_this_task(task: Path, tmp_path: Path) -> None:
+    """The copy's path is longer than the task's, so it can be over the system's limit."""
+    most = os.pathconf(tmp_path, "PC_PATH_MAX")
+    folder = task / "environment"
+    while len(os.fsencode(folder)) + 101 < most - 20:
+        folder /= "d" * 100
+    folder.mkdir(parents=True)
+    (folder / "f").touch()
+    far = tmp_path / ("c" * 200) / "copy"
+    with pytest.raises(Unsupported, match="odd_name"):
+        stage(task, far)
+    assert not far.exists()
+
+
+def levels(number: int) -> str:
+    return ".".join("abcdefghijklmnop"[:number]) + " = 1\n"
+
+
+@pytest.mark.parametrize(
+    ("text", "fine"),
+    [
+        (levels(10), True),
+        (levels(11), False),
+        ("x = [[[[[[[[[1]]]]]]]]]\n", True),
+        ("x = [[[[[[[[[[1]]]]]]]]]]\n", False),
+    ],
+    ids=["10 levels", "11 levels", "9 arrays", "10 arrays"],
+)
+def test_a_task_toml_has_at_most_ten_levels(
+    task: Path, tmp_path: Path, text: str, fine: bool
+) -> None:
+    (task / "task.toml").write_text(text)
+    if fine:
+        stage(task, tmp_path / "copy")
+    else:
+        with pytest.raises(Unsupported, match="bad_config"):
+            stage(task, tmp_path / "copy")
+
+
+DOTTED = [f"b.c.d.e.f.g.h.i.k{n}=1\n" for n in range(490)]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "[a]\n" + "".join(DOTTED),
+        "#\n" * 2500 + "[a]\n" + "".join(DOTTED[:440]),
+        "[a]\n" + "".join("#\n" * 6 + line for line in DOTTED[:450]),
+    ],
+    ids=["dotted keys under a header", "after comments", "with comments between"],
+)
+def test_no_task_toml_takes_long(task: Path, tmp_path: Path, text: str) -> None:
+    """Each of these is within the limits, and once took more than a minute."""
+    assert len(text) <= 16 * 1024
+    (task / "task.toml").write_text(text)
+    started = time.perf_counter()
+    stage(task, tmp_path / "copy")
+    assert time.perf_counter() - started < 2
+
+
+# A multi-line basic string, with a line that goes on. It can't stand in the string below.
+JOINED = 'joined = """\none \\\ntwo ""three""\n"""\n'
+EVERY_KIND = (
+    JOINED
+    + r"""
+"" = "an empty key"
+"a.b c" = "a quoted key"
+'literal "key"' = 'C:\path\n'
+basic = "quote \" backslash \\ tab \t return \r break \n bell \u0007 del \u007f ü 🙂"
+many = '''
+first "quoted"
+second'''
+integers = [0, -17, 9223372036854775807, 0xDEADBEEF, 0o755, 0b1101, 1_000_000]
+floats = [1.0, -0.0, 5e+22, 6.626e-34, inf, -inf, nan]
+booleans = [true, false]
+offset = 1979-05-27T07:32:00-07:00
+utc = 1979-05-27T07:32:00.999999Z
+local = 1979-05-27T07:32:00
+day = 1979-05-27
+clock = 00:32:00.000001
+mixed = [1, "a", [2.5, [nan]], { x = 1, y = [] }, 1979-05-27]
+tables = [{}, { a = { b = 1 } }]
+dotted.one.two = 1
+dotted . "three four" = 2
+empty = []
+nothing = {}
+
+[environment]
+memory_mb = 512
+
+[empty_table]
+
+[outer.inner.deepest]
+when = 1979-05-27
+
+[[list]]
+name = "first"
+
+[list.sub]
+value = inf
+
+[[list.again]]
+value = 1
+
+[[list]]
+
+[[list]]
+name = "third"
+"""
+)
+
+
+def test_every_kind_of_value_comes_through(task: Path, tmp_path: Path) -> None:
+    (task / "task.toml").write_text(EVERY_KIND, encoding="utf-8")
+    copy = tomllib.loads(staged_config(task, tmp_path))
+    expected = tomllib.loads(EVERY_KIND)
+    expected["environment"]["network_mode"] = "no-network"
+    # repr tells nan, -0.0, the types and the time zones apart, which == doesn't.
+    assert written(copy) == written(expected)
+
+
+def written(value: object) -> object:
+    """``value`` with its tables in one order, and every other value as its repr."""
+    if isinstance(value, dict):
+        return {key: written(value[key]) for key in sorted(value)}
+    if isinstance(value, list):
+        return [written(each) for each in value]
+    return repr(value)
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        lambda text: text + "added = 1\n",
+        lambda text: text.replace("= 1\n", "= 1.0\n"),
+        lambda text: "not toml",
+    ],
+    ids=["another key", "another type", "not toml"],
+)
+def test_a_copy_that_does_not_say_the_same_is_refused(
+    task: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wrong: Callable[[str], str]
+) -> None:
+    (task / "task.toml").write_text("a = 1\n")
+    write = harbor_stage.tomlkit.dumps
+    monkeypatch.setattr(harbor_stage.tomlkit, "dumps", lambda data: wrong(write(data)))
+    with pytest.raises(Unsupported, match="rewrite"):
+        stage(task, tmp_path / "copy")
+    assert not (tmp_path / "copy").exists()
+
+
+def test_a_task_toml_above_16_kib_is_refused(task: Path, tmp_path: Path) -> None:
+    text = "[environment]\n# "
+    (task / "task.toml").write_text(text + "x" * (16 * 1024 - len(text)))
+    stage(task, tmp_path / "copy")
+    (task / "task.toml").write_text(text + "x" * (16 * 1024 - len(text) + 1))
+    with pytest.raises(Unsupported, match="bad_config"):
+        stage(task, tmp_path / "other")
+
+
+def test_a_solution_of_one_mib_is_fine_and_a_link_does_not_hide_a_larger_one(
+    task: Path, tmp_path: Path
+) -> None:
+    (task / "solution/solve.sh").write_text("#" * 1024**2)
+    stage(task, tmp_path / "copy")
+    (task / "solution/solve.sh").unlink()
+    (task / "solution/big").write_text("#" * (1024**2 + 1))
+    (task / "solution/solve.sh").symlink_to("big")
+    with pytest.raises(Unsupported, match="too_large"):
+        stage(task, tmp_path / "other")
