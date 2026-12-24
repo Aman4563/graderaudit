@@ -87,10 +87,12 @@ build can still use the images on this machine, and shares Docker's build cache 
 builds.
 
 Each container gets 4 GiB of memory, unless the task sets its own limit, and at most 4,096
-processes. Building has no such limits, and neither has what Docker itself stores. Harbor is stopped
-when the output of all runs passes 1 GiB, or when Harbor itself takes more than 2 GiB of memory.
-macOS has no such limit that a program can be started with, so the audit measures the memory every
-two seconds. Reward files are checked before they are read.
+processes. Building has no such limits, and neither has what Docker itself stores. Every two seconds,
+the audit adds up what the runs have written to this machine. It stops Harbor when the sum passes
+1 GiB, or when there is a folder that it can't list. Temporary files that have no name aren't in the
+sum. No file can grow past 1 GiB. The audit also stops Harbor when Harbor itself takes more than
+2 GiB of memory, which it measures, because macOS has no such limit that a program can be started
+with. Reward files are checked before they are read.
 
 Accepted are tasks with one step, on Linux, without a GPU, and with `solution/solve.sh`. Everything
 else is void with the reason: several steps, Windows, GPU or TPU, MCP servers, Docker Compose files,

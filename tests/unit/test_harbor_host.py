@@ -3,12 +3,13 @@
 Stand-in scripts play Docker's client and Harbor.
 """
 
+import contextlib
 import json
 import os
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -550,3 +551,102 @@ def test_every_container_has_limits(given: dict[str, Any], memory: str) -> None:
     assert after["services"]["main"] == {**given, "mem_limit": memory, "pids_limit": 4096}
     assert after["services"]["filter"] == {"mem_limit": "4096m", "pids_limit": 4096}
     assert before == {"services": {"main": given}}
+
+
+# --- folders that a container made unlistable
+
+
+@contextlib.contextmanager
+def locked(folder: Path, mode: int) -> Iterator[None]:
+    """``folder`` with ``mode``. pytest can remove it afterwards."""
+    folder.chmod(mode)
+    try:
+        yield
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            folder.chmod(0o700)
+
+
+@pytest.mark.parametrize("mode", [0o000, 0o311, 0o600], ids=["closed", "no list", "no search"])
+def test_a_folder_that_cannot_be_listed_is_over_the_limit(tmp_path: Path, mode: int) -> None:
+    hidden = tmp_path / "logs/hidden"
+    hidden.mkdir(parents=True)
+    hollow(hidden / "big")
+    with locked(hidden, mode):
+        assert harbor._disk_use(tmp_path / "logs") > harbor.LOGS_LIMIT
+
+
+def test_a_folder_that_is_gone_counts_as_nothing(tmp_path: Path) -> None:
+    assert harbor._disk_use(tmp_path / "none") == 0
+
+
+def observe_with(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, leave: Callable[[Path], object]
+) -> Path:
+    """Run an audit in which ``leave`` stands in for Harbor. Returns the folder of its job."""
+    compose(tmp_path / "bin", "2.39.3")
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:/usr/bin:/bin")
+    monkeypatch.setattr(harbor, "require_daemon", lambda: None)
+    task = staged(tmp_path)
+
+    def stand_in(work: Path, *_: object) -> None:
+        (work / "harbor.log").touch()
+        leave(work)
+
+    monkeypatch.setattr(harbor, "_run", stand_in)
+    observe_harbor(HarborTarget(id="x", path=tmp_path), [ORACLE], staged=task, work=tmp_path)
+    return tmp_path / "jobs" / task.dir.name
+
+
+def test_closed_folders_are_cleaned_up_too(
+    user: Path,
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    far = tmp_path_factory.mktemp("far")  # not in the folder of the run
+    closed: list[Path] = []
+
+    def leave(work: Path) -> None:
+        kept = next((work / "task").iterdir()).name
+        download = work / "tmp/harbor-download-x"
+        logs = work / "jobs" / kept / "trial/agent"
+        for folder in (download / "inner", logs / "closed"):
+            folder.mkdir(parents=True)
+            (folder / ".envrc").write_text("said")
+            (folder / "kept").write_text("said")
+        (logs / "link").symlink_to(far)
+        for folder, mode in ((download / "inner", 0o000), (download, 0o311), (logs / "closed", 0)):
+            folder.chmod(mode)
+            closed.append(folder)
+
+    far.chmod(0o500)
+    try:
+        job_folder = observe_with(tmp_path, monkeypatch, leave)
+        assert far.stat().st_mode & 0o777 == 0o500  # a link isn't followed
+        assert not (tmp_path / "tmp").exists()
+        inside = job_folder / "trial/agent/closed"
+        assert sorted(os.listdir(inside)) == ["kept"]
+    finally:
+        far.chmod(0o700)
+        for folder in reversed(closed):
+            with contextlib.suppress(OSError):
+                folder.chmod(0o700)
+
+
+def test_what_cannot_be_removed_is_named(
+    user: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    remove = shutil.rmtree
+
+    def stubborn(path: Path, *arguments: Any, **options: Any) -> None:
+        if Path(path).name != "tmp":
+            remove(path, *arguments, **options)
+
+    monkeypatch.setattr(shutil, "rmtree", stubborn)
+    observe_with(tmp_path, monkeypatch, lambda work: (work / "tmp").mkdir())
+    assert str(tmp_path / "tmp") in caplog.text
+    assert "could not be removed" in caplog.text

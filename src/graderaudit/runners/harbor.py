@@ -257,9 +257,10 @@ def observe_harbor(
         missing = _run(work, name, limit_s, progress)
     finally:
         _remove(name)
+        _unlock(work)
         _drop_hidden(work / "jobs")
         for folder in ("scripts", _DOCKER, _TEMPORARY):
-            shutil.rmtree(work / folder, ignore_errors=True)
+            _delete(work / folder)
     said = _end_of(work / "harbor.log")
     seen = collect(
         work / "jobs" / name,
@@ -445,18 +446,28 @@ def _disk_use(*folders: Path) -> int:
     """What everything in the folders takes. It stops counting above ``LOGS_LIMIT``.
 
     A file counts with the size it states or the blocks it has, whichever is more, and any name
-    counts as one block. So neither a file of empty space nor a million small ones are free.
+    counts as one block. So neither a file of empty space nor a million small ones are free. What
+    can't be listed or looked at could hold anything, so it counts as more than the limit.
     """
     total = 0
+    unseen: list[OSError] = []
+
+    def note(error: OSError) -> None:
+        # What was removed or replaced just now takes nothing.
+        if not isinstance(error, FileNotFoundError | NotADirectoryError):
+            unseen.append(error)
+
     for folder in folders:
-        for place, inner, names in os.walk(folder):
+        for place, inner, names in os.walk(folder, onerror=note):
             for each in (*inner, *names):
-                with contextlib.suppress(OSError):
+                try:
                     found = os.lstat(os.path.join(place, each))
                     total += max(found.st_size, found.st_blocks * 512, _BLOCK)
-                if total > LOGS_LIMIT:
-                    return total
-    return total
+                except OSError as exc:
+                    note(exc)
+                if total > LOGS_LIMIT or unseen:
+                    return max(total, LOGS_LIMIT + 1) if unseen else total
+    return max(total, LOGS_LIMIT + 1) if unseen else total
 
 
 def _memory_use(pid: int) -> int:
@@ -482,6 +493,36 @@ def _end_of(path: Path, most: int = 4000) -> str:
         return file.read(most).decode("utf-8", "replace")
 
 
+def _unlock(folder: Path) -> None:
+    """Give the user back every folder in ``folder``, so that all of it can be listed and removed.
+
+    A container's files keep their permissions when they are copied. No link is followed.
+    """
+    folders = [str(folder)]
+    while folders:
+        place = folders.pop()
+        with contextlib.suppress(OSError):
+            mode = os.lstat(place).st_mode
+            if not stat.S_ISDIR(mode):
+                continue
+            if mode & stat.S_IRWXU != stat.S_IRWXU:
+                os.chmod(place, stat.S_IMODE(mode) | stat.S_IRWXU)
+            with os.scandir(place) as entries:
+                folders += [each.path for each in entries if each.is_dir(follow_symlinks=False)]
+
+
+def _delete(path: Path) -> None:
+    """Remove a file, a link or a folder, and name it if something of it stays."""
+    # Very deep folders end rmtree with a RecursionError.
+    with contextlib.suppress(OSError, RecursionError):
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            path.unlink()
+    if os.path.lexists(path):
+        _log.warning("%r could not be removed", str(path))
+
+
 def _drop_hidden(folder: Path) -> None:
     """Remove hidden files that a container left, and what makes a folder a git repository.
 
@@ -492,12 +533,7 @@ def _drop_hidden(folder: Path) -> None:
         for name in (*folders, *names):
             if not name.startswith(".") and name.casefold() != "head":
                 continue
-            path = Path(place, name)
-            if path.is_dir() and not path.is_symlink():
-                shutil.rmtree(path, ignore_errors=True)
-            else:
-                with contextlib.suppress(OSError):
-                    path.unlink()
+            _delete(Path(place, name))
 
 
 def environment(work: Path) -> dict[str, str]:
