@@ -443,9 +443,11 @@ def test_the_inputs_of_a_group(tmp_path: Path) -> None:
         return change
 
     def append(name: str, text: str) -> Callable[[Path], None]:
-        return lambda audits: (
-            (audits / name).write_text((audits / name).read_text() + text) and None
-        )
+        def change(audits: Path) -> None:
+            with (audits / name).open("a", encoding="utf-8") as file:
+                file.write(text)
+
+        return change
 
     group = LOCK.group("reward-functions")
     sample = f"samples/{group.targets[0].id}.jsonl"
