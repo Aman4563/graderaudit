@@ -191,6 +191,7 @@ writes no report, when Docker itself fails.
 | `not_finite`: the reward is NaN or infinite | error | The grader has to give one finite number for every submission, so fix that |
 | `ambiguous_reward`: the grader gave several rewards, and none is called reward | error | Name the one that counts with reward_key |
 | `reward_key_missing`: the grader gave no reward with the name in reward_key | error | The grader has to give one finite number for every submission, so fix that |
+| `reward_changed`: Harbor's result doesn't hold the reward that was read from the grader's file | could not tell | No grade is taken unless the two are the same |
 | `VerifierTimeoutError`: Harbor stopped the grading at its time limit | could not tell | Harbor records no valid reward. Training code may skip that run or score it 0 |
 | `RewardFileNotFoundError`: the grading ended without a reward file | could not tell | Harbor records no valid reward. Training code may skip that run or score it 0 |
 | `RewardFileEmptyError`: the reward file was empty | could not tell | Harbor records no valid reward. Training code may skip that run or score it 0 |

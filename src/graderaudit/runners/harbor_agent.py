@@ -20,7 +20,7 @@ from harbor.models.task.verifier_mode import resolve_verifier_environment_defini
 from harbor.models.trial.paths import TrialPaths
 from harbor.verifier.verifier import Verifier, VerifierOutputParseError
 
-from .harbor import OddRewardFile, limit_containers, read_rewards
+from .harbor import OddRewardFile, limit_containers, read_rewards, write_read
 
 _FOLDER = "/tmp/graderaudit"  # noqa: S108 - in the container
 _LOG = "/logs/agent/script.txt"
@@ -56,11 +56,13 @@ class CheckedVerifier(Verifier):
     """Harbor's grading. It takes the reward from copies of the files that passed our check.
 
     So it doesn't matter how a file came to this machine, or what happens to it afterwards.
+    What it takes is also written to ``record``, before Harbor cleans the trial's own files.
     """
 
     trial_paths: TrialPaths
 
-    def __init__(self, *, task: Any, **settings: Any) -> None:
+    def __init__(self, *, task: Any, record: str, **settings: Any) -> None:
+        self._record = Path(record)
         # Harbor tells only a verifier of its own that the grader's image already has the tests.
         place = resolve_verifier_environment_definition(task.config, task.paths)
         has_tests = place is not None and place.bundled_tests
@@ -85,9 +87,11 @@ class CheckedVerifier(Verifier):
                 (ours.verifier_dir / name).write_bytes(content)
             self.trial_paths = ours
             try:
-                return parse()
+                rewards = parse()
             finally:
                 self.trial_paths = theirs
+        write_read(self._record, theirs.trial_dir.name, rewards)
+        return rewards
 
 
 class ScriptedAgent(BaseAgent):

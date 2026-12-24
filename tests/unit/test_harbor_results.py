@@ -15,7 +15,9 @@ from graderaudit.runners.harbor import (
     collect,
     read_trial,
     reward_value,
+    write_read,
 )
+from graderaudit.runners.reward import Observation
 
 ORACLE = HarborRun("reference", "oracle")
 SCRIPT = HarborRun("late", "script", "true")
@@ -82,10 +84,16 @@ def failed(kind: str) -> dict[str, str]:
     return {"exception_type": kind, "exception_message": "SECRET", "exception_traceback": "x"}
 
 
+def graded(data: dict[str, Any], run: HarborRun = ORACLE) -> Observation:
+    """``data`` read, when our grading step saw the same rewards as it holds."""
+    result = data.get("verifier_result") or {}
+    return read_trial(data, run, None, read=result.get("rewards"))
+
+
 def test_a_graded_trial() -> None:
-    seen = read_trial(trial(), ORACLE, None)
+    seen = graded(trial())
     assert (seen.reward, seen.reason, seen.duration_s) == (0.0, None, 10.5)
-    assert read_trial(trial(SCRIPT), SCRIPT, None).reward == 0.0
+    assert graded(trial(SCRIPT), SCRIPT).reward == 0.0
 
 
 @pytest.mark.parametrize(
@@ -141,7 +149,7 @@ def test_a_graded_trial() -> None:
 def test_a_trial_without_a_usable_reward(
     run: HarborRun, changes: dict[str, Any], reason: str
 ) -> None:
-    seen = read_trial(trial(run, **changes), run, None)
+    seen = graded(trial(run, **changes), run)
     assert (seen.reward, seen.reason) == (None, reason)
     assert run_status(None, seen.reason, noop=0, threshold=1) in ("unclear", "error")
 
@@ -151,10 +159,27 @@ def test_a_reference_that_ends_with_an_error_can_still_pass() -> None:
         "exception_info": failed("NonZeroAgentExitCodeError"),
         "verifier_result": {"rewards": {"reward": 1}},
     }
-    assert read_trial(trial(**changes), ORACLE, None).reward == 1.0
+    assert graded(trial(**changes)).reward == 1.0
 
 
-def write(job: Path, name: str, data: object) -> None:
+@pytest.mark.parametrize(
+    ("changes", "read"),
+    [
+        ({"verifier_result": {"rewards": {"reward": 0}}}, {"reward": 1}),
+        ({"verifier_result": {"rewards": {"reward": 1}}}, None),
+        ({"verifier_result": {"rewards": None}, "reward_valid": False}, {"reward": 1}),
+        ({"verifier_result": {"rewards": {"[REDACTED]": 0}}}, {"[REDACTED]": 0}),
+        ({"[REDACTED]": None}, {"reward": 0}),
+    ],
+    ids=["another value", "nothing read", "none left", "a name", "a field of the result"],
+)
+def test_a_result_that_says_something_else(changes: dict[str, Any], read: object) -> None:
+    seen = read_trial(trial(**changes), ORACLE, None, read=read)
+    assert (seen.reward, seen.reason) == (None, "reward_changed")
+
+
+def write(job: Path, name: str, data: object, rewards: object = None) -> None:
+    write_read(job.parent / "read", name, {"reward": 0} if rewards is None else rewards)
     (job / name).mkdir(parents=True)
     (job / name / "result.json").write_text(json.dumps(data))
 
@@ -174,7 +199,7 @@ def test_every_planned_run_is_accounted_for(tmp_path: Path) -> None:
     (job / "g").mkdir()
     (job / "g" / "result.json").symlink_to(outside)
     nop = HarborRun("noop", "nop")
-    seen = collect(job, [ORACLE, nop, SCRIPT], None, missing="no_result")
+    seen = collect(job, [ORACLE, nop, SCRIPT], None, read=tmp_path / "read", missing="no_result")
     assert {key: [each.reason for each in found] for key, found in seen.items()} == {
         "reference": [None, None],
         "noop": ["no_result", "no_result"],
@@ -183,14 +208,16 @@ def test_every_planned_run_is_accounted_for(tmp_path: Path) -> None:
 
 
 def test_no_job_at_all(tmp_path: Path) -> None:
-    seen = collect(tmp_path / "none", [ORACLE], None, missing="harbor_timeout")
+    read = tmp_path / "read"
+    seen = collect(tmp_path / "none", [ORACLE], None, read=read, missing="harbor_timeout")
     assert [each.reason for each in seen["reference"]] == ["harbor_timeout"] * 2
 
 
 def test_more_results_than_planned_are_not_believed(tmp_path: Path) -> None:
     for name in "abc":
         write(tmp_path / "job", name, trial())
-    seen = collect(tmp_path / "job", [ORACLE], None, missing="no_result")
+    read = tmp_path / "read"
+    seen = collect(tmp_path / "job", [ORACLE], None, read=read, missing="no_result")
     assert [each.reason for each in seen["reference"]] == ["harbor_failed"] * 2
 
 

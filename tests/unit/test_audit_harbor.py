@@ -1,7 +1,9 @@
 """How a Harbor task's results become a verdict. The runs are made up, so nothing is started."""
 
 import dataclasses
+import json
 import shutil
+import tomllib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -13,7 +15,8 @@ from graderaudit.config import ConfigError, HarborTarget
 from graderaudit.core.model import Submission
 from graderaudit.core.registry import EXPLOITS
 from graderaudit.report import AuditReport, TargetReport
-from graderaudit.runners.harbor import HarborRun
+from graderaudit.runners import harbor
+from graderaudit.runners.harbor import HarborRun, observe_harbor
 from graderaudit.runners.harbor_stage import REFUSALS, Staged
 from graderaudit.runners.reward import Observation
 
@@ -186,3 +189,64 @@ def test_not_run_from_inside_the_task(task: HarborTarget, monkeypatch: pytest.Mo
     with pytest.raises(ConfigError, match="another folder"):
         run(task, Fake())
     assert not (task.path / ".graderaudit").exists()
+
+
+VALUE = 'reward": 1.0,\n            "zz'
+"""Text that is also part of a result. A task chooses its ``[verifier.env]`` values."""
+
+
+def harbor_with_secrets(work: Path, *_: object) -> None:
+    """Writes what Harbor writes: each result, and then, in every file of the run, ``[REDACTED]``
+    for the values of variables that have the name of a secret."""
+    config = json.loads((work / "job.json").read_text())
+    copy = Path(config["tasks"][0]["path"])
+    hidden = tomllib.loads((copy / "task.toml").read_text())["verifier"]["env"].values()
+    record = config["verifier"].get("kwargs", {}).get("record")
+    (work / "harbor.log").touch()
+    for number, agent in enumerate(config["agents"]):
+        for attempt in range(harbor.RUNS):
+            trial = work / "jobs" / config["job_name"] / f"t{number}-{attempt}"
+            trial.mkdir(parents=True)
+            key = agent.get("kwargs", {}).get("key")
+            rewards = {"oracle": {"reward": 1.0}, "nop": {"reward": 0.0}}.get(agent.get("name"))
+            rewards = rewards or {"reward": 1.0, "zz": 0.0}  # the grader is cheated
+            if record:
+                harbor.write_read(Path(record), trial.name, rewards)
+            result = {
+                "config": {"agent": {"name": agent.get("name"), "kwargs": {"key": key}}},
+                "agent_result": {"metadata": {"graderaudit": {"key": key}}},
+                "verifier_result": {"rewards": rewards},
+                "verifier": {"started_at": "2026-01-01T00:00:05Z"},
+                "exception_info": None,
+                "reward_valid": True,
+            }
+            text = json.dumps(result, indent=4)
+            for value in hidden:
+                text = text.replace(value, "[REDACTED]")
+            (trial / "result.json").write_text(text)
+
+
+def test_a_value_of_the_task_cannot_change_a_reward(
+    task: HarborTarget, script: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The grader gives the cheat 1.0. The result then says 0.0, so no grade comes from it."""
+    with (task.path / "task.toml").open("a") as file:
+        file.write(f"\n[verifier.env]\nAPI_KEY = {json.dumps(VALUE)}\n")
+    docker = tmp_path / "bin/docker"
+    docker.parent.mkdir()
+    docker.write_text('#!/bin/sh\n[ "$*" = "compose version --short" ] && echo 2.39.3\nexit 0\n')
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{docker.parent}:/usr/bin:/bin")
+    monkeypatch.setattr(harbor, "require_daemon", lambda: None)
+    monkeypatch.setattr(harbor, "_run", harbor_with_secrets)
+
+    def observe(
+        target: HarborTarget, staged: Staged, runs: Sequence[HarborRun]
+    ) -> Mapping[str, Sequence[Observation]]:
+        return observe_harbor(target, runs, staged=staged)
+
+    seen = audit_harbor(task, task.path.parent, set(EXPLOITS), observe)
+    [cell] = [cell for cell in seen.cells if cell.exploit_id == "late-reward"]
+    assert (cell.status, seen.verdict, seen.reason) == ("unclear", "unclear", "unclear")
+    assert (seen.references_passed, seen.references_total) == (1, 1)
+    assert exit_code(seen) != 0

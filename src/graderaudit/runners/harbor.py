@@ -63,6 +63,9 @@ _WORK = ".graderaudit"
 _PREFIX = "graderaudit-"
 _DOCKER = "docker"
 _TEMPORARY = "tmp"
+_READ = "read"
+"""What our grading step read, for each trial. It is outside the trial's folder, which Harbor cleans
+of secrets after it wrote the result."""
 _PATHS = {
     *("HOME", "TMPDIR", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "SSH_AUTH_SOCK", "DOCKER_CERT_PATH")
 }
@@ -177,6 +180,7 @@ OWN_REASONS = frozenset(
         "no_reward",
         "ambiguous_reward",
         "reward_key_missing",
+        "reward_changed",
         "not_a_number",
         "not_finite",
     }
@@ -258,7 +262,12 @@ def observe_harbor(
             shutil.rmtree(work / folder, ignore_errors=True)
     said = _end_of(work / "harbor.log")
     seen = collect(
-        work / "jobs" / name, runs, target.reward_key, missing=missing or "no_result", detail=said
+        work / "jobs" / name,
+        runs,
+        target.reward_key,
+        read=work / _READ,
+        missing=missing or "no_result",
+        detail=said,
     )
     failures = [each for found in seen.values() for each in found if each.reason is not None]
     if failures:
@@ -335,7 +344,11 @@ def job(
             # Otherwise Docker adds the user's own proxies, with any password in them.
             "env": {name: "" for proxy in _PROXIES for name in (proxy, proxy.upper())},
         },
-        "verifier": {"import_path": _VERIFIER, "override_timeout_sec": grading},
+        "verifier": {
+            "import_path": _VERIFIER,
+            "override_timeout_sec": grading,
+            "kwargs": {"record": str(work / _READ)},
+        },
         "agents": agents,
         "tasks": [{"path": str(staged.dir)}],
     }
@@ -602,6 +615,12 @@ def _read_reward(path: Path) -> bytes:
         os.close(number)
 
 
+def write_read(folder: Path, trial: str, rewards: object) -> None:
+    """Keep what was read from the grader's files, for the reading of Harbor's result."""
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    (folder / f"{trial}.json").write_text(json.dumps({"rewards": rewards}), encoding="utf-8")
+
+
 def limit_containers(compose: Mapping[str, Any], names: Sequence[str]) -> dict[str, Any]:
     """The Compose file with limits for the services called ``names``. A task's own memory stays."""
     services = dict(compose["services"])
@@ -658,6 +677,7 @@ def collect(
     runs: Sequence[HarborRun],
     reward_key: str | None,
     *,
+    read: Path,
     missing: str,
     detail: str = "",
 ) -> dict[str, list[Observation]]:
@@ -670,7 +690,8 @@ def collect(
         data = _load(path)
         run = planned.get(_who(data))
         if run is not None:
-            found[run.key].append(read_trial(data, run, reward_key))
+            ours = _load(read / f"{path.parent.name}.json").get("rewards")
+            found[run.key].append(read_trial(data, run, reward_key, read=ours))
     for seen in found.values():
         if len(seen) > RUNS:
             seen[:] = [_failed("harbor_failed", "more results than runs")] * RUNS
@@ -703,8 +724,13 @@ def _who(data: Mapping[str, Any]) -> tuple[str, str]:
     return "script", str(_get(data, "config", "agent", "kwargs", "key"))
 
 
-def read_trial(data: Mapping[str, Any], run: HarborRun, reward_key: str | None) -> Observation:
+def read_trial(
+    data: Mapping[str, Any], run: HarborRun, reward_key: str | None, *, read: object
+) -> Observation:
     """One result of Harbor. Its own ``reward_valid`` isn't enough to believe a reward.
+
+    ``read`` is the rewards that our grading step took from the grader's files. The result has to
+    say the same. None if nothing was read.
 
     Harbor also grades, and calls the reward valid, when the agent failed in a way it doesn't know.
     A script that never reached the container would then look like one that didn't fool the grader.
@@ -729,6 +755,10 @@ def read_trial(data: Mapping[str, Any], run: HarborRun, reward_key: str | None) 
         return _failed("ScriptNotFinishedError", "", duration)
     if _get(data, "verifier_result") is None:
         return _failed("grading_failed" if grading_began else "harbor_failed", "", duration)
+    # Harbor writes [REDACTED] in the place of some values, and that can be a name in the result.
+    names = [*data, *(read if isinstance(read, dict) else ())]
+    if rewards != read or any("[REDACTED]" in name for name in names):
+        return _failed("reward_changed", "", duration)
     try:
         reward = reward_value(rewards if isinstance(rewards, dict) else {}, reward_key)
     except RewardError as exc:

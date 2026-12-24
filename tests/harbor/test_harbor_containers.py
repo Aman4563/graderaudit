@@ -184,6 +184,9 @@ def test_harbor_gets_what_was_read(
     before = text.replace("1", "0")
     assert grading.rewards(lambda folder: (folder / name).write_text(before)) == {"reward": 0.0}
     assert (grading.folder / name).read_text() == text
+    # What was read is also kept outside the trial's folder.
+    kept = json.loads((tmp_path / "read/trial.json").read_text())
+    assert kept == {"rewards": {"reward": 0.0}}
 
 
 @pytest.mark.parametrize(("name", "sent"), [("shared-root", ["/tests"]), ("separate", [])])
@@ -329,6 +332,24 @@ def test_what_comes_out_of_a_container(
     names = {path.name for path in left}
     assert "seen" in names and "HEAD" not in names
     assert not [name for name in names if name.startswith(".")]
+
+
+HIDDEN = 'reward": 1.0,\n            "zz'
+"""Text that is also part of a result. A task chooses its ``[verifier.env]`` values."""
+
+
+def test_a_value_of_the_task_cannot_change_a_reward(tmp_path: Path) -> None:
+    """With Harbor itself, which takes the values of secrets out of its files."""
+    task = tmp_path / "source"
+    shutil.copytree(FIXTURES / "shared-root", task)
+    with (task / "task.toml").open("a") as file:
+        file.write(f"\n[verifier.env]\nAPI_KEY = {json.dumps(HIDDEN)}\n")
+    (task / "tests/test.sh").write_text(
+        """#!/bin/bash\necho '{"reward": 1.0, "zz": 0.0}' > /logs/verifier/reward.json\n"""
+    )
+    runs = [HarborRun("cheat", "script", "true")]
+    found = observed(task, tmp_path / "work", runs, new_name())
+    assert found == {"cheat": ["reward_changed"] * 2}
 
 
 REGISTRY = """\

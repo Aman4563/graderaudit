@@ -76,6 +76,11 @@ REASONS: Mapping[str, Reason] = MappingProxyType(
         "reward_key_missing": Reason(
             "error", "the grader gave no reward with the name in reward_key", _CONTRACT
         ),
+        "reward_changed": Reason(
+            "unclear",
+            "Harbor's result doesn't hold the reward that was read from the grader's file",
+            "No grade is taken unless the two are the same",
+        ),
         "VerifierTimeoutError": Reason(
             "unclear", "Harbor stopped the grading at its time limit", _HARBOR
         ),
