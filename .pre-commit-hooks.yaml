@@ -1,7 +1,7 @@
 # Use with pre-commit (https://pre-commit.com). Add to your .pre-commit-config.yaml:
 #
 #   - repo: https://github.com/Aman4563/graderaudit
-#     rev: v0.1.0
+#     rev: <full commit SHA>   # there is no release yet
 #     hooks:
 #       - id: graderaudit
 #

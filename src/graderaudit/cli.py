@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 import re
 import shutil
 import signal
@@ -200,8 +201,6 @@ def _formats(value: str) -> list[str]:
 
 def _inside(repo_root: Path, path: Path) -> bool:
     """Whether ``path`` is the repository root or below it."""
-    import os
-
     return ".." not in Path(os.path.relpath(path, repo_root)).parts
 
 
@@ -221,37 +220,55 @@ def _open_baseline(path: Path | None) -> Baseline | None:
         ) from error
 
 
+_HOOK_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_PREFIX")
+"""Git sets these for its hooks. They would win over the folder that git is started in."""
+
+
 def _changed(config: Config, config_path: Path, ref: str, baseline: Path | None) -> list[str]:
-    """Target ids touched since ``ref``, from ``git diff --name-only REF...HEAD``.
+    """Target ids touched since ``ref`` in the repository that holds the configuration.
 
     Git failing (most often a shallow checkout with no merge base) raises, so a broken diff never
-    quietly becomes 'nothing to audit'. The paths come back NUL-separated and with renames off, so
-    an unusual path isn't quoted into a mismatch and a file moved out of a target still counts.
+    quietly becomes 'nothing to audit'.
     """
     if not ref.strip() or ref.startswith("-"):
         raise ConfigError(f"--changed-since: not a valid ref: {ref!r}")
+    env = {name: value for name, value in os.environ.items() if name not in _HOOK_VARIABLES}
+
+    def git(folder: Path, *arguments: str) -> str:
+        done = subprocess.run(  # noqa: S603
+            ["git", *arguments],  # noqa: S607 - the user's own git
+            cwd=folder,
+            env=env,
+            capture_output=True,
+            check=True,
+        )
+        return os.fsdecode(done.stdout)
+
     try:
-        top = subprocess.run(
-            ["git", "rev-parse", "--show-toplevel"],  # noqa: S607 - the user's own git
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-        diff = subprocess.run(  # noqa: S603
-            ["git", "-C", top, "diff", "--name-only", "-z", "--no-renames", f"{ref}...HEAD"],  # noqa: S607
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
+        shown = git(config_path.absolute().parent, "rev-parse", "--show-toplevel")
+        top = Path(shown.removesuffix("\n"))
+        diff = git(
+            top,
+            "diff",
+            "--name-only",
+            "-z",  # or an unusual name would be quoted
+            "--no-renames",  # or a file that left a target would show only its new place
+            "--ignore-submodules=none",  # .gitmodules could hide them
+            f"{ref}...HEAD",
+        )
     except (OSError, subprocess.CalledProcessError) as error:
-        detail = error.stderr.strip() if isinstance(error, subprocess.CalledProcessError) else error
+        said = error.stderr if isinstance(error, subprocess.CalledProcessError) else str(error)
+        detail = os.fsdecode(said).strip()
         raise ConfigError(
-            f"--changed-since: could not diff against {visible(ref)}: {visible(str(detail))}. In"
+            f"--changed-since: could not diff against {visible(ref)}: {visible(detail)}. In"
             " CI, check out the full history (actions/checkout with fetch-depth: 0)"
         ) from error
-    paths = [str(Path(top) / name) for name in diff.split("\0") if name]
-    shared = [config_path, *([baseline] if baseline is not None else [])]
-    return changed_targets(config, paths, shared_paths=shared)
+    return changed_targets(
+        config,
+        [str(top / name) for name in diff.split("\0") if name],
+        shared_paths=[config_path, *([baseline] if baseline is not None else [])],
+        repository=top,
+    )
 
 
 def _unsettled(report: AuditReport) -> bool:
@@ -343,17 +360,21 @@ def run(
         )
     # Before narrowing the run, or a mistyped name would leave nothing to audit and pass.
     select(settings, target or (), exploit or ())
-    wanted: set[str] | None = set(target) if target else None
-    if rewards_only:
-        only_rewards = {each.id for each in settings.reward}
-        wanted = only_rewards if wanted is None else wanted & only_rewards
-    if changed_since is not None:
-        touched = set(_changed(settings, config, changed_since, baseline))
-        wanted = touched if wanted is None else wanted & touched
-    if wanted is not None and not wanted:
-        typer.echo("Nothing to audit: no selected target changed.")
-        raise typer.Exit(0)
-    target = sorted(wanted) if wanted is not None else target
+    if changed_since is not None or rewards_only:
+        wanted = set(target or [t.id for t in settings.reward] + [t.id for t in settings.harbor])
+        if changed_since is not None:
+            wanted &= set(_changed(settings, config, changed_since, baseline))
+        skipped = [each.id for each in settings.harbor if rewards_only and each.id in wanted]
+        target = sorted(wanted.difference(skipped))
+        if not target:
+            why = "no selected target changed"
+            if skipped:
+                left_out = ", ".join(isolated(each) for each in skipped)
+                why = (
+                    f"--rewards-only skipped the Harbor targets, and no others are left: {left_out}"
+                )
+            typer.echo(f"Nothing to audit: {why}.")
+            raise typer.Exit(0)
     chosen, exploits = select(settings, target or (), exploit or ())
     rewards = [each for each in chosen if isinstance(each, RewardTarget)]
     totals = {each.id: planned_runs(each, load_samples(each), exploits) for each in rewards}

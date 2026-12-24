@@ -1,8 +1,15 @@
 """Which targets a set of changed files selects, for ``--changed-only`` auditing."""
 
+import contextlib
+import os
+import shutil
+import subprocess
 from pathlib import Path
 
+import pytest
+
 from graderaudit.changed import changed_targets
+from graderaudit.cli import _changed
 from graderaudit.config import Config, load_config
 
 CONFIG = """
@@ -85,6 +92,18 @@ def test_an_unrelated_file_selects_none(tmp_path: Path) -> None:
     assert changed_targets(config, at(tmp_path, "README.md"), shared_paths=[config_file]) == []
 
 
+def test_a_name_in_another_spelling_still_matches(tmp_path: Path) -> None:
+    """On macOS, a configuration can say Graders for a folder that git calls graders."""
+    config, _ = build(tmp_path)
+    assert changed_targets(config, at(tmp_path, "Graders/Alpha/g.py")) == ["alpha"]
+
+
+def test_a_changed_path_given_through_a_link(tmp_path: Path) -> None:
+    config, _ = build(tmp_path)
+    (tmp_path / "alias").symlink_to("graders")
+    assert changed_targets(config, at(tmp_path, "alias/alpha/g.py")) == ["alpha"]
+
+
 def test_no_changes_select_none(tmp_path: Path) -> None:
     config, _ = build(tmp_path)
     assert changed_targets(config, []) == []
@@ -103,3 +122,206 @@ def test_several_changes_select_in_config_order(tmp_path: Path) -> None:
         config, at(tmp_path, "tasks/task-one/x", "graders/beta/g.py", "graders/alpha/g.py")
     )
     assert got == ["alpha", "beta", "task-one"]
+
+
+# --- With a real repository: what git reports, against what the configuration names
+
+
+@pytest.fixture(autouse=True)
+def _plain_git(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"):
+        monkeypatch.setenv(name, "/dev/null")
+    for who in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{who}_NAME", "t")
+        monkeypatch.setenv(f"GIT_{who}_EMAIL", "t@example.com")
+
+
+def git(folder: Path, *arguments: str) -> str:
+    done = subprocess.run(["git", *arguments], cwd=folder, check=True, capture_output=True)
+    return done.stdout.decode().strip()
+
+
+def commit(folder: Path, message: str = "change") -> str:
+    git(folder, "add", "-A")
+    git(folder, "commit", "-q", "--allow-empty", "-m", message)
+    return git(folder, "rev-parse", "HEAD")
+
+
+def repository(tmp_path: Path) -> tuple[Path, str]:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    build(repo)
+    git(repo, "init", "-q")
+    return repo, commit(repo, "base")
+
+
+def touched(repo: Path, base: str) -> list[str]:
+    config_file = repo / "graderaudit.toml"
+    with contextlib.chdir(repo):
+        return _changed(load_config(config_file), config_file, base, None)
+
+
+def relink(path: Path, target: Path | str) -> None:
+    path.unlink()
+    path.symlink_to(target)
+
+
+def test_a_helper_replaced_by_a_link_out_of_the_root(tmp_path: Path) -> None:
+    repo, base = repository(tmp_path)
+    (repo / "elsewhere.py").write_text("")
+    relink(repo / "graders/alpha/g.py", "../../elsewhere.py")
+    commit(repo)
+    assert touched(repo, base) == ["alpha"]
+
+
+def test_a_harbor_test_replaced_by_a_link_out_of_the_task(tmp_path: Path) -> None:
+    repo, _ = repository(tmp_path)
+    script = repo / "tasks/task-one/tests/test.sh"
+    script.parent.mkdir()
+    script.write_text("exit 1")
+    base = commit(repo)
+    relink(script, tmp_path / "outside.sh")
+    commit(repo)
+    assert touched(repo, base) == ["task-one"]
+
+
+@pytest.mark.parametrize("option", ["root", "samples", "path"])
+def test_a_link_on_the_way_moves(tmp_path: Path, option: str) -> None:
+    """The configuration names ``cur/...``, and ``cur`` now leads to another folder."""
+    repo, _ = repository(tmp_path)
+    for version in ("v1", "v2"):
+        shutil.copytree(repo / "graders", repo / version / "graders")
+        shutil.copytree(repo / "samples", repo / version / "samples")
+        shutil.copytree(repo / "tasks", repo / version / "tasks")
+    (repo / "cur").symlink_to("v1")
+    old = {"root": "graders/beta", "samples": "samples/beta.jsonl", "path": "tasks/task-one"}
+    config_file = repo / "graderaudit.toml"
+    text = config_file.read_text()
+    config_file.write_text(text.replace(f'"{old[option]}"', f'"cur/{old[option]}"'))
+    base = commit(repo)
+    relink(repo / "cur", "v2")
+    commit(repo)
+    assert touched(repo, base) == ["task-one" if option == "path" else "beta"]
+    # What it leads to counts as well.
+    base = commit(repo)
+    inside = repo / "v2" / old[option]
+    (inside if inside.is_file() else inside / "new").write_text("changed")
+    commit(repo)
+    assert touched(repo, base) == ["task-one" if option == "path" else "beta"]
+
+
+def test_a_link_that_leads_to_another_link_moves(tmp_path: Path) -> None:
+    """Where ``cur`` leads isn't above the root here, so only the link itself gives it away."""
+    repo, _ = repository(tmp_path)
+    for version in ("v1", "v2"):
+        shutil.copytree(repo / "graders/beta", repo / "store" / version)
+        (repo / version).mkdir()
+        (repo / version / "g").symlink_to(f"../store/{version}")
+    (repo / "cur").symlink_to("v1")
+    config_file = repo / "graderaudit.toml"
+    config_file.write_text(config_file.read_text().replace('"graders/beta"', '"cur/g"'))
+    base = commit(repo)
+    relink(repo / "cur", "v2")
+    commit(repo)
+    assert touched(repo, base) == ["beta"]
+
+
+@pytest.mark.parametrize("option", ["root", "samples", "path", "requirements"])
+@pytest.mark.parametrize("hidden", [False, True])
+def test_a_submodule_that_holds_the_target_moves(tmp_path: Path, option: str, hidden: bool) -> None:
+    """Git names only the submodule, and nothing at all if .gitmodules says to ignore it."""
+    repo, _ = repository(tmp_path)
+    library = tmp_path / "library"
+    library.mkdir()
+    build(library)
+    git(library, "init", "-q")
+    commit(library)
+    local = ("-c", "protocol.file.allow=always")
+    git(repo, *local, "submodule", "add", "-q", str(library), "lib")
+    if hidden:
+        git(repo, "config", "-f", ".gitmodules", "submodule.lib.ignore", "all")
+    old = {
+        "root": "graders/beta",
+        "samples": "samples/beta.jsonl",
+        "path": "tasks/task-one",
+        "requirements": "reqs.txt",
+    }
+    config_file = repo / "graderaudit.toml"
+    text = config_file.read_text()
+    config_file.write_text(text.replace(f'"{old[option]}"', f'"lib/{old[option]}"'))
+    base = commit(repo)
+    commit(repo / "lib", "new version")
+    git(repo, "add", "-f", "lib")
+    git(repo, "commit", "-q", "-m", "bump")
+    every = ["alpha", "beta", "task-one"]
+    expected = {"path": ["task-one"], "requirements": every}.get(option, ["beta"])
+    assert touched(repo, base) == expected
+
+
+def test_a_configuration_behind_a_link(tmp_path: Path) -> None:
+    repo, base = repository(tmp_path)
+    (repo / "graderaudit.toml").rename(repo / "real.toml")
+    (repo / "graderaudit.toml").symlink_to("real.toml")
+    base = commit(repo)
+    with (repo / "real.toml").open("a") as file:
+        file.write("# changed")
+    commit(repo)
+    assert touched(repo, base) == ["alpha", "beta", "task-one"]
+
+
+def test_a_target_outside_the_repository_is_always_audited(tmp_path: Path) -> None:
+    """The history of this repository says nothing about it."""
+    repo, _ = repository(tmp_path)
+    shutil.move(repo / "graders/beta", tmp_path / "beta")
+    config_file = repo / "graderaudit.toml"
+    config_file.write_text(config_file.read_text().replace("graders/beta", "../beta"))
+    base = commit(repo)
+    assert touched(repo, base) == ["beta"]
+
+
+def test_a_file_moved_out_of_a_root(tmp_path: Path) -> None:
+    repo, base = repository(tmp_path)
+    (repo / "graders/beta/g.py").write_text("something long enough to be seen as a rename\n" * 9)
+    base = commit(repo)
+    git(repo, "mv", "graders/beta/g.py", "g.py")
+    (repo / "graders/beta").mkdir(exist_ok=True)
+    commit(repo)
+    assert touched(repo, base) == ["beta"]
+
+
+def test_a_name_that_git_would_quote(tmp_path: Path) -> None:
+    repo, base = repository(tmp_path)
+    (repo / 'graders/beta/\u00e9 "x".py').write_text("")
+    commit(repo)
+    assert touched(repo, base) == ["beta"]
+
+
+def test_only_changes_since_the_branch_began(tmp_path: Path) -> None:
+    """Work that landed on the base branch meanwhile isn't a change of this one."""
+    repo, start = repository(tmp_path)
+    (repo / "graders/beta/g.py").write_text("changed on the base branch")
+    base = commit(repo)
+    git(repo, "checkout", "-q", "-b", "feature", start)
+    (repo / "graders/alpha/g.py").write_text("changed here")
+    commit(repo)
+    assert touched(repo, base) == ["alpha"]
+
+
+def test_the_repository_of_the_configuration_is_used(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, _ = repository(tmp_path)
+    git(repo, "tag", "before")
+    (repo / "graders/beta/g.py").write_text("changed")
+    commit(repo)
+    other = tmp_path / "other"
+    other.mkdir()
+    git(other, "init", "-q")
+    commit(other)
+    git(other, "tag", "before")
+    monkeypatch.chdir(other)
+    config_file = Path(os.path.relpath(repo / "graderaudit.toml"))
+    assert _changed(load_config(config_file), config_file, "before", None) == ["beta"]
+    # Git sets these for its hooks, and they would win over the folder.
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    assert _changed(load_config(config_file), config_file, "before", None) == ["beta"]

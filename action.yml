@@ -7,7 +7,7 @@ inputs:
     description: "The configuration file to read."
     default: "graderaudit.toml"
   exploits:
-    description: "Exploit ids to run, separated by spaces or commas. Empty runs every exploit."
+    description: "Exploit ids to run, separated by spaces, commas or new lines. Empty runs every exploit."
     default: ""
   baseline:
     description: "A baseline file of accepted findings. Empty for none."
@@ -19,7 +19,7 @@ inputs:
     description: "On a pull request, audit only the targets the pull request touched."
     default: "true"
   upload-sarif:
-    description: "Upload the SARIF report to GitHub code scanning. Skipped on forks."
+    description: "Upload the SARIF report to GitHub code scanning. Only on pull requests that are not from a fork."
     default: "true"
 
 outputs:
@@ -43,8 +43,12 @@ runs:
       run: |
         set -euo pipefail
 
-        # Install from the checked-out action, by its built-in path variable, not from PyPI.
-        python3 -m pip install --quiet "${GITHUB_ACTION_PATH}[harbor]"
+        # Python always runs with -I here. Without it, it would import modules from the current
+        # folder, the pull request's checkout, or from PYTHONPATH. A pip.py there would run as pip.
+        tool="$(mktemp -d "${RUNNER_TEMP}/graderaudit.XXXXXX")"
+        python3 -I -m venv "$tool"
+        # From the action's own folder, not from PyPI.
+        "$tool/bin/python" -I -m pip install --quiet "${GITHUB_ACTION_PATH}[harbor]"
 
         report_dir="graderaudit-report"
         echo "report-dir=${report_dir}" >> "$GITHUB_OUTPUT"
@@ -61,9 +65,10 @@ runs:
         fi
 
         if [[ -n "$GA_EXPLOITS" ]]; then
-          IFS=', ' read -r -a chosen <<< "$GA_EXPLOITS"
-          for one in "${chosen[@]}"; do
-            [[ -n "$one" ]] && args+=( --exploit "$one" )
+          # Up to the end of the input, not of its first line. Then read has no delimiter: status 1.
+          IFS=$', \t\r\n' read -r -d '' -a chosen <<< "$GA_EXPLOITS" || true
+          for one in ${chosen[@]+"${chosen[@]}"}; do
+            if [[ -n "$one" ]]; then args+=( --exploit "$one" ); fi
           done
         fi
 
@@ -73,7 +78,7 @@ runs:
         fi
 
         set +e
-        graderaudit "${args[@]}"
+        "$tool/bin/python" -I "$tool/bin/graderaudit" "${args[@]}"
         code=$?
         set -e
         echo "exit-code=${code}" >> "$GITHUB_OUTPUT"
@@ -109,6 +114,4 @@ runs:
         GA_EXIT: ${{ steps.audit.outputs.exit-code }}
       run: |
         set -euo pipefail
-        code="${GA_EXIT:-2}"   # a missing code means something went wrong: treat it as a problem
-        [[ -z "$code" ]] && code=2
-        exit "$code"
+        exit "${GA_EXIT:-2}"   # without a code, the audit did not finish

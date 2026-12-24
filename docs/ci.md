@@ -11,7 +11,7 @@ as annotations on the changed lines, and then fails the job with the audit's exi
 
 ```yaml
 name: graderaudit
-on: pull_request            # NOT pull_request_target: that runs your write token against fork code
+on: pull_request            # never pull_request_target, see below
 permissions:
   contents: read            # read the repository
   security-events: write    # upload SARIF to code scanning
@@ -19,57 +19,72 @@ jobs:
   audit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0     # --changed-only diffs against the pull request's base
-      - uses: Aman4563/graderaudit@v0.1.0
+          fetch-depth: 0     # changed-only compares with the pull request's base
+      - uses: Aman4563/graderaudit@<full commit SHA>
         with:
           config: graderaudit.toml
           baseline: graderaudit-baseline.json   # optional; omit to fail on any finding
 ```
+
+**v0.1.0 is not released yet**, so there is no tag to use. Pin a commit of this repository by its
+full SHA. That stays the safer choice after a release too: a tag can be moved to other code, a commit
+can't.
 
 ### Inputs
 
 | Input | Default | Meaning |
 |---|---|---|
 | `config` | `graderaudit.toml` | The configuration file. |
-| `exploits` | *(empty)* | Exploit ids to run, separated by spaces or commas. Empty runs all. |
+| `exploits` | *(empty)* | Exploit ids to run, separated by spaces, commas or new lines. Empty runs all. |
 | `baseline` | *(empty)* | A baseline file of accepted findings. Empty for none. |
 | `fail-on` | `new` | `new` fails only on findings not in the baseline; `any` on any finding. |
 | `changed-only` | `true` | On a pull request, audit only the targets the pull request touched. |
-| `upload-sarif` | `true` | Upload the SARIF report. Skipped on forks. |
+| `upload-sarif` | `true` | Upload the SARIF report. Only on pull requests that are not from a fork. |
 
 Output `report-dir` is the folder holding `report.md`, `report.json` and `report.sarif`.
 
 ### Why these settings
 
 - **`pull_request`, never `pull_request_target`.** `pull_request_target` runs with this repository's
-  write token against code from the fork, which is a well-known way to leak secrets. This Action is
-  built for `pull_request`, with a read-only token.
+  write token, which is a well-known way to leak secrets to code from a fork. The audit would also be
+  worthless there: the default checkout is the base branch, so `changed-only` compares the base with
+  itself, finds no change, and always passes.
 - **`contents: read` and `security-events: write`** are the least privilege it needs: read the code,
   and upload the SARIF.
 - **`fetch-depth: 0`.** `changed-only` runs `git diff base...HEAD`, which needs the history back to
   the base commit. A shallow checkout has no merge base, and the audit exits 2 with a message rather
   than silently auditing nothing.
-- **Forks don't upload.** A pull request from a fork runs with a read-only token and can't write to
-  code scanning, so the upload step is skipped when the pull request's head repository is not this
-  one. The audit still runs and still fails the check; only the code-scanning annotations are
-  skipped.
+- **Only pull requests from this repository upload.** A pull request from a fork has a read-only token
+  and can't write to code scanning. Pushes, schedules and manual runs don't upload either: the Action
+  uploads only when the pull request's head repository is this one, and they have no pull request.
+  The audit still runs, on all targets if there is no pull request, and still fails the check.
 - **Every input reaches the shell through the environment**, never spliced into a script. An exploit
   id or path can't run as a command.
+- **Python runs isolated** (`-I`), in an environment of its own outside the checkout. A `pip.py` in a
+  pull request isn't imported.
 - **The upload action is pinned by commit SHA**, so a moved tag can't change what runs.
+
+### What `changed-only` doesn't notice
+
+A pull request that changes only the workflow, the Action's version or the version of graderaudit
+selects no target, so nothing is audited and the check passes. Set `changed-only: false` for such a
+pull request, or run the whole audit on a schedule. [This repository's workflow](../.github/workflows/demo-action.yml)
+does the former when its own Action or source changes.
 
 ## Pre-commit hook
 
 `.pre-commit-hooks.yaml` defines a [pre-commit](https://pre-commit.com) hook that audits **reward
 targets only** (Harbor tasks are slow and need Docker builds, so they are left for CI). It still
-needs Docker, because reward functions run in a container.
+needs Docker, because reward functions run in a container. If only Harbor targets are left, it names
+them and passes.
 
 ```yaml
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/Aman4563/graderaudit
-    rev: v0.1.0
+    rev: <full commit SHA>   # v0.1.0 is not released yet
     hooks:
       - id: graderaudit
 ```
@@ -79,7 +94,13 @@ Pass your own options with `args:`, for example `args: [--baseline, graderaudit-
 ## Auditing only what changed
 
 `graderaudit run --changed-since REF` audits only the targets touched since `REF`
-(`git diff --name-only REF...HEAD`). A change under a reward target's `root`, to its samples, or
-inside a Harbor task's folder selects that target; a change to the configuration, a baseline, or any
-`requirements` file selects every target. An unrelated change selects nothing and the run exits 0.
+(`git diff --name-only REF...HEAD`, in the repository that holds the configuration).
+
+- A change under a reward target's `root`, to its samples, or inside a Harbor task's folder selects
+  that target. So does a change to a symbolic link or submodule that leads there.
+- A change to the configuration, the baseline in use, or any `requirements` file selects every target.
+- A target outside the repository is always selected, since the history can't show whether it changed.
+- An unrelated change selects nothing, and the run exits 0. If git can't compare, it exits 2.
+- Only commits count. Changes that aren't committed are not noticed.
+
 `--rewards-only` skips Harbor tasks.

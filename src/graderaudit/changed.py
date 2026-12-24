@@ -1,11 +1,12 @@
 """Which targets a set of changed files touches, so a pull request audits only those.
 
-``changed_targets`` maps a list of changed paths to the ids of the targets they belong to. A change
-to a shared file -- the configuration, a baseline, or any target's requirements -- selects every
-target, because it can change how all of them are audited.
+A target that is audited without need costs time. One that is missed looks like a pass. So wherever
+the two can't be told apart, the target is selected.
 """
 
-from collections.abc import Sequence
+import os
+import unicodedata
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 from .config import Config
@@ -16,38 +17,57 @@ def changed_targets(
     changed_paths: Sequence[str],
     *,
     shared_paths: Sequence[Path] = (),
+    repository: Path | None = None,
 ) -> list[str]:
     """The ids of the targets that the changed paths touch, in configuration order.
 
-    ``changed_paths`` are compared as resolved absolute paths, so the caller passes absolute paths
-    (git prints them relative to the repository root). ``shared_paths`` are files whose change means
-    every target is audited; the caller passes the configuration file and any baseline. A target's
-    own ``requirements`` file is read from the configuration and treated the same way.
+    ``changed_paths`` are absolute. A change to one of ``shared_paths`` (the caller passes the
+    configuration file and any baseline) or to any target's ``requirements`` selects every target,
+    since it can change how all of them are audited. If ``repository`` is given, whatever lies
+    outside it counts as changed: its history can't show otherwise.
     """
-    changed = {Path(path).resolve() for path in changed_paths}
-    if not changed:
-        return []
-    everything = [t.id for t in config.reward] + [t.id for t in config.harbor]
+    # As git names it, and where it leads if it is a link.
+    changed = {_plain(form) for path in changed_paths for form in (path, Path(path).resolve())}
+    inside = None if repository is None else _plain(repository.resolve())
 
-    shared = {Path(path).resolve() for path in shared_paths}
-    for reward in config.reward:
-        if reward.requirements is not None:
-            shared.add(reward.requirements.resolve())
-    if changed & shared:
-        return everything
+    def touched(path: Path) -> bool:
+        *links, end = map(_plain, _places(path))
+        if inside is not None and not end.is_relative_to(inside):
+            return True
+        return any(
+            each.is_relative_to(end)
+            # Above it: a link on the way there, or a submodule, of which git gives only the folder.
+            or any(place.is_relative_to(each) for place in (*links, end))
+            for each in changed
+        )
 
-    selected: list[str] = []
-    for reward in config.reward:
-        roots = (reward.root.resolve(),)
-        files = (reward.samples.resolve(),)
-        if any(_within(path, roots) or path in files for path in changed):
-            selected.append(reward.id)
-    for harbor in config.harbor:
-        if any(_within(path, (harbor.path.resolve(),)) for path in changed):
-            selected.append(harbor.id)
-    return selected
+    needed = [reward.requirements for reward in config.reward if reward.requirements is not None]
+    every = any(touched(path) for path in (*shared_paths, *needed))
+    return [
+        *(t.id for t in config.reward if every or touched(t.root) or touched(t.samples)),
+        *(t.id for t in config.harbor if every or touched(t.path)),
+    ]
 
 
-def _within(path: Path, folders: Sequence[Path]) -> bool:
-    """Whether ``path`` is one of ``folders`` or sits below it."""
-    return any(folder == path or folder in path.parents for folder in folders)
+def _places(path: Path) -> Iterator[Path]:
+    """Each symbolic link that is followed to get to an existing path, and then where it ends.
+
+    ``Path.resolve`` gives only the end. But the path also leads elsewhere when a link changes.
+    """
+    place, *ahead = Path(os.path.abspath(path.anchor or os.curdir)), *reversed(path.parts)
+    while ahead:
+        part = ahead.pop()
+        if part == os.pardir:
+            place = place.parent
+            continue
+        place = place / part  # an absolute part starts again at the top
+        if place.is_symlink():
+            yield place
+            ahead += reversed(place.readlink().parts)
+            place = place.parent
+    yield place
+
+
+def _plain(path: str | Path) -> Path:
+    """The same for all spellings that a file system may take for one name, as on macOS."""
+    return Path(unicodedata.normalize("NFC", str(path)).casefold())
