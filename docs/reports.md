@@ -82,8 +82,9 @@ whose build you would run anyway.
 
 Docker gets a configuration of its own for this, with your context and plugins but without your
 registry logins. So a task can't use them: downloads are anonymous, and fail for an image that needs
-a login. A build can still use the images on this machine, and shares Docker's build cache with your
-other builds.
+a login. Images are built with Docker's standard builder, also if you have chosen another one. A
+build can still use the images on this machine, and shares Docker's build cache with your other
+builds.
 
 Each container gets 4 GiB of memory, unless the task sets its own limit, and at most 4,096
 processes. Building has no such limits, and neither has what Docker itself stores. Harbor is stopped
@@ -98,7 +99,8 @@ variables of your machine, variables with a name that Docker's own programs read
 this version can't confirm stay inside the task's own folder, and very large tasks.
 
 Docker Compose puts a variable of your machine wherever a value in `[environment.env]` has `$NAME`
-or `${NAME}`, so that is refused as well. Write `$$` for a plain dollar.
+or `${NAME}`, so that is refused as well. Write `$$` for a plain dollar. The container then starts
+with `$`, but the solution and the grader get the value as it is written.
 
 Harbor's logs stay in `.graderaudit/` in the current folder. They can hold what the grader printed,
 so don't publish them. [What was measured about Harbor](spike-harbor.md)

@@ -80,6 +80,19 @@ These are the sizes that `docker image inspect` gives.
 
 Harbor removes the image of a task after each run. The last two and Docker's build cache stay.
 
+### What a task gets from the machine, and leaves on it
+
+These tests are newer, and ran only on GitHub's hosted machine.
+
+- Every container of a run had a limit on its memory and on its processes, and no folder of the
+  machine in it.
+- A task that sets `PLAIN = "$$HOME"` got a container that started with `$HOME` in it. What the
+  solution and the grader saw was `$$HOME`.
+- A registry that wants a login was asked by a build and by a download, and was sent none. The same
+  Docker sent one when it was asked directly.
+- A submission that left a file of 20 GiB in its logs was graded as usual, and no file above the
+  limit stayed on the machine. The test sets that limit to 100 MiB.
+
 ## What was only read in Harbor's source
 
 These explain the results above, or shaped the code. They were read in version 0.31.0, not tested
