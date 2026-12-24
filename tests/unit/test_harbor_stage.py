@@ -192,7 +192,9 @@ REFUSED: list[tuple[str, Callable[[Path], object]]] = [
     ("bad_config", config("artifacts = 3")),
     ("bad_config", config("artifacts = [3]")),
     ("bad_config", config("not toml")),
-    ("bad_config", config("# " + "x" * 1024**2)),
+    ("bad_config", config("# " + "x" * 256 * 1024)),
+    # Only 20 brackets, which is fine to read, but a thousand levels.
+    ("bad_config", config("x = " + ("{a" + ".a" * 50 + " = ") * 20 + "1" + "}" * 20)),
     ("bad_config", config("environment = 3")),
     ("bad_config", config('[environment]\nnetwork_mode = "<b>open</b>"')),
     ("bad_config", config('[verifier]\nenvironment_mode = "other"')),

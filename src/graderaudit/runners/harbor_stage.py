@@ -24,7 +24,7 @@ SOLUTION = "solution/solve.sh"
 OFF = "no-network"
 _SHARED = ("logs", "artifacts")
 _CHUNK = 1024 * 1024
-_CONFIG_LIMIT = 1024 * 1024
+_CONFIG_LIMIT = 256 * 1024
 _COMPOSE = {"docker-compose.yaml", "docker-compose.yml", "compose.yaml", "compose.yml"}
 _MODES = ("public", "allowlist", OFF)
 _NETWORK_KEYS = ("network_mode", "allowed_hosts", "allow_internet")
@@ -243,14 +243,14 @@ def _rewrite(path: Path) -> tuple[str, Literal["shared", "separate"]]:
     _refuse(before, environment, own, verifier)
     mode = _mode(verifier)
     network = _network(agent, verifier, environment, own if "environment" in verifier else None)
-    after = copy.deepcopy(before)
     try:
+        after = copy.deepcopy(before)
         _turn_off(after)
         _turn_off(document)
         changed = tomlkit.dumps(document)
         # The library that keeps the comments must not have changed anything else.
         same = tomllib.loads(changed) == after
-    except (ValueError, TypeError, KeyError, TOMLKitError) as exc:
+    except (ValueError, TypeError, KeyError, TOMLKitError, RecursionError) as exc:
         raise Unsupported("bad_config") from exc
     if not same:
         raise Unsupported("bad_config")
