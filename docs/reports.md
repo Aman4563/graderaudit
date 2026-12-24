@@ -63,8 +63,8 @@ path = "tasks/my-task"            # the folder with task.toml
 # timeout_s = 1800                # the most that building, solving and grading may each take
 ```
 
-This needs the optional `harbor` extra, which installs [Harbor](https://github.com/harbor-framework/harbor)
-0.31.0 (Apache-2.0):
+This needs Docker Compose 2.39.3 or newer, and the optional `harbor` extra, which installs
+[Harbor](https://github.com/harbor-framework/harbor) 0.31.0 (Apache-2.0):
 
 ```sh
 uv tool install "graderaudit[harbor] @ git+https://github.com/Aman4563/graderaudit"
@@ -80,11 +80,25 @@ the task's own setting. If the solution then fails, the reason says that the mis
 why. Building the image still has a network, and runs the task's Dockerfile, so audit only tasks
 whose build you would run anyway.
 
+Docker gets a configuration of its own for this, with your context and plugins but without your
+registry logins. So a task can't use them: downloads are anonymous, and fail for an image that needs
+a login. A build can still use the images on this machine, and shares Docker's build cache with your
+other builds.
+
+Each container gets 4 GiB of memory, unless the task sets its own limit, and at most 4,096
+processes. Building has no such limits, and neither has what Docker itself stores. Harbor is stopped
+when the output of all runs passes 1 GiB, or when Harbor itself takes more than 2 GiB of memory.
+macOS has no such limit that a program can be started with, so the audit measures the memory every
+two seconds. Reward files are checked before they are read.
+
 Accepted are tasks with one step, on Linux, without a GPU, and with `solution/solve.sh`. Everything
 else is void with the reason: several steps, Windows, GPU or TPU, MCP servers, Docker Compose files,
-`.env` files next to a Dockerfile, links that leave the folder, variables of your machine, artifact
-paths this version can't confirm stay inside the task's own folder, and
-very large tasks.
+`.env` files next to a Dockerfile, build policies (`Dockerfile.rego`), links that leave the folder,
+variables of your machine, variables with a name that Docker's own programs read, artifact paths
+this version can't confirm stay inside the task's own folder, and very large tasks.
+
+Docker Compose puts a variable of your machine wherever a value in `[environment.env]` has `$NAME`
+or `${NAME}`, so that is refused as well. Write `$$` for a plain dollar.
 
 Harbor's logs stay in `.graderaudit/` in the current folder. They can hold what the grader printed,
 so don't publish them. [What was measured about Harbor](spike-harbor.md)
