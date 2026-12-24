@@ -197,7 +197,6 @@ def publishable(
     withheld = found.keys() - set(released)
     weak = {name for names in found.values() for name in names}
     graded = {target.id for target in report.targets if target.verdict != "void"}
-    # 8. Never counts that name the graders.
     if withheld and graded <= weak:
         raise Identifying(
             "every target of this group that has a result also has a finding, so even the counts"
@@ -331,6 +330,7 @@ def publish(
         report = ready[group.id].report
         try:
             public = publishable(report, released, _about(group, found))
+        # 8. Never counts that name the graders.
         except Identifying as why:
             kept_back[group.id] = str(why)
             continue

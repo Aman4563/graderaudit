@@ -112,6 +112,8 @@ what it has just made public. Look at it before you commit `results/`.
 - The folder is on one machine only. Keep a private copy of it after each publication. Without the
   ledger nothing can be published. Don't start a new one in place of a lost one: a new one knows only
   what `results/` shows at that moment.
+- Read the raw reports before the first `publish` of a group. It writes down what it sees, also a
+  result that only came from a problem on your machine, and counts aren't written a second time.
 - The ledger may be edited by hand, for example to drop a finding that turned out to be wrong. Such
   an edit is your own decision to publish more, and none of the checks above can catch a mistake in
   it.

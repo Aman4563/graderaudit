@@ -740,8 +740,7 @@ def test_a_release_is_refused(project: Path, entry: dict[str, str], why: str) ->
     assert status(project) == "counts"
 
 
-@pytest.mark.parametrize("clock", ["2026-04-01", "2026-05-02"])
-def test_the_audit_must_not_be_dated_after_today(project: Path, clock: str) -> None:
+def test_the_audit_must_not_be_dated_after_today(project: Path) -> None:
     shrubs_and(project, target("maple", cell()), *CLEAN[1:])
     audited(project, "trees", *FOOLED, at=ago(-3))
     note(project, sent(reported=ago(40), fixed_on=ago(1)))
@@ -1037,7 +1036,7 @@ def test_the_rule_in_the_docs_is_the_one_in_the_code() -> None:
     source = Path(disclosure.__file__).read_text(encoding="utf-8")
     marked = re.findall(r"^ *# (\d)\. ([^.]+)\.", source, re.MULTILINE)
     assert [number for number, _ in stated] == [str(number) for number in range(1, 10)]
-    assert sorted(marked) == stated
+    assert marked == stated
 
 
 def test_a_draft_says_that_a_count_may_be_public() -> None:
@@ -1131,3 +1130,13 @@ def test_findings_of_an_unfinished_audit_are_written_down(project: Path) -> None
     audited(project, "trees", *CLEAN)
     assert invoke("publish").exit_code == 0
     assert status(project) == "counts"
+
+
+def test_an_unfinished_rerun_changes_nothing(project: Path) -> None:
+    shrubs_and(project, *CLEAN)
+    assert invoke("publish").exit_code == 0
+    before = tree(project / "results")
+    work = audited(project, "trees", FOOLED[0])
+    (work.report_folder("cedar") / "report.json").unlink()
+    assert invoke("publish").exit_code == 2
+    assert tree(project / "results") == before
