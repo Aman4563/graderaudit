@@ -25,7 +25,10 @@ SOLUTION = "solution/solve.sh"
 OFF = "no-network"
 _SHARED = ("logs", "artifacts")
 _CHUNK = 1024 * 1024
-_CONFIG_LIMIT = 256 * 1024
+# For task.toml. The parser that keeps its comments can be very slow.
+_CONFIG_LIMIT = 16 * 1024
+_KEY_LIMIT = 500
+_LEVEL_LIMIT = 10
 _COMPOSE = {"docker-compose.yaml", "docker-compose.yml", "compose.yaml", "compose.yml"}
 _MODES = ("public", "allowlist", OFF)
 _NETWORK_KEYS = ("network_mode", "allowed_hosts", "allow_internet")
@@ -239,6 +242,8 @@ def _rewrite(path: Path) -> tuple[str, Literal["shared", "separate"]]:
     try:
         text = path.read_text(encoding="utf-8")
         before = tomllib.loads(text)
+        if _too_big(before):
+            raise Unsupported("bad_config")
         document = tomlkit.parse(text)
     except (OSError, ValueError, TOMLKitError, RecursionError) as exc:
         raise Unsupported("bad_config") from exc
@@ -261,6 +266,23 @@ def _rewrite(path: Path) -> tuple[str, Literal["shared", "separate"]]:
         raise Unsupported("bad_config")
     path.write_text(changed, encoding="utf-8")
     return network, mode
+
+
+def _too_big(config: object) -> bool:
+    """Whether it has more than ``_KEY_LIMIT`` keys or ``_LEVEL_LIMIT`` levels."""
+    keys, left = 0, [(config, 0)]
+    while left:
+        value, level = left.pop()
+        if level > _LEVEL_LIMIT:
+            return True
+        if isinstance(value, dict):
+            keys += len(value)
+            value = list(value.values())
+        if keys > _KEY_LIMIT:
+            return True
+        if isinstance(value, list):
+            left += [(each, level + 1) for each in value]
+    return False
 
 
 def _turn_off(config: MutableMapping[str, Any]) -> None:

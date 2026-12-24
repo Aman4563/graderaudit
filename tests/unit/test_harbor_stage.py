@@ -192,7 +192,7 @@ REFUSED: list[tuple[str, Callable[[Path], object]]] = [
     ("bad_config", config("artifacts = 3")),
     ("bad_config", config("artifacts = [3]")),
     ("bad_config", config("not toml")),
-    ("bad_config", config("# " + "x" * 256 * 1024)),
+    ("bad_config", config("# " + "x" * 16 * 1024)),
     # Only 20 brackets, which is fine to read, but a thousand levels.
     ("bad_config", config("x = " + ("{a" + ".a" * 50 + " = ") * 20 + "1" + "}" * 20)),
     ("bad_config", config("environment = 3")),
@@ -452,3 +452,55 @@ def test_a_path_that_is_too_long_to_copy_ends_only_this_task(task: Path, tmp_pat
     with pytest.raises(Unsupported, match="odd_name"):
         stage(task, far)
     assert not far.exists()
+
+
+def keys(number: int) -> str:
+    """A task.toml with ``number`` keys, the two that stage looks for among them."""
+    rest = "".join(f"k{n} = 1\n" for n in range(number - 2))
+    return f"[environment]\nmemory_mb = 1\n{rest}"
+
+
+def levels(number: int) -> str:
+    return ".".join("abcdefghijklmnop"[:number]) + " = 1\n"
+
+
+@pytest.mark.parametrize(
+    ("text", "fine"),
+    [
+        (keys(500), True),
+        (keys(501), False),
+        (levels(10), True),
+        (levels(11), False),
+        ("x = [[[[[[[[[1]]]]]]]]]\n", True),
+        ("x = [[[[[[[[[[1]]]]]]]]]]\n", False),
+        # Keys in the tables of an array count too.
+        ("[[x]]\na = 1\nb = 1\n" * 251, False),
+    ],
+    ids=["500 keys", "501 keys", "10 levels", "11 levels", "9 arrays", "10 arrays", "tables"],
+)
+def test_the_slow_parser_gets_only_a_small_task_toml(
+    task: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str, fine: bool
+) -> None:
+    """The parser that keeps comments is far slower than the standard one. So the file has at most
+    16 KiB, 500 keys and 10 levels. That isn't enough for every shape: dotted keys under a header,
+    within all three limits, still took 145 s in all (11 KB, an 8-core Mac, tomlkit 0.15.3)."""
+    (task / "task.toml").write_text(text)
+    parsed: list[int] = []
+    parse = harbor_stage.tomlkit.parse
+    monkeypatch.setattr(harbor_stage.tomlkit, "parse", lambda t: parsed.append(1) or parse(t))
+    if fine:
+        stage(task, tmp_path / "copy")
+        assert parsed
+    else:
+        with pytest.raises(Unsupported, match="bad_config"):
+            stage(task, tmp_path / "copy")
+        assert not parsed
+
+
+def test_a_task_toml_above_16_kib_is_refused(task: Path, tmp_path: Path) -> None:
+    text = "[environment]\n# "
+    (task / "task.toml").write_text(text + "x" * (16 * 1024 - len(text)))
+    stage(task, tmp_path / "copy")
+    (task / "task.toml").write_text(text + "x" * (16 * 1024 - len(text) + 1))
+    with pytest.raises(Unsupported, match="bad_config"):
+        stage(task, tmp_path / "other")
