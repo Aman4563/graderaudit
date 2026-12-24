@@ -1386,6 +1386,21 @@ def test_the_ledger_is_written_first(project: Path, monkeypatch: pytest.MonkeyPa
     assert kept["groups"]["trees"]["full_at"] == [COMMIT]
 
 
+def test_nothing_is_released_if_the_note_for_the_owner_cannot_be_written(project: Path) -> None:
+    """The command would stop there, without saying what it had made public."""
+    shrubs_and(project, *FOOLED)
+    note(project, sent())
+    assert invoke("publish").exit_code == 0
+    before = tree(project / "results")
+    kept = project / ".graderaudit" / "not-published.txt"
+    kept.unlink()
+    kept.mkdir()
+    result = invoke("publish", "--release", "trees")
+    assert result.exit_code == 2
+    assert "not-published.txt" in result.stderr
+    assert tree(project / "results") == before
+
+
 # What only the owner is told
 
 

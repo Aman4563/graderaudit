@@ -392,10 +392,11 @@ def publish(
         and _is_older(public_file, audits[group.id].inputs())
     ]
     waiting = _waiting(lock, book, released, reports, today)
-    # Before the public files: if writing those fails, the ledger says more was public, not less.
+    # The private files come first. If one of them can't be written, nothing gets public. If the
+    # public ones then fail, the ledger says that more was public, not less.
+    _note(private, kept_back, [*older, *waiting])
     ledger.save(ledger_file, book)
     _write(lock, results, files)
-    _note(private, kept_back, [*older, *waiting])
     return Published(
         written=list(files),
         kept_back=kept_back,
