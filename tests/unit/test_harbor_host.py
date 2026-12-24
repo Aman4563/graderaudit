@@ -398,6 +398,55 @@ def test_links_are_not_followed(tmp_path: Path) -> None:
     assert harbor._disk_use(tmp_path / "logs") == 2 * 4096
 
 
+def repository(folder: Path, place: Path, ran: Path) -> None:
+    """Make ``folder`` a git repository with settings of its own, which are in ``place``."""
+    program = script(folder / "program", f"echo ran > '{ran}'")
+    subprocess.run(["git", "init", "--quiet", "--bare", place], check=True, capture_output=True)
+    for name, value in (("bare", "false"), ("worktree", folder), ("fsmonitor", program)):
+        subprocess.run(["git", "config", "-f", place / "config", f"core.{name}", value], check=True)
+
+
+@pytest.mark.parametrize("place", [".git", "."])
+def test_the_kept_logs_are_no_repository(
+    user: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, place: str
+) -> None:
+    """An editor or a shell prompt asks git about the folder that the user is in."""
+    compose(tmp_path / "bin", "2.39.3")
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:/usr/bin:/bin")
+    monkeypatch.setattr(harbor, "require_daemon", lambda: None)
+    task, ran = staged(tmp_path), tmp_path / "ran"
+    logs = tmp_path / "jobs" / task.dir.name / "trial/agent"
+
+    def ask() -> int:
+        return subprocess.run(["git", "status"], cwd=logs, capture_output=True).returncode
+
+    def leave(*_: object) -> None:
+        repository(logs, logs / place, ran)
+        (logs / "script.txt").write_text("said")
+        (tmp_path / "harbor.log").touch()
+        assert ask() == 0 and ran.exists()  # or this test shows nothing
+        ran.unlink()
+
+    monkeypatch.setattr(harbor, "_run", leave)
+    observe_harbor(HarborTarget(id="x", path=tmp_path), [ORACLE], staged=task, work=tmp_path)
+    assert ask() == 128 and not ran.exists()
+    assert (logs / "script.txt").read_text() == "said"
+
+
+def test_hidden_files_do_not_stay(tmp_path: Path) -> None:
+    jobs, far = tmp_path / "jobs", tmp_path / "far"
+    kept = ["a/agent/script.txt", "a/verifier/ahead", "a/verifier/more/x.git/log.txt"]
+    gone = ["a/.x", "a/agent/.git/config", "a/verifier/more/.vscode/x.json", "a/verifier/Head"]
+    for name in (*kept, *gone):
+        script(jobs / name, "")
+    script(far / "yours", "")
+    (jobs / "a/.folder").symlink_to(far)
+    (jobs / "a/.file").symlink_to(far / "yours")
+    harbor._drop_hidden(jobs)
+    assert sorted(str(p.relative_to(jobs)) for p in jobs.rglob("*") if not p.is_dir()) == kept
+    assert (far / "yours").exists()
+
+
 def hollow(path: Path) -> None:
     with path.open("wb") as file:
         file.truncate(50 * 1024**3)

@@ -253,6 +253,7 @@ def observe_harbor(
         missing = _run(work, name, limit_s, progress)
     finally:
         _remove(name)
+        _drop_hidden(work / "jobs")
         for folder in ("scripts", _DOCKER, _TEMPORARY):
             shutil.rmtree(work / folder, ignore_errors=True)
     said = _end_of(work / "harbor.log")
@@ -466,6 +467,24 @@ def _end_of(path: Path, most: int = 4000) -> str:
     with path.open("rb") as file:
         file.seek(max(0, os.fstat(file.fileno()).st_size - most))
         return file.read(most).decode("utf-8", "replace")
+
+
+def _drop_hidden(folder: Path) -> None:
+    """Remove hidden files that a container left, and what makes a folder a git repository.
+
+    The logs stay in the user's own folder. There, an editor or a shell prompt may act by itself on
+    the settings it finds.
+    """
+    for place, folders, names in os.walk(folder):
+        for name in (*folders, *names):
+            if not name.startswith(".") and name.casefold() != "head":
+                continue
+            path = Path(place, name)
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                with contextlib.suppress(OSError):
+                    path.unlink()
 
 
 def environment(work: Path) -> dict[str, str]:

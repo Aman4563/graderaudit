@@ -102,8 +102,9 @@ Docker Compose puts a variable of your machine wherever a value in `[environment
 or `${NAME}`, so that is refused as well. Write `$$` for a plain dollar. The container then starts
 with `$`, but the solution and the grader get the value as it is written.
 
-Harbor's logs stay in `.graderaudit/` in the current folder. They can hold what the grader printed,
-so don't publish them. [What was measured about Harbor](spike-harbor.md)
+Harbor's logs stay in `.graderaudit/` in the current folder, without the hidden files that a
+container left. They can hold what the grader printed, so don't publish them.
+[What was measured about Harbor](spike-harbor.md)
 
 ## What is run
 

@@ -298,11 +298,17 @@ LEAVES: dict[str, tuple[str, object]] = {
     "huge": ("echo 1 > reward.txt; truncate -s 20G other", "DownloadVerifierDirError"),
     # The agent's logs are too large here. The grade doesn't depend on them.
     "logs": ("echo 1 > reward.txt", 1.0),
+    "hidden": ("echo 1 > reward.txt; mkdir .git more; touch .git/x more/{.x,HEAD,seen}", 1.0),
+}
+AGENT_LEAVES = {
+    "logs": "truncate -s 20G /logs/agent/hollow\n",
+    "hidden": "mkdir /logs/agent/.git && touch /logs/agent/.git/x\n",
 }
 
 
 @pytest.mark.parametrize(
-    ("name", "kinds"), [("shared-root", list(LEAVES)), ("separate", ["plain", "link", "large"])]
+    ("name", "kinds"),
+    [("shared-root", list(LEAVES)), ("separate", ["plain", "link", "large", "hidden"])],
 )
 def test_what_comes_out_of_a_container(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, kinds: list[str]
@@ -315,13 +321,14 @@ def test_what_comes_out_of_a_container(
     runs = []
     for kind in kinds:
         script = f"#!/bin/bash\ncat > /app/answer.txt <<'END'\n{LEAVES[kind][0]}\nEND\n"
-        if kind == "logs":
-            script += "truncate -s 20G /logs/agent/hollow\n"
-        runs.append(HarborRun(kind, "script", script))
+        runs.append(HarborRun(kind, "script", script + AGENT_LEAVES.get(kind, "")))
     found = observed(task, tmp_path / "work", runs, new_name())
     assert found == {kind: [LEAVES[kind][1]] * 2 for kind in kinds}
-    sizes = [path.lstat().st_size for path in (tmp_path / "work").rglob("*")]
-    assert max(sizes) <= 100 * MB
+    left = list((tmp_path / "work").rglob("*"))
+    assert max(path.lstat().st_size for path in left) <= 100 * MB
+    names = {path.name for path in left}
+    assert "seen" in names and "HEAD" not in names
+    assert not [name for name in names if name.startswith(".")]
 
 
 REGISTRY = """\
