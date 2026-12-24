@@ -263,11 +263,25 @@ def _changed(config: Config, config_path: Path, ref: str, baseline: Path | None)
             f"--changed-since: could not diff against {visible(ref)}: {visible(detail)}. In"
             " CI, check out the full history (actions/checkout with fetch-depth: 0)"
         ) from error
+
+    def tracked(path: Path) -> bool:
+        """Whether git has the path and everything in it, so that a change would show."""
+        listed = ("--literal-pathspecs", "ls-files", "-z")
+        # From there, or git leaves out what is in a submodule.
+        folder = path if path.is_dir() and not path.is_symlink() else path.parent
+        try:
+            known = git(top, *listed, "--recurse-submodules", "--", str(path))
+            others = git(folder, *listed, "--others", "--exclude=__pycache__", "--", str(path))
+        except (OSError, subprocess.CalledProcessError):
+            return False
+        return bool(known) and not others
+
     return changed_targets(
         config,
         [str(top / name) for name in diff.split("\0") if name],
         shared_paths=[config_path, *([baseline] if baseline is not None else [])],
         repository=top,
+        tracked=tracked,
     )
 
 

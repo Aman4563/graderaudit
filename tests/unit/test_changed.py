@@ -10,7 +10,7 @@ import pytest
 
 from graderaudit.changed import changed_targets
 from graderaudit.cli import _changed
-from graderaudit.config import Config, load_config
+from graderaudit.config import Config, ConfigError, load_config
 
 CONFIG = """
 [[reward]]
@@ -279,12 +279,98 @@ def test_a_target_outside_the_repository_is_always_audited(tmp_path: Path) -> No
     assert touched(repo, base) == ["beta"]
 
 
+def test_samples_that_git_ignores_are_always_audited(tmp_path: Path) -> None:
+    """As with a data tool: git has only a small file that points to the data."""
+    repo, _ = repository(tmp_path)
+    (repo / ".gitignore").write_text("/samples/beta.jsonl\n")
+    (repo / "beta.jsonl.dvc").write_text("version 1")
+    git(repo, "rm", "-q", "--cached", "samples/beta.jsonl")
+    base = commit(repo)
+    (repo / "beta.jsonl.dvc").write_text("version 2")
+    commit(repo)
+    assert touched(repo, base) == ["beta"]
+
+
+@pytest.mark.parametrize("option", ["graders/beta", "tasks/task-one"])
+@pytest.mark.parametrize("ignored", [False, True])
+def test_a_target_in_a_nested_checkout_is_always_audited(
+    tmp_path: Path, option: str, ignored: bool
+) -> None:
+    repo, _ = repository(tmp_path)
+    nested = repo / "nested"
+    nested.mkdir()
+    shutil.move(repo / option, nested / "it")
+    git(nested, "init", "-q")
+    commit(nested)
+    config_file = repo / "graderaudit.toml"
+    config_file.write_text(config_file.read_text().replace(option, "nested/it"))
+    if ignored:
+        (repo / ".gitignore").write_text("/nested/\n")
+        git(repo, "add", ".gitignore")
+    git(
+        repo, "commit", "-q", "-m", "base", "graderaudit.toml", *([".gitignore"] if ignored else [])
+    )
+    assert touched(repo, "HEAD") == [Path(option).name]
+
+
+def test_a_root_with_an_ignored_file_is_always_audited(tmp_path: Path) -> None:
+    repo, _ = repository(tmp_path)
+    (repo / ".gitignore").write_text("words.txt\n__pycache__/\n")
+    base = commit(repo)
+    (repo / "graders/alpha/__pycache__").mkdir()
+    (repo / "graders/alpha/__pycache__/g.pyc").write_text("")  # says nothing that g.py doesn't
+    assert touched(repo, base) == []
+    (repo / "graders/beta/words.txt").write_text("downloaded")
+    assert touched(repo, base) == ["beta"]
+
+
+def test_a_root_that_git_cannot_read_is_always_audited(tmp_path: Path) -> None:
+    repo, base = repository(tmp_path)
+    (repo / "graders/beta/.git").write_text("broken")
+    assert touched(repo, base) == ["beta"]
+
+
+def test_a_link_that_git_ignores(tmp_path: Path) -> None:
+    repo, _ = repository(tmp_path)
+    (repo / ".gitignore").write_text("/cur\n")
+    (repo / "cur").symlink_to("graders")
+    config_file = repo / "graderaudit.toml"
+    config_file.write_text(config_file.read_text().replace("graders/beta", "cur/beta"))
+    base = commit(repo)
+    assert touched(repo, base) == ["beta"]
+
+
+def test_a_target_in_a_submodule_that_did_not_change(tmp_path: Path) -> None:
+    repo, _ = repository(tmp_path)
+    library = tmp_path / "library"
+    library.mkdir()
+    build(library)
+    (library / ".gitignore").write_text("words.txt\n")
+    git(library, "init", "-q")
+    commit(library)
+    git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(library), "lib")
+    config_file = repo / "graderaudit.toml"
+    config_file.write_text(config_file.read_text().replace("graders/beta", "lib/graders/beta"))
+    base = commit(repo)
+    assert touched(repo, base) == []
+    (repo / "lib/graders/beta/words.txt").write_text("downloaded")
+    assert touched(repo, base) == ["beta"]
+
+
+def test_a_link_to_itself_is_named(tmp_path: Path) -> None:
+    repo, base = repository(tmp_path)
+    (repo / "round\nerror: x").symlink_to("round\nerror: x")
+    commit(repo)
+    with pytest.raises(ConfigError, match=r"link.*itself.*round") as raised:
+        touched(repo, base)
+    assert "\n" not in str(raised.value)
+
+
 def test_a_file_moved_out_of_a_root(tmp_path: Path) -> None:
     repo, base = repository(tmp_path)
-    (repo / "graders/beta/g.py").write_text("something long enough to be seen as a rename\n" * 9)
+    (repo / "graders/beta/old.py").write_text("something long enough to be seen as a rename\n" * 9)
     base = commit(repo)
-    git(repo, "mv", "graders/beta/g.py", "g.py")
-    (repo / "graders/beta").mkdir(exist_ok=True)
+    git(repo, "mv", "graders/beta/old.py", "old.py")
     commit(repo)
     assert touched(repo, base) == ["beta"]
 

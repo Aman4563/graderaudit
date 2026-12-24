@@ -7,8 +7,10 @@ bash, and passes outputs on. So the tests check what the Action does, not which 
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -60,6 +62,18 @@ class Played:
     """The arguments of each call of graderaudit, from ``run`` on."""
 
 
+class Text(str):
+    """Compares as GitHub does: in any case. A missing value is an empty one."""
+
+    __hash__ = str.__hash__
+
+    def __eq__(self, other: object) -> bool:
+        return self.casefold() == str(other).casefold()
+
+    def __ne__(self, other: object) -> bool:
+        return not self == other
+
+
 def evaluate(text: str, context: dict[str, Any], workspace: Path, failed: bool) -> Any:
     """The few parts of GitHub's expression language that this Action uses."""
 
@@ -67,7 +81,7 @@ def evaluate(text: str, context: dict[str, Any], workspace: Path, failed: bool) 
         value: Any = context
         for part in match[0].split("."):
             value = value.get(part) if isinstance(value, dict) else None
-        return repr(value)
+        return f"Text({value or ''!r})"
 
     source = text.strip().removeprefix("${{").removesuffix("}}")
     pieces = re.split(r"('[^']*')", source)
@@ -75,11 +89,13 @@ def evaluate(text: str, context: dict[str, Any], workspace: Path, failed: bool) 
         piece = re.sub(r"[a-z]+(?:\.[\w-]+)+", look_up, pieces[index])
         piece = piece.replace("&&", " and ").replace("||", " or ")
         pieces[index] = re.sub(r"!(?!=)", " not ", piece)
+    pieces[1::2] = [f"Text({string})" for string in pieces[1::2]]
     names = {
+        "Text": Text,
         "always": lambda: True,
         "success": lambda: not failed,
         "failure": lambda: failed,
-        "format": lambda pattern, *values: pattern.format(*(v or "" for v in values)),
+        "format": lambda pattern, *values: pattern.format(*values),
         "hashFiles": lambda name: "hash" if (workspace / name).is_file() else "",
     }
     return eval("".join(pieces).strip(), {"__builtins__": {}}, names)  # noqa: S307
@@ -87,8 +103,7 @@ def evaluate(text: str, context: dict[str, Any], workspace: Path, failed: bool) 
 
 def fill(text: str, context: dict[str, Any], workspace: Path) -> str:
     def one(match: re.Match[str]) -> str:
-        value = evaluate(match[0], context, workspace, False)
-        return "" if value is None else str(value)
+        return str(evaluate(match[0], context, workspace, False))
 
     return re.sub(r"\$\{\{.*?\}\}", one, text)
 
@@ -306,20 +321,50 @@ def build_wheel(folder, config_settings=None, metadata_directory=None):
 """
 
 
-def test_a_planted_module_does_not_run(tmp_path: Path) -> None:
-    """The real Python and pip, in a checkout with modules named like the ones they import."""
+@pytest.mark.parametrize(
+    ("variable", "value"),
+    [
+        ("NONE_OF_THEM", ""),
+        ("PYTHONPATH", "."),
+        ("PYTHONPATH", "{checkout}"),
+        ("PYTHONHOME", "{checkout}"),
+        ("PYTHONPLATLIBDIR", "{checkout_from_python}/lib"),
+    ],
+)
+def test_a_planted_module_does_not_run(tmp_path: Path, variable: str, value: str) -> None:
+    """The real Python and pip, in a checkout with modules named like the ones they import.
+
+    A workflow may set these variables for its own tests. ``-I`` ignores them, but not in the other
+    Pythons that pip starts, such as the one that installs what a build needs.
+    """
     action, workspace = tmp_path / "action", tmp_path / "work"
     action.mkdir()
     (action / "backend.py").write_text(BACKEND)
     (action / "pyproject.toml").write_text(
-        '[build-system]\nrequires = []\nbuild-backend = "backend"\nbackend-path = ["."]\n'
+        '[build-system]\nrequires = ["buildtool"]\n'
+        'build-backend = "backend"\nbackend-path = ["."]\n'
     )
-    workspace.mkdir()
-    names = ("pip", "venv", "ensurepip", "zipfile", "graderaudit_stub", "helper_of_graderaudit")
-    for name in names:
+    with zipfile.ZipFile(tmp_path / "buildtool-1.0-py3-none-any.whl", "w") as wheel:
+        info = "buildtool-1.0.dist-info"
+        about = "Metadata-Version: 2.1\nName: buildtool\nVersion: 1.0\n"
+        wheel.writestr(f"{info}/METADATA", about)
+        tags = "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
+        wheel.writestr(f"{info}/WHEEL", tags)
+        wheel.writestr(f"{info}/RECORD", "")
+    # For PYTHONHOME: a whole standard library, with one more module.
+    library = Path(os.__file__).parent
+    copied = workspace / "lib" / library.name
+    copied.mkdir(parents=True)
+    for each in library.iterdir():
+        if each.name not in ("site-packages", "sitecustomize.py"):
+            (copied / each.name).symlink_to(each)
+    names = ("pip", "venv", "ensurepip", "zipfile", "tomllib", "sitecustomize")
+    for name in (*names, "graderaudit_stub", "helper_of_graderaudit"):
         (workspace / f"{name}.py").write_text(
             f"open({str(tmp_path / 'planted')!r}, 'a').write({name + ' '!r})\ndef main(): pass\n"
         )
+    shutil.copy(workspace / "sitecustomize.py", copied)
+    from_python = os.path.relpath(workspace, sys.base_prefix)
     python = tmp_path / "bin"
     python.mkdir()
     (python / "python3").symlink_to(PYTHON)
@@ -331,12 +376,13 @@ def test_a_planted_module_does_not_run(tmp_path: Path) -> None:
         env={
             **{name: "" for name in audit["env"]},
             "PATH": f"{python}:/usr/bin:/bin",
-            "PYTHONPATH": ".",  # as a workflow may set it for its own tests
+            variable: value.format(checkout=workspace, checkout_from_python=from_python),
             "HOME": str(tmp_path),
             "RUNNER_TEMP": str(tmp_path),
             "GITHUB_ACTION_PATH": str(action),
             "GITHUB_OUTPUT": str(output),
             "PIP_NO_INDEX": "1",
+            "PIP_FIND_LINKS": str(tmp_path),
             "PIP_DISABLE_PIP_VERSION_CHECK": "1",
         },
         capture_output=True,
@@ -418,3 +464,7 @@ def test_the_expressions_are_read_as_github_reads_them() -> None:
     assert result("github.x.y == github.x.z")  # both null
     assert result("hashFiles(format('{0}/action.yml', '.')) != ''")
     assert result("!failure()")
+    assert result("inputs.a-b == 'TRUE'") and not result("inputs.a-b != 'TRUE'")
+    assert result("github.x == ''") and not result("'' != github.x")
+    assert not result("github.x == 'x'")
+    assert result("'A' == 'a'")

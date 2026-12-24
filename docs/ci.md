@@ -62,8 +62,10 @@ Output `report-dir` is the folder holding `report.md`, `report.json` and `report
   The audit still runs, on all targets if there is no pull request, and still fails the check.
 - **Every input reaches the shell through the environment**, never spliced into a script. An exploit
   id or path can't run as a command.
-- **Python runs isolated** (`-I`), in an environment of its own outside the checkout. A `pip.py` in a
-  pull request isn't imported.
+- **Python runs with `-I`**, in an environment of its own outside the checkout, so a `pip.py` in a pull
+  request isn't imported. The job's `PYTHON*` variables are removed first, because pip starts more
+  Pythons without `-I`. pip does follow the job's own `PIP_*` variables and pip configuration: don't
+  point those at files in the checkout.
 - **The upload action is pinned by commit SHA**, so a moved tag can't change what runs.
 
 ### What `changed-only` doesn't notice
@@ -99,8 +101,12 @@ Pass your own options with `args:`, for example `args: [--baseline, graderaudit-
 - A change under a reward target's `root`, to its samples, or inside a Harbor task's folder selects
   that target. So does a change to a symbolic link or submodule that leads there.
 - A change to the configuration, the baseline in use, or any `requirements` file selects every target.
-- A target outside the repository is always selected, since the history can't show whether it changed.
+- A target is always selected if the history can't show whether it changed: its `root`, samples or
+  folder is outside the repository, is not tracked by git, or holds files that aren't (other than
+  `__pycache__`). Examples are samples that a data tool downloads, and a checkout inside this one. A
+  configuration, baseline or `requirements` file like that selects every target. One gap: if a
+  submodule lies deeper inside a `root`, files that the submodule doesn't track are not noticed.
 - An unrelated change selects nothing, and the run exits 0. If git can't compare, it exits 2.
-- Only commits count. Changes that aren't committed are not noticed.
+- Only commits count. Edits to tracked files that aren't committed are not noticed.
 
 `--rewards-only` skips Harbor tasks.

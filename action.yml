@@ -43,8 +43,10 @@ runs:
       run: |
         set -euo pipefail
 
-        # Python always runs with -I here. Without it, it would import modules from the current
-        # folder, the pull request's checkout, or from PYTHONPATH. A pip.py there would run as pip.
+        # -I keeps the Pythons started here from importing modules out of the current folder, the
+        # pull request's checkout, where a pip.py would run as pip. It also makes them ignore PYTHON*
+        # variables. pip starts more Pythons to build a package, without -I, so remove the variables.
+        unset "${!PYTHON@}"
         tool="$(mktemp -d "${RUNNER_TEMP}/graderaudit.XXXXXX")"
         python3 -I -m venv "$tool"
         # From the action's own folder, not from PyPI.
