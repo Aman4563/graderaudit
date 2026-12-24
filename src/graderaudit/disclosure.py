@@ -8,12 +8,14 @@ too, nothing is published about the group, in a way that looks like a group with
 import json
 import shlex
 from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 
+from . import ledger
 from .audit import NOOP
 from .config import ConfigError
 from .core.registry import EXPLOITS
@@ -22,7 +24,7 @@ from .output import OutputError, write_all
 from .render import explain
 from .report import AuditReport, Cell, Origin, Rate, TargetReport
 from .sarif import NOOP_RULE, REPO, fingerprint
-from .targets import GroupAudit, Lock, NotReady
+from .targets import Group, GroupAudit, Lock, NotReady
 from .text import code, number
 
 WAIT = timedelta(days=30)
@@ -35,12 +37,17 @@ WEAK: tuple[Status, ...] = ("fooled", "partial", "flaky", "unclear", "error")
 
 _COUNTS = (
     "Only counts, because something in this group is withheld. That is any result that shows, or"
-    " may show, that a grader pays for work that wasn't done. It is published once it is fixed, or"
-    " 30 days after it was reported privately."
+    " may show, that a grader pays for work that wasn't done. Results can follow once every such"
+    " finding is fixed, or was reported privately at least 30 days before. These counts are those"
+    " of the first publication and aren't updated."
 )
 _RESULTS = (
     "Every target of this group, also those without a result. Held says only that the exploits of"
     " this library version that apply to a target didn't work. Other weaknesses may exist."
+)
+_NO_LEDGER = (
+    "There is no ledger of what was public. If there never was one, make it with graderaudit"
+    " publish --start-ledger. If it was lost, restore your copy"
 )
 _ABSENT = (
     "A group can have no results here for several reasons. Which one applies isn't stated, for any"
@@ -68,9 +75,23 @@ class Release(_Model):
     reported_on: date
     fixed_on: date | None = None
 
-    def is_out(self, today: date) -> bool:
-        fixed = self.fixed_on is not None and today >= self.fixed_on
-        return fixed or today >= self.reported_on + WAIT
+    def why_not(self, found_on: date, today: date) -> str | None:
+        """Why the finding, first seen on ``found_on``, may not be released today. None: it may.
+
+        That it may be doesn't release it. Only ``publish --release`` does.
+        """
+        if found_on > today:
+            return f"the audit that found it is dated {found_on}, after today: check the clock"
+        if self.reported_on < found_on:
+            return f"reported_on is before the audit that found it, on {found_on}"
+        if self.reported_on > today:
+            return "reported_on is after today"
+        if self.fixed_on is not None and self.fixed_on < self.reported_on:
+            return "fixed_on is before reported_on"
+        fixed = self.fixed_on is not None and self.fixed_on <= today
+        if not fixed and today < self.reported_on + WAIT:
+            return f"not due before {self.reported_on + WAIT}, unless it is fixed"
+        return None
 
 
 class PublicCell(_Model):
@@ -148,28 +169,44 @@ def weaknesses(target: TargetReport, library_version: str) -> dict[str, str]:
     return {name: mark_of(target, name, library_version) for name in names}
 
 
-def publishable(report: AuditReport, released: Sequence[Release], today: date) -> PublicReport:
-    """What the public may see of a group's report. Raises ``Identifying`` if that is nothing."""
-    out = {release.fingerprint for release in released if release.is_out(today)}
-    withheld = {t.id: set(weaknesses(t, report.library_version).values()) - out for t in report.targets}
-    count = sum(map(len, withheld.values()))
-    if count and all(withheld[t.id] for t in report.targets if t.verdict != "void"):
+def publishable(
+    report: AuditReport,
+    released: Collection[str] = (),
+    recorded: Mapping[str, Collection[str]] | None = None,
+) -> PublicReport:
+    """What the public may see of a group's report. Raises ``Identifying`` if that is nothing.
+
+    ``released`` are the fingerprints that may be public. ``recorded`` are findings of earlier
+    audits, each with the targets of this report that it is about. They count like those of this
+    report. Whether the group may be shown at all is for ``publish`` to say, which knows what was
+    public.
+    """
+    found = dict(recorded or {})
+    for target in report.targets:
+        for mark in weaknesses(target, report.library_version).values():
+            found[mark] = [target.id]
+    withheld = found.keys() - set(released)
+    weak = {name for names in found.values() for name in names}
+    graded = {target.id for target in report.targets if target.verdict != "void"}
+    # 8. Never counts that name the graders. All findings count here, released or not.
+    if withheld and graded <= weak:
         raise Identifying(
-            "every target of this group that has a result also has a withheld finding, so even the"
-            " counts would say which targets those are"
+            "every target of this group that has a result also has a finding, so even the counts"
+            " would say which targets those are"
         )
     public = PublicReport(
-        shown="counts" if count else "results",
-        about=_COUNTS if count else _RESULTS,
+        shown="counts" if withheld else "results",
+        about=_COUNTS if withheld else _RESULTS,
         started_on=report.started_at.date(),
         tool_version=report.tool_version,
         library_version=report.library_version,
         environment=report.environment,
         targets=len(report.targets),
         void=report.count("void"),
-        withheld_findings=count,
+        # Also those that may be released: none of them is public while the group is counts.
+        withheld_findings=len(found) if withheld else 0,
     )
-    if count:
+    if withheld:
         return public
     return public.model_copy(
         update={
@@ -185,31 +222,265 @@ def _numbers(rate: Rate) -> dict[str, int | float]:
     return {"count": rate.count, "total": rate.total, "low": low, "high": high}
 
 
-def publish(
-    lock_file: Path, lock: Lock, private: Path, results: Path, today: date
-) -> dict[str, str]:
-    """Write what the public may see to ``results``. Returns why some groups weren't written.
+class Published(_Model):
+    """What ``publish`` did. All of it but the group names in ``written`` is private."""
 
-    What is there about such a group stays as it is. So the files are the same whether a group was
-    held back or never audited. The reason is only returned, and noted in ``private``.
+    written: list[str]
+    kept_back: dict[str, str]
+    """Groups that weren't written, and why."""
+    unchanged: list[str]
+    """Groups that show the counts as they were first published."""
+    made_public: list[str]
+    """The findings that this call made public."""
+    waiting: list[str]
+    """What to say about findings that are withheld and could be, or should be, released."""
+
+
+@dataclass(frozen=True)
+class _Ready:
+    """A group whose audit is complete."""
+
+    report: AuditReport
+    inputs: str
+
+
+def publish(
+    lock_file: Path,
+    lock: Lock,
+    private: Path,
+    results: Path,
+    today: date,
+    *,
+    release: Sequence[str] = (),
+    start_ledger: bool = False,
+) -> Published:
+    """Write what the public may see to ``results``. docs/DISCLOSURE.md has the same rule.
+
+    What is there about a group that isn't written stays as it is. So the files are the same whether
+    a group was held back or never audited. The reason is only returned, and noted in ``private``.
     """
-    released = load_releases(private / "releases.json")
+    reports = {r.fingerprint: r for r in load_releases(private / "releases.json")}
+    folder = results / "audits"
     files: dict[str, dict[str, Any]] = {}
     kept_back: dict[str, str] = {}
+    unchanged: list[str] = []
+    made_public: list[str] = []
+
+    # 1. The ledger comes first.
+    ledger_file = private / ledger.NAME
+    book = ledger.load(ledger_file)
+    if start_ledger:
+        if book is not None:
+            raise ConfigError(f"--start-ledger: there is a ledger already, {ledger_file}")
+        book = ledger.Ledger(schema_version=1, groups={})
+    if book is None:
+        if release:
+            raise ConfigError(f"--release: nothing was made public. {_NO_LEDGER}")
+        kept_back = {group.id: _NO_LEDGER for group in lock.groups}
+        _write(lock, results, private, files, kept_back)
+        return Published(written=[], kept_back=kept_back, unchanged=[], made_public=[], waiting=[])
+    ledger.take_in(book, folder, lock)
+
+    # 2. Only a complete audit.
+    ready: dict[str, _Ready] = {}
     for group in lock.groups:
         audit = GroupAudit(lock_file, lock, group.id, private)
         try:
-            public = publishable(audit.collect(), released, today)
+            ready[group.id] = _Ready(audit.collect(), audit.inputs())
+            dates = audit.dates()
         except NotReady as why:
+            ready.pop(group.id, None)
             kept_back[group.id] = str(why)
             continue
+        # 3. Every finding is written down.
+        _record(book, group, ready[group.id].report, dates)
+    ledger.save(ledger_file, book)
+
+    named = _named(release, lock, book, reports, ready, kept_back, today)
+    for group in lock.groups:
+        if group.id not in ready:
+            continue
+        # 4. Nothing more about graders that stand at counts.
+        if barred := _stands_at_counts(book, group):
+            kept_back[group.id] = barred
+            continue
+        record = book.of(group.id)
+        found = book.findings_of(group)
+        now = named.get(group.id, set())
+        released = book.released() | now
+        # 5. Everything named: results. Otherwise, something is withheld.
+        if found.keys() - released:
+            # 6. Never counts after results.
+            if any(each.full_at is not None for each in (record, *book.sharing(group))):
+                kept_back[group.id] = (
+                    "it, or one of its graders, was shown in full before, so counts would say which"
+                    " graders have a finding"
+                )
+                continue
+            # 7. Counts only once.
+            if record.counts is not None:
+                files[group.id] = record.counts
+                unchanged.append(group.id)
+                continue
+        report = ready[group.id].report
+        try:
+            public = publishable(report, released, _about(group, found))
+        except Identifying as why:
+            kept_back[group.id] = str(why)
+            continue
+        # 9. Counts, or what step 5 allows.
         files[group.id] = {
             "schema_version": 1,
             "id": group.id,
             "title": group.title,
-            "inputs": audit.inputs(),
+            "inputs": ready[group.id].inputs,
             **public.model_dump(mode="json"),
         }
+        record.add_graders([t.id for t in group.targets], [t.path for t in group.targets])
+        if public.shown == "counts":
+            record.counts = files[group.id]
+        else:
+            commits = {t.origin.commit for t in report.targets if t.origin}
+            record.full_at = sorted(commits | set(record.full_at or []))
+            record.released = sorted(now | set(record.released))
+            made_public += [
+                f"{group.id}: {found[mark].target}: {found[mark].exploit} ({mark})"
+                for mark in sorted(now)
+            ]
+    waiting = _waiting(lock, book, reports, today)
+    # Before the public files: if writing those fails, the ledger says more was public, not less.
+    ledger.save(ledger_file, book)
+    _write(lock, results, private, files, kept_back)
+    return Published(
+        written=list(files),
+        kept_back=kept_back,
+        unchanged=unchanged,
+        made_public=made_public,
+        waiting=waiting,
+    )
+
+
+def _record(
+    book: ledger.Ledger, group: Group, report: AuditReport, dates: Mapping[str, date]
+) -> None:
+    paths = {pinned.id: pinned.path for pinned in group.targets}
+    findings = book.of(group.id).findings
+    for target in report.targets:
+        for exploit, mark in weaknesses(target, report.library_version).items():
+            first = findings.get(mark)
+            found_on = min(dates[target.id], first.found_on) if first else dates[target.id]
+            findings[mark] = ledger.Found(
+                target=target.id, path=paths[target.id], exploit=exploit, found_on=found_on
+            )
+
+
+def _about(group: Group, found: Mapping[str, ledger.Found]) -> dict[str, list[str]]:
+    """The targets of the group that each finding is about, also after a target was renamed."""
+    ids = {pinned.id for pinned in group.targets}
+    return {
+        mark: [each.target]
+        if each.target in ids
+        else [pinned.id for pinned in group.targets if pinned.path == each.path]
+        for mark, each in found.items()
+    }
+
+
+def _stands_at_counts(book: ledger.Ledger, group: Group) -> str | None:
+    if book.of(group.id).closed:
+        return (
+            "counts of it are public that the ledger doesn't have, so what was behind them isn't"
+            " known. Restore your copy of the ledger"
+        )
+    if any(other.stands_at_counts for other in book.sharing(group)):
+        return "one of its graders is in another group that is shown as counts"
+    return None
+
+
+def _named(
+    release: Sequence[str],
+    lock: Lock,
+    book: ledger.Ledger,
+    reports: Mapping[str, Release],
+    ready: Mapping[str, _Ready],
+    kept_back: Mapping[str, str],
+    today: date,
+) -> dict[str, set[str]]:
+    """The findings that each group may now be shown with. All that was asked for, or nothing."""
+    if not release:
+        return {}
+    found = {group.id: book.findings_of(group) for group in lock.groups}
+    withheld = {name: set(each) - book.released() for name, each in found.items()}
+    wanted: set[str] = set()
+    problems: list[str] = []
+    for name in release:
+        if name in found:
+            if not withheld[name]:
+                problems.append(f"{name}: nothing of it is withheld")
+            wanted |= withheld[name]
+        elif any(name in marks for marks in withheld.values()):
+            wanted.add(name)
+        else:
+            problems.append(f"{name}: no group, and no fingerprint of a withheld finding")
+    named = {}
+    for group in lock.groups:
+        chosen = wanted & withheld[group.id]
+        if not chosen:
+            continue
+        if group.id not in ready:
+            problems.append(f"{group.id}: {kept_back[group.id]}")
+            continue
+        if why := _stands_at_counts(book, group):
+            problems.append(f"{group.id}: {why}")
+        for mark in sorted(withheld[group.id]):
+            each = found[group.id][mark]
+            what = f"{group.id}: {each.target}: {each.exploit} ({mark})"
+            if mark not in chosen:
+                problems.append(f"{what} isn't named. A group is released only as a whole")
+            elif mark not in reports:
+                problems.append(f"{what}: no report of it is noted in releases.json")
+            elif why := reports[mark].why_not(each.found_on, today):
+                problems.append(f"{what}: {why}")
+        named[group.id] = chosen
+    if problems:
+        lines = "".join(f"\n  {line}" for line in problems)
+        raise ConfigError(f"--release: nothing was made public.{lines}")
+    return named
+
+
+def _waiting(
+    lock: Lock, book: ledger.Ledger, reports: Mapping[str, Release], today: date
+) -> list[str]:
+    """What is withheld and due, and what is noted in a way that would never release it."""
+    lines = []
+    for group in lock.groups:
+        found = book.findings_of(group)
+        withheld = sorted(found.keys() - book.released())
+        due = []
+        for mark in withheld:
+            if mark not in reports:
+                continue
+            each = found[mark]
+            what = f"{group.id}: {each.target}: {each.exploit} ({mark})"
+            if why := reports[mark].why_not(each.found_on, today):
+                lines.append(f"{what}: {why}")
+            else:
+                due.append(f"{what}: due, and still withheld")
+        lines += due
+        if due and len(due) == len(withheld):
+            lines.append(f"To make it public: graderaudit publish --release {group.id}")
+        elif due:
+            left = len(withheld) - len(due)
+            lines.append(f"{group.id}: released only as a whole. Not due yet: {left}")
+    return lines
+
+
+def _write(
+    lock: Lock,
+    results: Path,
+    private: Path,
+    files: Mapping[str, dict[str, Any]],
+    kept_back: Mapping[str, str],
+) -> None:
     folder = results / "audits"
     summary = _summary(lock, folder, files)
     try:
@@ -224,7 +495,6 @@ def publish(
         (private / "not-published.txt").write_text(noted, encoding="utf-8")
     except OSError as exc:
         raise OutputError(f"{results}: {exc}") from exc
-    return kept_back
 
 
 def _summary(lock: Lock, folder: Path, new: Mapping[str, dict[str, Any]]) -> dict[str, Any]:
@@ -255,12 +525,16 @@ def load_releases(path: Path) -> list[Release]:
     if not path.exists():
         return []
     try:
-        return TypeAdapter(list[Release]).validate_json(path.read_bytes())
+        releases = TypeAdapter(list[Release]).validate_json(path.read_bytes())
     except ValidationError as exc:
         first = exc.errors(include_url=False)[0]
         raise ConfigError(f"{path}: {'.'.join(map(str, first['loc']))}: {first['msg']}") from exc
     except OSError as exc:
         raise ConfigError(f"{path}: {exc}") from exc
+    marks = [release.fingerprint for release in releases]
+    if twice := next((mark for mark in marks if marks.count(mark) > 1), None):
+        raise ConfigError(f"{path}: the fingerprint {twice} is there twice. Keep one entry")
+    return releases
 
 
 class Drafts(_Model):
@@ -271,15 +545,21 @@ class Drafts(_Model):
     """There already, and not what would be written: someone may have edited them."""
     skipped: dict[str, str] = {}
     """Groups without a complete audit, and why."""
+    recorded: bool = True
+    """Whether the findings are in the ledger, where ``publish`` will look for them."""
 
 
 def disclose(lock_file: Path, lock: Lock, private: Path) -> Drafts:
     """Write a draft for each target with a finding that wasn't reported yet. Sends nothing."""
     reported = {release.fingerprint for release in load_releases(private / "releases.json")}
+    book = ledger.load(private / ledger.NAME)
     texts, index, skipped = {}, [], {}
     for group in lock.groups:
+        audit = GroupAudit(lock_file, lock, group.id, private)
         try:
-            report = GroupAudit(lock_file, lock, group.id, private).collect()
+            report = audit.collect()
+            if book is not None:
+                _record(book, group, report, audit.dates())
         except NotReady as why:
             skipped[group.id] = str(why)
             continue
@@ -293,6 +573,8 @@ def disclose(lock_file: Path, lock: Lock, private: Path) -> Drafts:
                 )
                 findings = [{"exploit": e, "fingerprint": mark} for e, mark in marks.items()]
                 index.append({"draft": name, "target": target.id, "findings": findings})
+    if book is not None:
+        ledger.save(private / ledger.NAME, book)
     folder = private / "disclosures"
     try:
         folder.mkdir(exist_ok=True)
@@ -305,7 +587,12 @@ def disclose(lock_file: Path, lock: Lock, private: Path) -> Drafts:
         write_all({**files, folder / "index.json": json.dumps(index, indent=2) + "\n"})
     except OSError as exc:
         raise OutputError(f"{folder}: {exc}") from exc
-    return Drafts(written=[n for n in texts if n not in kept], kept=kept, skipped=skipped)
+    return Drafts(
+        written=[n for n in texts if n not in kept],
+        kept=kept,
+        skipped=skipped,
+        recorded=book is not None,
+    )
 
 
 _SEEN: Mapping[Status, str] = {
@@ -376,8 +663,8 @@ def draft(
             "",
             "## Publication",
             "",
-            "None of this is public. It may be published once it is fixed, or 30 days after this"
-            f" report was sent: {REPO}/blob/main/docs/DISCLOSURE.md",
+            "Only the number of findings in its group may be public. It may be published once it is"
+            f" fixed, or 30 days after this report was sent: {REPO}/blob/main/docs/DISCLOSURE.md",
             "",
         ]
     )

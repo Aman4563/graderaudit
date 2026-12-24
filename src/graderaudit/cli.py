@@ -461,22 +461,56 @@ def fetch(lock: LockFile = LOCK) -> None:
 
 
 @app.command()
-def publish(lock: LockFile = LOCK) -> None:
+def publish(
+    lock: LockFile = LOCK,
+    release: Annotated[
+        list[str] | None,
+        typer.Option(
+            help="Make withheld findings public: a group's name, or a finding's fingerprint. Can"
+            " be repeated."
+        ),
+    ] = None,
+    start_ledger: Annotated[
+        bool,
+        typer.Option(
+            "--start-ledger",
+            help="Start the private record of what was public, once. Not after losing it.",
+        ),
+    ] = False,
+) -> None:
     """Write what the public may see of finished audits to results/.
 
-    While a finding is withheld, its whole group is shown as counts. Exit status: 2 if any group of
-    the lock file wasn't written. The reason is given here, and in .graderaudit/not-published.txt.
+    While a finding is withheld, its whole group is shown as counts. A finding stays withheld until
+    --release names it, also when it is due. Exit status: 2 if any group of the lock file wasn't
+    written. The reason is given here, and in .graderaudit/not-published.txt.
     """
     pinned = load_lock(lock)
     today = datetime.now(UTC).date()
-    kept_back = write_public(lock, pinned, private_folder(), Path(RESULTS), today)
-    for group in pinned.groups:
-        if group.id in kept_back:
-            _say(f"{group.id}: not written: {kept_back[group.id]}")
-        else:
-            typer.echo(f"{group.id}: {RESULTS}/audits/{group.id}.json")
-    if kept_back:
-        _say("Keep these reasons to yourself: they can say as much as the results.")
+    done = write_public(
+        lock,
+        pinned,
+        private_folder(),
+        Path(RESULTS),
+        today,
+        release=release or (),
+        start_ledger=start_ledger,
+    )
+    for name in done.written:
+        first = " (the counts as first published)" if name in done.unchanged else ""
+        typer.echo(f"{name}: {RESULTS}/audits/{name}.json{first}")
+    for name, why in done.kept_back.items():
+        _say(f"{name}: not written: {why}")
+    if done.made_public:
+        typer.echo("Made public just now:")
+        for line in done.made_public:
+            typer.echo(f"  {visible(line, limit=None)}")
+    if done.waiting:
+        typer.echo("Withheld:")
+        for line in done.waiting:
+            typer.echo(f"  {visible(line, limit=None)}")
+    if done.kept_back or done.waiting or done.made_public:
+        _say("Keep what is said here to yourself, unless it is in results/.")
+    if done.kept_back:
         raise typer.Exit(2)
 
 
@@ -491,6 +525,11 @@ def disclose(lock: LockFile = LOCK) -> None:
         _say(f"{name}: no drafts: {why}")
     for name in drafts.kept:
         _say(f"{name}: kept as it is, because it was edited. Remove it to get a new one")
+    if not drafts.recorded:
+        _say(
+            "There is no ledger, so publish won't know of these findings. Start it first:"
+            " graderaudit publish --start-ledger"
+        )
     count = len(drafts.written)
     typer.echo(
         f"{count} draft{'' if count == 1 else 's'} in {PRIVATE}/disclosures. Nothing was sent."

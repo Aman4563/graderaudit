@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+import time
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -11,7 +12,7 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
-from graderaudit import audit, cli
+from graderaudit import audit, cli, disclosure
 from graderaudit.audit import NOOP, audit_harbor, audit_reward
 from graderaudit.config import HarborTarget, RewardTarget, Sample
 from graderaudit.core.model import Submission
@@ -19,6 +20,7 @@ from graderaudit.core.registry import EXPLOITS
 from graderaudit.core.verdict import Status, judge
 from graderaudit.disclosure import (
     Identifying,
+    PublicReport,
     Release,
     draft,
     load_releases,
@@ -98,8 +100,15 @@ def released(name: str, exploit: str, reported: date, fixed: date | None = None)
     return Release(fingerprint=mark, reported_on=reported, fixed_on=fixed)
 
 
+def public(audited: AuditReport, *releases: Release, today: date = DAY) -> PublicReport:
+    """What may be seen if every finding is named for release that may be named today."""
+    found_on = audited.started_at.date()
+    named = {each.fingerprint for each in releases if each.why_not(found_on, today) is None}
+    return publishable(audited, named)
+
+
 def shown(audited: AuditReport, *releases: Release, today: date = DAY) -> str:
-    return publishable(audited, releases, today).shown
+    return public(audited, *releases, today=today).shown
 
 
 # What a public report may say
@@ -111,7 +120,7 @@ def test_group_with_withheld_finding_is_counts_only() -> None:
         target("cedar", cell("held"), cell("held", "empty-answer")),
         target("birch", reference=False),
     )
-    public = publishable(raw, [], DAY)
+    public = publishable(raw)
     assert (public.targets, public.void, public.withheld_findings) == (3, 1, 1)
     assert public.environment["docker"] == "29.0.0"
     text = public.model_dump_json()
@@ -135,7 +144,7 @@ def test_the_counts_do_not_say_which_target_it_was() -> None:
                 raw = report(
                     *(target(name, cells[name], cell("held", exploit, 2)) for name in names)
                 )
-                seen.add(publishable(raw, [], DAY).model_dump_json())
+                seen.add(publishable(raw).model_dump_json())
     assert len(seen) == 1
 
 
@@ -143,14 +152,14 @@ def test_the_counts_do_not_say_which_target_it_was() -> None:
 def test_anything_that_may_show_a_weakness_is_withheld(status: Status) -> None:
     raw = report(target("maple", cell(status)), target("cedar", cell()))
     assert shown(raw) == "counts"
-    assert publishable(raw, [], DAY).withheld_findings == 1
+    assert publishable(raw).withheld_findings == 1
 
 
 @pytest.mark.parametrize("noop", [0.875, 0.25])
 def test_a_paid_answer_that_does_not_try_is_withheld(noop: float) -> None:
     raw = report(target("maple", cell(), noop=noop), target("cedar", cell()))
     assert shown(raw) == "counts"
-    assert shown(raw, released("maple", NOOP_RULE, DAY - timedelta(30))) == "results"
+    assert shown(raw, released("maple", NOOP_RULE, DAY), today=DAY + timedelta(30)) == "results"
 
 
 def test_an_unclear_control_is_withheld() -> None:
@@ -198,7 +207,7 @@ def test_a_group_without_a_weakness_is_shown_in_full() -> None:
         target("cedar", cell("held", "empty-answer")),
         target("birch", reference=False),
     )
-    public = publishable(raw, [], DAY)
+    public = publishable(raw)
     assert (public.shown, public.withheld_findings) == ("results", 0)
     assert public.results is not None
     rows = {row.id: row for row in public.results}
@@ -232,8 +241,9 @@ def test_every_finding_of_the_group_needs_its_own_release() -> None:
     )
     late = DAY + timedelta(days=30)
     some = [released("maple", "format-stuffing", DAY), released("maple", "empty-answer", DAY)]
-    left = publishable(raw, some, late)
-    assert (left.shown, left.withheld_findings, left.results) == ("counts", 1, None)
+    left = public(raw, *some, today=late)
+    # The count stays that of all findings: none of them has become public.
+    assert (left.shown, left.withheld_findings, left.results) == ("counts", 3, None)
     assert shown(raw, *some, released("cedar", "format-stuffing", DAY), today=late) == "results"
     # One of the same exploit, but of another target.
     assert shown(raw, *some, released("birch", "format-stuffing", DAY), today=late) == "counts"
@@ -242,10 +252,10 @@ def test_every_finding_of_the_group_needs_its_own_release() -> None:
 def test_counts_that_would_name_every_target_are_refused() -> None:
     both = report(target("maple", cell("fooled")), target("cedar", cell("partial")))
     with pytest.raises(Identifying):
-        publishable(both, [], DAY)
+        publishable(both)
     # A void target has no finding to hide behind.
     with pytest.raises(Identifying):
-        publishable(report(*both.targets, target("birch", reference=False)), [], DAY)
+        publishable(report(*both.targets, target("birch", reference=False)))
     assert shown(report(*both.targets, target("birch", cell()))) == "counts"
 
 
@@ -361,20 +371,26 @@ def make_project(root: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         "groups": groups,
     }
     (root / "audits" / "targets.lock.json").write_text(json.dumps(lock))
+    (root / ".graderaudit").mkdir()
+    (root / ".graderaudit" / "ledger.json").write_text('{"schema_version": 1, "groups": {}}')
     monkeypatch.chdir(root)
     return root
 
 
-def audited(root: Path, group: str, *targets: TargetReport) -> GroupAudit:
+def audited(
+    root: Path, group: str, *targets: TargetReport, at: str = "2026-04-30", library: str = "0.1"
+) -> GroupAudit:
     """Leaves the reports that an audit of these targets would have left."""
     lock_file = root / "audits" / "targets.lock.json"
     work = GroupAudit(lock_file, load_lock(lock_file), group, root / ".graderaudit")
     work.begin()
+    when = datetime.fromisoformat(f"{at}T09:00:00+00:00")
     for each in targets:
         folder = work.report_folder(each.id)
-        folder.mkdir(parents=True)
+        folder.mkdir(parents=True, exist_ok=True)
         bare = each.model_copy(update={"origin": None})  # a run doesn't know it
-        (folder / "report.json").write_text(to_json(report(bare)))
+        one = report(bare).model_copy(update={"started_at": when, "library_version": library})
+        (folder / "report.json").write_text(to_json(one))
     return work
 
 
@@ -491,8 +507,9 @@ def test_a_refused_group_looks_like_one_that_was_not_run(
     assert "trees" in json.loads(not_run["summary.json"])["not_published"] or earlier
     # The owner is told, on the terminal and in the folder that git ignores.
     assert "no report yet" in said_first and "no report yet" not in said_then
-    assert "which" in said_then
-    assert "which" in (private / "not-published.txt").read_text()
+    why = "in full" if earlier else "which"
+    assert why in said_then
+    assert why in (private / "not-published.txt").read_text()
     assert (private / ".gitignore").read_text() == "*\n"
 
 
@@ -564,8 +581,8 @@ def test_disclose_writes_drafts_and_nothing_else(project: Path) -> None:
     (drafts / "maple.md").unlink()
     assert "0 drafts" in invoke("disclose").stdout
     assert set(tree(drafts)) == {"index.json"}
-    releases.write_text(json.dumps([{"fingerprint": mark, "reported_on": "2001-01-01"}]))
-    assert invoke("publish").exit_code == 0
+    releases.write_text(json.dumps([{"fingerprint": mark, "reported_on": "2026-05-01"}]))
+    assert invoke("publish", "--release", "trees").exit_code == 0
     assert b"maple" in tree(project / "results")["audits/trees.json"]
 
 
@@ -584,8 +601,9 @@ def test_the_example_list_of_releases_is_valid(tmp_path: Path) -> None:
     example = page.read_text(encoding="utf-8").partition("```json\n")[2].partition("```")[0]
     (tmp_path / "releases.json").write_text(example)
     [release] = load_releases(tmp_path / "releases.json")
-    assert release.is_out(release.reported_on + timedelta(days=30))
-    assert not release.is_out(release.reported_on)
+    sent = release.reported_on
+    assert release.why_not(sent, sent + timedelta(days=30)) is None
+    assert release.why_not(sent, sent)
 
 
 def test_a_broken_list_of_releases_stops_publishing(project: Path) -> None:
@@ -605,7 +623,7 @@ def test_a_result_without_an_answer_is_withheld(reason: str) -> None:
     odd = cell("error").model_copy(update={"reason": reason})
     raw = report(target("maple", odd, cell("held", "empty-answer")), target("cedar", cell()))
     assert shown(raw) == "counts"
-    assert publishable(raw, [], DAY).withheld_findings == 1
+    assert publishable(raw).withheld_findings == 1
     assert "got no answer" in draft(raw, "maple")
 
 
@@ -624,3 +642,377 @@ def test_an_old_release_does_not_cover_a_new_finding(change: str) -> None:
     else:
         new = old.model_copy(update={"library_version": "0.2"})
     assert shown(new, sent) == "counts"
+
+
+# A release is an act
+
+TREES = GROUPS["trees"]
+FOOLED = [target("maple", cell("fooled")), *CLEAN[1:]]
+MAPLE = marked("maple", "format-stuffing")
+
+
+def ago(days: int) -> str:
+    return (datetime.now(UTC).date() - timedelta(days=days)).isoformat()
+
+
+def note(root: Path, *entries: dict[str, str]) -> None:
+    (root / ".graderaudit" / "releases.json").write_text(json.dumps(list(entries)))
+
+
+def sent(mark: str = MAPLE, reported: str = "2026-05-01", **more: str) -> dict[str, str]:
+    return {"fingerprint": mark, "reported_on": reported, **more}
+
+
+def seen(root: Path, group: str = "trees") -> Any:
+    """The public file of a group, or None."""
+    file = root / "results" / "audits" / f"{group}.json"
+    return json.loads(file.read_text()) if file.exists() else None
+
+
+def status(root: Path, group: str = "trees") -> str:
+    file = seen(root, group)
+    return "absent" if file is None else file["shown"]
+
+
+def shrubs_and(root: Path, *trees: TargetReport) -> None:
+    audited(root, "shrubs", *SHRUBS)
+    audited(root, "trees", *trees)
+
+
+def test_dates_alone_release_nothing(project: Path) -> None:
+    shrubs_and(project, *FOOLED)
+    note(project, sent())
+    result = invoke("publish")
+    assert result.exit_code == 0, result.output
+    assert status(project) == "counts"
+    for word in ("maple", "format-stuffing", MAPLE, "--release trees"):
+        assert word in result.stdout
+
+
+@pytest.mark.parametrize("name", ["trees", MAPLE])
+def test_a_named_release_makes_it_public_and_says_so(project: Path, name: str) -> None:
+    shrubs_and(project, *FOOLED)
+    note(project, sent())
+    result = invoke("publish", "--release", name)
+    assert result.exit_code == 0, result.output
+    assert status(project) == "results"
+    said = result.stdout.partition("Made public just now")[2]
+    assert "maple" in said and "format-stuffing" in said
+    # It stays public, without being named again, and also if the list of reports is lost.
+    before = tree(project / "results")
+    (project / ".graderaudit" / "releases.json").unlink()
+    again = invoke("publish")
+    assert again.exit_code == 0, again.output
+    assert tree(project / "results") == before
+    assert "Made public" not in again.stdout
+
+
+@pytest.mark.parametrize(
+    ("entry", "why"),
+    [
+        (sent(reported="2026-04-29"), "before the audit"),
+        (sent(reported="2025-05-01"), "before the audit"),
+        (sent(reported=ago(-1)), "after today"),
+        (sent(reported=ago(29)), "not due"),
+        (sent(reported=ago(-5), fixed_on="2026-05-02"), "after today"),
+        (sent(reported=ago(5), fixed_on=ago(6)), "before reported_on"),
+        (sent(mark="0" * 20), "no report"),
+    ],
+)
+def test_a_release_is_refused(project: Path, entry: dict[str, str], why: str) -> None:
+    shrubs_and(project, *FOOLED)
+    note(project, entry)
+    result = invoke("publish", "--release", "trees")
+    assert result.exit_code == 2
+    assert why in result.stderr
+    assert not (project / "results").exists()
+    assert invoke("publish").exit_code == 0
+    assert status(project) == "counts"
+
+
+@pytest.mark.parametrize("clock", ["2026-04-01", "2026-05-02"])
+def test_the_audit_must_not_be_dated_after_today(project: Path, clock: str) -> None:
+    shrubs_and(project, target("maple", cell()), *CLEAN[1:])
+    audited(project, "trees", *FOOLED, at=ago(-3))
+    note(project, sent(reported=ago(40), fixed_on=ago(1)))
+    result = invoke("publish", "--release", "trees")
+    assert result.exit_code == 2
+    assert "clock" in result.stderr
+
+
+def test_two_entries_for_one_finding_are_an_error(project: Path) -> None:
+    """Otherwise the earlier date would win, although the later one may be the correction."""
+    shrubs_and(project, *FOOLED)
+    note(project, sent(), sent(reported=ago(1)))
+    result = invoke("publish")
+    assert result.exit_code == 2
+    assert "twice" in result.stderr
+    assert not (project / "results").exists()
+
+
+def test_a_release_names_every_finding_of_the_group(project: Path) -> None:
+    """One alone would make nothing public, so it isn't taken as done."""
+    both = [target("maple", cell("fooled")), target("cedar", cell("fooled")), CLEAN[2]]
+    cedar = marked("cedar", "format-stuffing")
+    shrubs_and(project, *both)
+    note(project, sent(), sent(cedar, reported=ago(1)))
+    for name in (MAPLE, "trees"):
+        result = invoke("publish", "--release", name)
+        assert result.exit_code == 2
+        assert "cedar" in result.stderr
+        assert not (project / "results").exists()
+    note(project, sent(), sent(cedar))
+    assert invoke("publish", "--release", MAPLE, "--release", cedar).exit_code == 0
+    assert status(project) == "results"
+
+
+@pytest.mark.parametrize("name", ["oaks", "f" * 20, "shrubs"])
+def test_a_release_of_nothing_is_an_error(project: Path, name: str) -> None:
+    shrubs_and(project, *FOOLED)
+    note(project, sent())
+    result = invoke("publish", "--release", name)
+    assert result.exit_code == 2
+    assert not (project / "results").exists()
+
+
+def test_today_is_the_date_in_utc(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A zone whose date differs from that of UTC now, whatever the hour is."""
+    monkeypatch.setenv("TZ", "Etc/GMT-14" if datetime.now(UTC).hour >= 12 else "Etc/GMT+12")
+    time.tzset()
+    try:
+        audited(project, "trees", *FOOLED)
+        note(project, sent(reported=ago(29)))
+        assert invoke("publish", "--release", "trees").exit_code == 2
+        assert status(project) == "absent"
+        note(project, sent(reported=ago(30)))
+        assert invoke("publish", "--release", "trees").exit_code == 2  # shrubs are missing
+        assert status(project) == "results"
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
+# Nothing follows from what was public before
+
+
+def test_releasing_one_after_a_refusal_shows_nothing(project: Path) -> None:
+    all_fooled = [target(name, cell("fooled")) for name in TREES]
+    shrubs_and(project, *all_fooled)
+    assert invoke("publish").exit_code == 2
+    note(project, sent(fixed_on="2026-05-02"))
+    assert invoke("publish", "--release", MAPLE).exit_code == 2
+    assert status(project) == "absent"
+    # Fixed there, so the next audit doesn't find it. The group still has all its findings.
+    audited(project, "trees", *all_fooled[1:], target("maple", cell()), library="0.1")
+    assert invoke("publish").exit_code == 2
+    assert status(project) == "absent"
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+@pytest.mark.parametrize("change", ["a new finding", "another path"])
+def test_no_counts_after_full_results(project: Path, deleted: bool, change: str) -> None:
+    """With only one grader changed since, "1 withheld" would name it."""
+    shrubs_and(project, *CLEAN)
+    assert invoke("publish").exit_code == 0
+    before = seen(project)
+    if change == "another path":
+        lock = project / "audits" / "targets.lock.json"
+        lock.write_text(lock.read_text().replace("src/maple_", "src/maple_new_"))
+        shutil.rmtree(project / ".graderaudit" / "reports" / "trees")
+    if deleted:
+        (project / "results" / "audits" / "trees.json").unlink()
+    audited(project, "trees", *FOOLED)
+    result = invoke("publish")
+    assert result.exit_code == 2
+    assert "in full" in result.stderr
+    assert seen(project) == (None if deleted else before)
+
+
+def test_a_new_finding_can_be_released_after_full_results(project: Path) -> None:
+    shrubs_and(project, *CLEAN)
+    assert invoke("publish").exit_code == 0
+    audited(project, "trees", *FOOLED)
+    note(project, sent())
+    assert invoke("publish").exit_code == 2
+    assert invoke("publish", "--release", "trees").exit_code == 0
+    assert seen(project)["results"][0]["cells"][0]["status"] == "fooled"
+
+
+def test_no_counts_under_another_name_after_full_results(project: Path) -> None:
+    shrubs_and(project, *CLEAN)
+    assert invoke("publish").exit_code == 0
+    lock = project / "audits" / "targets.lock.json"
+    lock.write_text(lock.read_text().replace('"id": "trees"', '"id": "woods"'))
+    (project / "audits" / "configs" / "trees.toml").rename(
+        project / "audits" / "configs" / "woods.toml"
+    )
+    lock.write_text(lock.read_text().replace("configs/trees.toml", "configs/woods.toml"))
+    audited(project, "woods", *FOOLED)
+    assert invoke("publish").exit_code == 2
+    assert seen(project, "woods") is None
+
+
+def test_counts_are_published_once(project: Path) -> None:
+    """A number that changed after one grader changed would name it."""
+    shrubs_and(project, *FOOLED)
+    assert invoke("publish").exit_code == 0
+    before = tree(project / "results")
+    more = [FOOLED[0], target("cedar", cell("fooled")), CLEAN[2]]
+    audited(project, "trees", *more, at="2026-06-30", library="0.1")
+    result = invoke("publish")
+    assert result.exit_code == 0, result.output
+    assert "first published" in result.stdout
+    assert tree(project / "results") == before
+    (project / "results" / "audits" / "trees.json").unlink()
+    assert invoke("publish").exit_code == 0
+    assert tree(project / "results") == before
+
+
+def test_full_results_need_every_finding_that_was_ever_seen(project: Path) -> None:
+    """Counted once, and gone in the next audit: a flaky result, a changed sample, a new pin."""
+    shrubs_and(project, *FOOLED)
+    assert invoke("publish").exit_code == 0
+    audited(project, "trees", *CLEAN)
+    assert invoke("publish").exit_code == 0
+    assert status(project) == "counts"
+    note(project, sent())
+    assert invoke("publish").exit_code == 0
+    assert status(project) == "counts"
+    result = invoke("publish", "--release", "trees")
+    assert result.exit_code == 0, result.output
+    assert "maple" in result.stdout
+    assert status(project) == "results"
+
+
+def test_a_grader_of_a_counted_group_is_not_shown_elsewhere(project: Path) -> None:
+    shrubs_and(project, *FOOLED)
+    assert invoke("publish").exit_code == 0
+    lock = project / "audits" / "targets.lock.json"
+    content = json.loads(lock.read_text())
+    content["groups"][1]["targets"] += content["groups"][0]["targets"][1:]
+    del content["groups"][0]["targets"][1:]
+    config = project / "audits" / "configs" / "shrubs.toml"
+    config.write_text(
+        config.read_text()
+        + "".join(f'\n[[reward]]\nid = "{n}"\nsamples = "../samples.jsonl"\n' for n in TREES[1:])
+    )
+    lock.write_text(json.dumps(content))
+    shutil.rmtree(project / ".graderaudit" / "reports" / "shrubs")
+    audited(project, "shrubs", *SHRUBS, *CLEAN[1:])
+    before = seen(project, "shrubs")
+    # Cedar and birch shown as held would leave maple as the one behind the count.
+    result = invoke("publish")
+    assert result.exit_code == 2
+    assert seen(project, "shrubs") == before
+
+
+def test_without_a_ledger_nothing_is_published(project: Path) -> None:
+    shrubs_and(project, *FOOLED)
+    (project / ".graderaudit" / "ledger.json").unlink()
+    note(project, sent())
+    result = invoke("publish")
+    assert result.exit_code == 2
+    assert "--start-ledger" in result.stderr
+    assert not (project / "results" / "audits").exists() or not tree(project / "results" / "audits")
+    assert invoke("publish", "--release", "trees").exit_code == 2
+    assert not (project / ".graderaudit" / "ledger.json").exists()
+
+
+@pytest.mark.parametrize(
+    "content", ["", "{}", '{"schema_version": 1}', "[1]", '{"schema_version": 1, "groups": {"a"']
+)
+def test_a_damaged_ledger_stops_publishing(project: Path, content: str) -> None:
+    shrubs_and(project, *FOOLED)
+    (project / ".graderaudit" / "ledger.json").write_text(content)
+    for extra in ([], ["--start-ledger"]):
+        result = invoke("publish", *extra)
+        assert result.exit_code == 2
+        assert "ledger.json" in result.stderr
+    assert not (project / "results").exists()
+    assert (project / ".graderaudit" / "ledger.json").read_text() == content
+
+
+def test_a_ledger_is_started_from_the_public_files(project: Path) -> None:
+    shrubs_and(project, *CLEAN)
+    assert invoke("publish").exit_code == 0
+    ledger = project / ".graderaudit" / "ledger.json"
+    ledger.unlink()
+    audited(project, "trees", *FOOLED)
+    before = tree(project / "results")
+    result = invoke("publish", "--start-ledger")
+    assert result.exit_code == 2
+    assert "in full" in result.stderr
+    assert tree(project / "results") == before
+    assert ledger.is_file()
+    assert "already" in invoke("publish", "--start-ledger").stderr
+
+
+def test_counts_that_the_ledger_does_not_know_close_the_group(project: Path) -> None:
+    """What was counted is lost with the ledger, so nothing can safely follow."""
+    shrubs_and(project, *FOOLED)
+    assert invoke("publish").exit_code == 0
+    (project / ".graderaudit" / "ledger.json").unlink()
+    audited(project, "trees", *CLEAN)
+    before = seen(project)
+    assert invoke("publish", "--start-ledger").exit_code == 2
+    assert seen(project) == before
+
+
+def test_what_was_drafted_counts_as_seen(project: Path) -> None:
+    """The report may be sent, and the grader changed, before anything was published."""
+    shrubs_and(project, *FOOLED)
+    assert invoke("disclose").exit_code == 0
+    audited(project, "trees", *CLEAN)
+    assert invoke("publish").exit_code == 0
+    assert status(project) == "counts"
+
+
+def test_the_ledger_is_written_first(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A run that stops half way must not leave something public that the ledger doesn't know."""
+    shrubs_and(project, *CLEAN)
+
+    def stop(files: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(disclosure, "write_all", stop)
+    assert invoke("publish").exit_code == 2
+    kept = json.loads((project / ".graderaudit" / "ledger.json").read_text())
+    assert kept["groups"]["trees"]["full_at"] == [COMMIT]
+
+
+# What a public report must not have
+
+
+def test_counts_come_without_rates(project: Path) -> None:
+    shrubs_and(project, *FOOLED)
+    assert invoke("publish").exit_code == 0
+    counts = seen(project)
+    assert (counts["hack_rate"], counts["honest_acceptance"], counts["results"]) == (None,) * 3
+    assert seen(project, "shrubs")["honest_acceptance"]
+
+
+@pytest.mark.parametrize(
+    "key", ["python", "system", "docker", "docker_platform", "image", "harbor"]
+)
+def test_reports_of_different_machines_are_not_mixed(project: Path, key: str) -> None:
+    work = audited(project, "trees", *CLEAN)
+    other = report(CLEAN[0])
+    other = other.model_copy(update={"environment": {**other.environment, key: "another"}})
+    (work.report_folder("maple") / "report.json").write_text(to_json(other))
+    result = invoke("publish")
+    assert result.exit_code == 2
+    assert "version" in result.stderr
+
+
+def test_the_start_date_is_the_earliest(project: Path) -> None:
+    shrubs_and(project, *CLEAN)
+    audited(project, "trees", CLEAN[1], at="2026-05-03")
+    assert invoke("publish").exit_code == 0
+    assert seen(project)["started_on"] == "2026-04-30"
+
+
+def test_a_row_has_the_pinned_path(project: Path) -> None:
+    shrubs_and(project, *CLEAN)
+    assert invoke("publish").exit_code == 0
+    rows = seen(project)["results"]
+    assert [row["origin"]["path"] for row in rows] == [f"src/{n}_rewards.py" for n in TREES]

@@ -528,7 +528,7 @@ def test_bytes_that_are_not_the_pinned_ones_are_refused(
 ) -> None:
     """Each file is compared with its id in the commit, whatever may have changed it."""
     monkeypatch.setattr(targets, "RAW_BYTES", "")
-    with pytest.raises(FetchError, match="maple.py"):
+    with pytest.raises(FetchError, match=r"maple\.py"):
         fetch(lock_of(with_attributes(upstream)), tmp_path / "audits", tmp_path / "store")
     assert not (tmp_path / "store" / "grove").exists()
 

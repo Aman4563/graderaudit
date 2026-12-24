@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import tempfile
 import tomllib
+from datetime import UTC, date
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Literal, Self
 
@@ -357,7 +358,9 @@ class GroupAudit:
             files |= {self.base / each for used in sources.values() for each in used.adapters}
             content = {
                 "targets": [target.model_dump() for target in self.group.targets],
-                "sources": {n: used.model_dump(exclude={"note", "moved_to"}) for n, used in sources.items()},
+                "sources": {
+                    n: used.model_dump(exclude={"note", "moved_to"}) for n, used in sources.items()
+                },
                 "settings": settings,
                 "files": {os.path.relpath(file, self.base): _sha256(file) for file in files},
             }
@@ -384,6 +387,13 @@ class GroupAudit:
                 "skipped_targets": [],
             }
         )
+
+    def dates(self) -> dict[str, date]:
+        """The date in UTC of each target's audit."""
+        return {
+            pinned.id: self._load(pinned).started_at.astimezone(UTC).date()
+            for pinned in self.group.targets
+        }
 
     @property
     def _note(self) -> Path:
