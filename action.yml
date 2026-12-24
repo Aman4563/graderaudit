@@ -83,12 +83,15 @@ runs:
       shell: bash
       env:
         GA_REPORT_DIR: ${{ steps.audit.outputs.report-dir }}
+        GA_EXIT: ${{ steps.audit.outputs.exit-code }}
       run: |
         set -euo pipefail
         if [[ -n "${GA_REPORT_DIR}" && -f "${GA_REPORT_DIR}/report.md" ]]; then
           cat "${GA_REPORT_DIR}/report.md" >> "$GITHUB_STEP_SUMMARY"
+        elif [[ "${GA_EXIT}" == "0" ]]; then
+          echo "graderaudit: nothing to audit in this change." >> "$GITHUB_STEP_SUMMARY"
         else
-          echo "graderaudit: nothing was audited." >> "$GITHUB_STEP_SUMMARY"
+          echo "graderaudit: the audit did not finish. See the job log." >> "$GITHUB_STEP_SUMMARY"
         fi
 
     - name: "Upload SARIF to code scanning"

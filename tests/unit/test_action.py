@@ -1,6 +1,7 @@
 """The composite Action is safe: no input is interpolated into a shell, forks don't upload."""
 
 import re
+import subprocess
 from pathlib import Path
 
 import yaml
@@ -90,3 +91,17 @@ def test_the_demo_workflow_is_a_pull_request_with_least_privilege() -> None:
 def test_the_demo_workflow_checks_out_full_history() -> None:
     text = (ROOT / ".github" / "workflows" / "demo-action.yml").read_text()
     assert "fetch-depth: 0" in text  # --changed-since needs the merge base
+
+
+def test_the_summary_tells_a_failed_audit_from_an_empty_one(tmp_path: Path) -> None:
+    [step] = [s for s in steps() if "GITHUB_STEP_SUMMARY" in s.get("run", "")]
+    said = {}
+    for code in ("0", "2", ""):
+        summary = tmp_path / f"summary{code}"
+        env = {"GA_REPORT_DIR": str(tmp_path / "none"), "GA_EXIT": code}
+        env |= {"GITHUB_STEP_SUMMARY": str(summary), "PATH": "/usr/bin:/bin"}
+        subprocess.run(["bash", "-c", step["run"]], env=env, check=True)
+        said[code] = summary.read_text()
+    assert "nothing to audit" in said["0"]
+    assert "did not finish" in said["2"] and "did not finish" in said[""]
+    assert "steps.audit.outputs.exit-code" in step["env"]["GA_EXIT"]

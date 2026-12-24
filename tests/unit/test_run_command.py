@@ -567,3 +567,21 @@ def test_rewards_only_skips_harbor_targets(folder: Path, monkeypatch: pytest.Mon
     assert result.exit_code == 0, result.output
     data = json.loads((folder / "graderaudit-report" / "report.json").read_text())
     assert [t["id"] for t in data["targets"]] == ["mine"]  # the harbor task was skipped
+
+
+def test_changed_since_rejects_an_empty_ref(folder: Path) -> None:
+    """Git reads ``...HEAD`` as HEAD against itself: no changes, so nothing would be audited."""
+    _repo(folder)
+    result = run("--changed-since", "")
+    assert result.exit_code == 2, result.output
+    assert "not a valid ref" in result.output
+
+
+@pytest.mark.parametrize("scope", [["--changed-since", "HEAD"], ["--rewards-only"]])
+def test_an_unknown_target_fails_also_when_the_run_is_scoped(
+    folder: Path, scope: list[str]
+) -> None:
+    _repo(folder)
+    result = run("--target", "typo", *scope)
+    assert result.exit_code == 2, result.output
+    assert "no such target" in result.output

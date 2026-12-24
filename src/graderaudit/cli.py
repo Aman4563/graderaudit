@@ -228,7 +228,7 @@ def _changed(config: Config, config_path: Path, ref: str, baseline: Path | None)
     quietly becomes 'nothing to audit'. The paths come back NUL-separated and with renames off, so
     an unusual path isn't quoted into a mismatch and a file moved out of a target still counts.
     """
-    if ref.startswith("-"):
+    if not ref.strip() or ref.startswith("-"):
         raise ConfigError(f"--changed-since: not a valid ref: {ref!r}")
     try:
         top = subprocess.run(
@@ -341,6 +341,8 @@ def run(
             " SARIF findings can't be placed in the repository. Pass a --repo-root above your"
             " targets"
         )
+    # Before narrowing the run, or a mistyped name would leave nothing to audit and pass.
+    select(settings, target or (), exploit or ())
     wanted: set[str] | None = set(target) if target else None
     if rewards_only:
         only_rewards = {each.id for each in settings.reward}
