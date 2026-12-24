@@ -10,6 +10,7 @@ import traceback
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -39,13 +40,25 @@ from graderaudit.config import (
     load_config,
     load_samples,
 )
-from graderaudit.output import NAMES, OutputError, ReportFolder
+from graderaudit.disclosure import disclose as write_drafts
+from graderaudit.disclosure import publish as write_public
+from graderaudit.output import (
+    NAMES,
+    PRIVATE,
+    RESULTS,
+    OutputError,
+    ReportFolder,
+    private_folder,
+    refuse_results,
+)
 from graderaudit.render import explain, to_json, to_junit, to_markdown, to_terminal
 from graderaudit.report import AuditReport
 from graderaudit.runners.harbor import RUNS, HarborRun, installed_version, observe_harbor
 from graderaudit.runners.harbor_stage import Staged
 from graderaudit.runners.reward import Observation, observe
 from graderaudit.sarif import findings, to_sarif
+from graderaudit.targets import fetch as fetch_pinned
+from graderaudit.targets import load_lock
 from graderaudit.text import isolated, visible
 
 # The runner logs what a grader raised. Without a handler, Python would print that as it is.
@@ -416,6 +429,7 @@ def baseline_write(
     baseline holds the findings you reviewed. Merging keeps accepted entries for graders this run
     didn't reach, and drops ones that are now resolved.
     """
+    refuse_results(out)  # an accepted finding names its target
     try:
         audited = AuditReport.model_validate_json(report.read_text(encoding="utf-8"))
     except OSError as error:
@@ -428,3 +442,60 @@ def baseline_write(
     except OSError as error:
         raise OutputError(f"can't write {visible(str(out))}: {error}") from error
     typer.echo(f"Wrote {len(merged.accepted)} accepted finding(s) to {visible(str(out))}.")
+
+
+LockFile = Annotated[Path, typer.Argument(help="The lock file with the pinned targets.")]
+LOCK = Path("audits/targets.lock.json")
+
+
+@app.command()
+def fetch(lock: LockFile = LOCK) -> None:
+    """Download graders of other projects, each at the commit that the lock file pins.
+
+    They go to .graderaudit/targets/, which git ignores. Nothing of them is run.
+    """
+    pinned = load_lock(lock)
+    store = private_folder() / "targets"
+    for name, count in fetch_pinned(pinned, lock.absolute().parent, store).items():
+        typer.echo(f"{name}: {count} files at {pinned.sources[name].commit[:12]}")
+
+
+@app.command()
+def publish(lock: LockFile = LOCK) -> None:
+    """Write what the public may see of finished audits to results/.
+
+    While a finding is withheld, its whole group is shown as counts. Exit status: 2 if any group of
+    the lock file wasn't written. The reason is given here, and in .graderaudit/not-published.txt.
+    """
+    pinned = load_lock(lock)
+    today = datetime.now(UTC).date()
+    kept_back = write_public(lock, pinned, private_folder(), Path(RESULTS), today)
+    for group in pinned.groups:
+        if group.id in kept_back:
+            _say(f"{group.id}: not written: {kept_back[group.id]}")
+        else:
+            typer.echo(f"{group.id}: {RESULTS}/audits/{group.id}.json")
+    if kept_back:
+        _say("Keep these reasons to yourself: they can say as much as the results.")
+        raise typer.Exit(2)
+
+
+@app.command()
+def disclose(lock: LockFile = LOCK) -> None:
+    """Write a draft of a private report for each target with a finding. Sends nothing.
+
+    The drafts go to .graderaudit/disclosures/, which git ignores.
+    """
+    drafts = write_drafts(lock, load_lock(lock), private_folder())
+    for name, why in drafts.skipped.items():
+        _say(f"{name}: no drafts: {why}")
+    for name in drafts.kept:
+        _say(f"{name}: kept as it is, because it was edited. Remove it to get a new one")
+    count = len(drafts.written)
+    typer.echo(
+        f"{count} draft{'' if count == 1 else 's'} in {PRIVATE}/disclosures. Nothing was sent."
+    )
+    if count:
+        typer.echo(
+            f"After sending one, note it in {PRIVATE}/releases.json. docs/DISCLOSURE.md says how."
+        )

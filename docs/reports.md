@@ -248,6 +248,9 @@ reports themselves are never filtered by the baseline, so GitHub still sees ever
 - `report.sarif` with `--format sarif`, for GitHub code scanning. See above.
 - `--out` must be a new or empty folder, or one that an earlier run wrote. Any other is refused, and
   nothing in it is changed. Other files that you put into a report folder stay.
+- The folder `results/` at the top of a project is refused as well. It is meant for the public, and
+  a report can name a weakness that isn't fixed yet. Only `graderaudit publish` writes there, and
+  [leaves such things out](DISCLOSURE.md#what-is-published).
 - A run removes the earlier report as soon as it starts, also if it then stops because of a mistake
   in the configuration. It writes the new one at the end. After an interrupted run, there is none.
 - Names and reasons from your targets are shown as code, with special characters written out, so
