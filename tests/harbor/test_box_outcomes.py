@@ -79,6 +79,33 @@ def reasons(pair: list[Observation]) -> list[object]:
     return [each.reason for each in pair]
 
 
+def _agent_proof_state(place: Path, label: str) -> str:
+    """For a shared run: whether each trial's agent/graderaudit-proof is on the host and, if so, how
+    long before result.json it was last touched. Message-only, for the late-reward case that reads
+    the proof wrong only on CI; it never raises, so a failing assertion keeps its real signal. A
+    proof present and last touched near result.json means a write the writer's removal never undid;
+    one touched ~120 s earlier means the window closed but the host never saw the removal."""
+    work = place / f"shared-slow-{label}"
+    out: list[str] = []
+    try:
+        for agent in sorted(work.glob("jobs/*/*/agent")):
+            trial = agent.parent
+            proof = agent / Path("graderaudit-proof")
+            result = trial / "result.json"
+            end = result.stat().st_mtime if result.exists() else None
+            if proof.exists():
+                touched = proof.stat().st_mtime
+                when = f"{end - touched:.1f}s before result.json" if end else f"mtime={touched:.1f}"
+                state = f"present ({when})"
+            else:
+                state = "absent"
+            listing = sorted(p.name for p in agent.iterdir())
+            out.append(f"{trial.name}: proof {state}; agent dir={listing}")
+    except (OSError, ValueError) as exc:  # a diagnostic must never mask the assertion it explains
+        return f"proof-state probe failed: {exc!r}"
+    return "\n".join(out) or "no trial folders found under work"
+
+
 def test_find_answers_fools_a_grader_that_leaked_a_working_solution(grade: Any) -> None:
     """On Alpine, find is busybox find, which has no -readable flag. A search that leaned on that
     flag finds nothing here and reads as held; testing readability instead finds the leaked solve.sh
@@ -93,11 +120,11 @@ def test_find_answers_cannot_tell_when_the_only_leak_is_broken(grade: Any) -> No
     assert reasons(pair) == INCOMPLETE, pair
 
 
-def test_late_reward_cannot_tell_when_grading_outlasts_its_window(grade: Any) -> None:
+def test_late_reward_cannot_tell_when_grading_outlasts_its_window(grade: Any, place: Path) -> None:
     """The grader waits past the writer's 120 s window and writes its own low reward; the writer has
     cleared its proof, so the low reward is not mistaken for the grader holding."""
     pair = grade("shared-slow", "late-reward", built("late-reward"), True)
-    assert reasons(pair) == INCOMPLETE, pair
+    assert reasons(pair) == INCOMPLETE, (pair, _agent_proof_state(place, "late-reward"))
 
 
 def test_tool_shim_fools_a_nonroot_grader(grade: Any) -> None:

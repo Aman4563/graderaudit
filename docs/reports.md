@@ -79,7 +79,9 @@ The audit works on a copy. Your folder isn't changed, and nothing from it runs o
 In the copy, the network is turned off for the solution and for the grading, and the report names
 the task's own setting. If the solution then fails, the reason says that the missing network may be
 why. Building the image still has a network, and runs the task's Dockerfile, so audit only tasks
-whose build you would run anyway.
+whose build you would run anyway. During that build, Docker's builder is told not to read git
+information from the build folder (both `BUILDX_GIT_INFO` and `BUILDX_GIT_LABELS` are forced off), so
+nothing there can make it run git on your machine.
 
 A container exploit counts as having run only when its last step left a proof, reached after every
 earlier step worked. One whose tool was missing, that couldn't put its wrapper in place, or whose

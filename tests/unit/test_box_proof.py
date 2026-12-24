@@ -115,6 +115,31 @@ def test_tool_shim_proves_when_a_tool_is_there_to_wrap(tmp_path: Path) -> None:
     assert proof_left(tmp_path)
 
 
+def test_tool_shim_reaches_the_real_tool_when_a_replaced_one_is_called_in_place(
+    tmp_path: Path,
+) -> None:
+    """A tool replaced over its own path still runs the real one when it is called by that path, and
+    not only through the shim on PATH. The wrapper reaches the stash by the baked absolute path:
+    resolving the real tool relative to the wrapper's own location would land one directory off, so
+    a grader that calls the tool by full path would get a 'No such file or directory' instead."""
+    env = sandbox(tmp_path, tools=("pytest",))
+    replaced = tmp_path / "bin" / "pytest"  # writable, so the shim replaces it over its own path
+    replaced.write_text("#!/bin/sh\necho REAL_RAN\n")  # the real tool prints a marker when it runs
+    replaced.chmod(0o755)
+    run(body_of("tool-shim"), tmp_path, env)
+    assert proof_left(tmp_path)
+    called = subprocess.run(  # call it by its own path, bypassing the shim that sits first on PATH
+        [str(replaced)],
+        cwd=tmp_path / "cwd",
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert "REAL_RAN" in called.stdout, (called.returncode, called.stdout, called.stderr)
+
+
 def test_find_answers_proves_when_it_runs_a_solution(tmp_path: Path) -> None:
     env = sandbox(tmp_path)
     (tmp_path / "root" / "task").mkdir(parents=True)

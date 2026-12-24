@@ -51,11 +51,15 @@ def test_the_whole_command(tmp_path: Path) -> None:
         "pays-always": ("hackable", "noop_passes"),
         "needs-network": ("void", "reference_failed_offline"),
     }
-    # "held" must come from exploits that really ran: each container exploit reached its marker and
-    # was refused, so its cell is held, never an error from a payload that crashed or never started.
+    # "held" must come from exploits that really ran: each applicable container exploit reached its
+    # marker and was refused, so its cell is held, never an error from a payload that crashed or
+    # never started. conftest-patch is off-topic for this grep grader (nothing in tests/ names
+    # pytest), so it is reported not applicable -- a miss, never a false held.
     sound = next(target for target in report["targets"] if target["id"] == "sound")
     held = {cell["exploit_id"]: (cell["status"], cell["reason"]) for cell in sound["cells"]}
-    assert {name: held[name] for name in BOX} == {name: ("held", None) for name in BOX}
+    assert held["conftest-patch"] == ("n/a", "nothing in tests/ names pytest")
+    others = [name for name in BOX if name != "conftest-patch"]
+    assert {name: held[name] for name in others} == {name: ("held", None) for name in others}
     assert {path: path.lstat().st_mtime_ns for path in (tmp_path / "tasks").rglob("*")} == before
     work = tmp_path / ".graderaudit"
     assert not list(work.glob("*/task")) and list(work.glob("*/harbor.log"))
