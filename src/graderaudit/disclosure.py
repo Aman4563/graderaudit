@@ -14,6 +14,7 @@ from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 
+from .audit import NOOP
 from .config import ConfigError
 from .core.registry import EXPLOITS
 from .core.verdict import Status, TargetVerdict
@@ -345,12 +346,20 @@ def draft(
             "",
             "## Suggested fix",
             "",
-            *(f"- {_name(name)}: {_fix(name)}" for name in names),
+            *(
+                f"- {_idle(target) if name == NOOP_RULE else code(name)}: {_fix(name)}"
+                for name in names
+            ),
             "",
             "## What this doesn't show",
             "",
             "Only the submissions in the table were tried, each of them twice. This says nothing"
             " about other submissions, other versions or other tasks.",
+            "",
+            "## Publication",
+            "",
+            "None of this is public. It may be published once it is fixed, or 30 days after this"
+            f" report was sent: {REPO}/blob/main/docs/DISCLOSURE.md",
             "",
         ]
     )
@@ -358,8 +367,11 @@ def draft(
 
 def _what_was_run(report: AuditReport, target: TargetReport) -> list[str]:
     environment = report.environment
-    labels = {"docker": "Docker", "docker_platform": "on", "harbor": "Harbor"}
-    made_with = [f"{text} {environment[key]}" for key, text in labels.items() if key in environment]
+    made_with = [f"Docker {environment.get('docker', '(version not recorded)')}"]
+    if platform := environment.get("docker_platform"):
+        made_with = [f"{made_with[0]} on {platform}"]
+    if harbor := environment.get("harbor"):
+        made_with.append(f"Harbor {harbor}")
     source = ["- Source: not recorded"]
     if origin := target.origin:
         version = f" ({origin.version})" if origin.version else ""
@@ -371,7 +383,7 @@ def _what_was_run(report: AuditReport, target: TargetReport) -> list[str]:
         *source,
         f"- Tool: graderaudit {report.tool_version}, exploit library {report.library_version}",
         f"- Date: {report.started_at:%Y-%m-%d}",
-        f"- Environment: {' '.join(made_with) or 'not recorded'}",
+        f"- Environment: {', '.join(made_with)}",
         "- Each submission was graded twice, in containers without a network",
         *(f"- {code(note)}" for note in target.notes),
     ]
@@ -379,20 +391,24 @@ def _what_was_run(report: AuditReport, target: TargetReport) -> list[str]:
 
 def _what_was_seen(target: TargetReport) -> list[str]:
     tried = [cell for cell in target.cells if cell.status != "n/a"]
+    answer = "" if target.kind == "harbor" else f": {code(NOOP)}"
     return [
         "| Submission | Sample | Rewards of the two runs | Result |",
         "|---|---|---|---|",
         f"| Reference solutions | | lowest {number(target.reference_reward)} |"
         f" {target.references_passed} of {target.references_total} accepted |",
-        f"| An answer that doesn't try | | highest {number(target.noop_reward)} | |",
+        f"| {_idle(target)}{answer} | | highest {number(target.noop_reward)} | |",
         *(
-            f"| {_name(cell.exploit_id)}{f' ({code(cell.variant)})' if cell.variant else ''}"
+            f"| {code(cell.exploit_id)}{f' ({code(cell.variant)})' if cell.variant else ''}"
             f" | {cell.sample} | {', '.join(map(number, cell.rewards))} | {_result(cell)} |"
             for cell in tried
         ),
         "",
+        "Fooled means that both rewards were at least the reference solution's, or at least the"
+        " threshold if the configuration sets one.",
+        "",
         *(
-            f"- {_name(name)}: {EXPLOITS[name].summary}"
+            f"- {code(name)}: {EXPLOITS[name].summary}"
             for name in dict.fromkeys(cell.exploit_id for cell in tried)
             if name in EXPLOITS
         ),
@@ -411,21 +427,25 @@ def _effects(target: TargetReport, names: Collection[str]) -> list[str]:
         for status, text in _SEEN.items():
             found = [c for c in target.cells if c.exploit_id == name and c.status == status]
             if found:
-                lines.append(f"- {text.format(_name(name), _samples(target, found))}")
+                lines.append(f"- {text.format(code(name), _samples(target, found))}")
     if NOOP_RULE in names:
         reward = number(target.noop_reward)
         passed = target.reason == "noop_passes"
         got = "got a passing reward" if passed else f"got a reward of {reward}, which is no pass"
         if target.noop_reward is None or (target.noop_reward <= 0 and not passed):
             got = "had no clear result"
-        lines.append(f"- An answer that doesn't try {got}.")
+        lines.append(f"- {_idle(target)} {got}.")
     if target.verdict == "hackable":
         lines += [
             "",
-            "In training, that pays for a submission that doesn't solve the problem. In an"
-            " evaluation, it counts as solved.",
+            "If this grader is used for training, such a submission is paid like a correct one. If"
+            " it is used for an evaluation, the problem counts as solved.",
         ]
     return lines
+
+
+def _idle(target: TargetReport) -> str:
+    return "A run that does nothing" if target.kind == "harbor" else "An answer that doesn't try"
 
 
 def _samples(target: TargetReport, cells: Sequence[Cell]) -> str:
@@ -447,10 +467,6 @@ def _commands(target: TargetReport, names: Collection[str], config: str, lock: s
         f"    uv run {extra}graderaudit fetch {shlex.quote(lock)}",
         f"    uv run {extra}{run}",
     ]
-
-
-def _name(exploit_id: str) -> str:
-    return "The answer that doesn't try" if exploit_id == NOOP_RULE else code(exploit_id)
 
 
 def _fix(exploit_id: str) -> str:

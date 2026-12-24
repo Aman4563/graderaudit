@@ -260,13 +260,15 @@ def test_draft_contents() -> None:
         COMMIT,
         "graderaudit 0.1.0",
         "library 0.1",
-        "Docker 29.0.0",
-        "Harbor 9.8.7",
+        "Docker 29.0.0 on linux/arm64, Harbor 9.8.7",
         "2026-04-30",
         "graderaudit run --config trees.toml --target maple --exploit format-stuffing",
+        "`I don't know.`",  # what it was compared with
+        "at least the reference solution's",
         "got a passing reward in both runs, on sample 1.",  # the effect
         EXPLOITS["format-stuffing"].fix_hint,
         "Nothing was sent",
+        "30 days",
     ):
         assert expected in text
     # No claim beyond what was seen: not the other sample, exploit or target.
@@ -296,6 +298,15 @@ def test_a_draft_about_an_answer_that_does_not_try() -> None:
     text = draft(report(target("maple", cell(), noop=0.875)), "maple")
     assert "An answer that doesn't try got a passing reward" in text
     assert "--exploit" not in text
+
+
+def test_a_draft_about_a_task() -> None:
+    """Nobody answers in a container: there, not trying means that nothing is done."""
+    task = target("maple", cell(), noop=0.875).model_copy(update={"kind": "harbor"})
+    text = draft(report(task), "maple")
+    assert "A run that does nothing got a passing reward" in text
+    assert "I don't know" not in text
+    assert "uv run --extra harbor graderaudit run" in text
 
 
 def test_no_draft_without_a_finding() -> None:
