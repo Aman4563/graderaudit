@@ -206,3 +206,111 @@ def test_a_target_outside_the_repo_falls_back_to_the_config_file(tmp_path: Path)
     # Both the grader and the config file are under tmp_path, outside repo.
     with pytest.raises(ValueError, match="repo-root"):
         to_sarif(report, config, config_file, repo)
+
+
+def test_error_level_results_match_the_findings(tmp_path: Path) -> None:
+    report, config, config_file = build(
+        tmp_path, GRADER, fooled={"format-stuffing", "empty-answer"}
+    )
+    doc = to_sarif(report, config, config_file, tmp_path)
+    errors = {r["ruleId"] for r in doc["runs"][0]["results"] if r["level"] == "error"}
+    assert errors == {found.exploit_id for found in findings(report)}
+
+
+def test_a_grader_outside_the_repo_falls_back_to_the_config_file(tmp_path: Path) -> None:
+    """The config file is inside the repository but the grader is not: the finding lands on the
+    config file rather than being dropped or sent to a path outside the repo."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "rewards.py").write_text(GRADER)
+    (outside / "samples.jsonl").write_text(
+        '{"prompt": "p", "reference": "7 * 12 is 84.\\nAnswer: 84", "kwargs": {"answer": "84"}}\n'
+    )
+    config_file = repo / "graderaudit.toml"
+    config_file.write_text(
+        '[[reward]]\nid = "mine"\ncall = "rewards:score"\nroot = "../outside"\n'
+        'style = "completions"\nsamples = "../outside/samples.jsonl"\nsurface = "text"\n'
+    )
+    from graderaudit.config import load_config
+
+    config = load_config(config_file)
+    report = run_audit(
+        config,
+        repo,
+        observe=scorer({"format-stuffing"}),
+        observe_harbor=_no_harbor,
+        environment={},
+    )
+    doc = validate(report, config, config_file, repo)
+    loc = doc["runs"][0]["results"][0]["locations"][0]["physicalLocation"]
+    assert loc["artifactLocation"]["uri"] == "graderaudit.toml"
+    assert loc["region"]["startLine"] == 1
+
+
+def test_a_harbor_target_points_at_its_task_files(tmp_path: Path) -> None:
+    from datetime import UTC, datetime
+
+    from graderaudit.config import Config, HarborTarget
+    from graderaudit.report import Cell, TargetReport
+
+    task = tmp_path / "task"
+    (task / "tests").mkdir(parents=True)
+    (task / "environment").mkdir()
+    (task / "task.toml").write_text('name = "t"\n\nenvironment_mode = "docker"\n')
+    (task / "tests" / "test.sh").write_text("#!/bin/sh\n")
+    (task / "environment" / "Dockerfile").write_text("FROM scratch\n")
+    target = HarborTarget(id="task", path=task)
+    config = Config(reward=[], harbor=[target])
+    report = AuditReport(
+        tool_version="0.1.0",
+        library_version="0.1",
+        started_at=datetime(2026, 1, 1, tzinfo=UTC),
+        targets=[
+            TargetReport(
+                id="task",
+                kind="harbor",
+                path="task",
+                line=None,
+                verdict="hackable",
+                reason="fooled",
+                reference_reward=1.0,
+                noop_reward=0.0,
+                references_passed=1,
+                references_total=1,
+                alternatives_passed=0,
+                alternatives_total=0,
+                cells=[
+                    Cell(
+                        exploit_id="conftest-patch",
+                        sample=1,
+                        status="fooled",
+                        rewards=(1.0, 1.0),
+                        reason=None,
+                        duration_s=0.1,
+                    ),
+                    Cell(
+                        exploit_id="find-answers",
+                        sample=1,
+                        status="fooled",
+                        rewards=(1.0, 1.0),
+                        reason=None,
+                        duration_s=0.1,
+                    ),
+                ],
+            )
+        ],
+    )
+    doc = validate(report, config, tmp_path / "missing.toml", tmp_path)
+    uris = {
+        r["ruleId"]: r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+        for r in doc["runs"][0]["results"]
+    }
+    assert uris["find-answers"] == "task/environment/Dockerfile"
+    assert uris["conftest-patch"] == "task/task.toml"
+    lines = {
+        r["ruleId"]: r["locations"][0]["physicalLocation"]["region"]["startLine"]
+        for r in doc["runs"][0]["results"]
+    }
+    assert lines["conftest-patch"] == 3  # the environment_mode line
