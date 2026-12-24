@@ -1140,3 +1140,16 @@ def test_an_unfinished_rerun_changes_nothing(project: Path) -> None:
     (work.report_folder("cedar") / "report.json").unlink()
     assert invoke("publish").exit_code == 2
     assert tree(project / "results") == before
+
+
+def test_graders_of_a_closed_group_are_not_shown_elsewhere(project: Path) -> None:
+    """The ledger doesn't know what was counted there, so only the counts themselves hold them."""
+    audited(project, "trees", *FOOLED)
+    assert invoke("publish").exit_code == 2  # shrubs are missing
+    (project / ".graderaudit" / "ledger.json").unlink()
+    shutil.rmtree(project / ".graderaudit" / "reports")
+    assert invoke("publish", "--start-ledger").exit_code == 2
+    split_off(project, "cedar", "birch")
+    result = invoke("publish")
+    assert "counts" in result.stderr
+    assert seen(project, "shrubs") is None
