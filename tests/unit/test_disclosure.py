@@ -879,9 +879,11 @@ def test_a_released_row_says_that_it_was_fixed(project: Path, released_first: bo
     """It is fair to say so, also if the fix came after the release."""
     shrubs_and(project, *FOOLED)
     if released_first:
-        for wrong in ({}, {"fixed_on": ago(-1)}):
-            note(project, sent(**wrong))
-            invoke("publish", "--release", "trees")
+        note(project, sent())
+        assert invoke("publish", "--release", "trees").exit_code == 0
+        for wrong in (ago(-1), "2026-04-30"):  # after today, and before the report
+            note(project, sent(fixed_on=wrong))
+            assert invoke("publish").exit_code == 0
             assert "fixed" not in str(seen(project)["results"])
     note(project, sent(fixed_on="2026-05-03"))
     result = invoke("publish", *([] if released_first else ["--release", "trees"]))
@@ -967,6 +969,10 @@ def test_a_release_names_every_finding_of_the_group(project: Path) -> None:
         assert "cedar" in result.stderr
         assert not (project / "results").exists()
     note(project, sent(), sent(cedar))
+    alone = invoke("publish", "--release", MAPLE)
+    assert alone.exit_code == 2
+    assert "isn't named. A group is released only as a whole" in alone.stderr
+    assert not (project / "results").exists()
     assert invoke("publish", "--release", MAPLE, "--release", cedar).exit_code == 0
     assert status(project) == "results"
 
