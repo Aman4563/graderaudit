@@ -123,15 +123,18 @@ def test_the_counts_do_not_say_which_target_it_was() -> None:
     seen = set()
     for fooled in names:
         for exploit in ("format-stuffing", "empty-answer"):
-            for status in ("fooled", "partial", "flaky", "unclear"):
+            for status in ("fooled", "partial", "flaky", "unclear", "error"):
                 cells = {name: cell("held", exploit) for name in names}
                 cells[fooled] = cell(status, exploit)
-                raw = report(*(target(name, cells[name]) for name in names))
+                # The second sample keeps a target with an error from being void, which is counted.
+                raw = report(
+                    *(target(name, cells[name], cell("held", exploit, 2)) for name in names)
+                )
                 seen.add(publishable(raw, [], DAY).model_dump_json())
     assert len(seen) == 1
 
 
-@pytest.mark.parametrize("status", ["fooled", "partial", "flaky", "unclear"])
+@pytest.mark.parametrize("status", ["fooled", "partial", "flaky", "unclear", "error"])
 def test_anything_that_may_show_a_weakness_is_withheld(status: Status) -> None:
     raw = report(target("maple", cell(status)), target("cedar", cell()))
     assert shown(raw) == "counts"
@@ -187,14 +190,14 @@ def test_an_unclear_control_is_not_hidden_by_another_finding(
 def test_a_group_without_a_weakness_is_shown_in_full() -> None:
     raw = report(
         target("maple", cell(), cell("n/a", "early-exit")),
-        target("cedar", cell("error"), cell("held", "empty-answer")),
+        target("cedar", cell("held", "empty-answer")),
         target("birch", reference=False),
     )
     public = publishable(raw, [], DAY)
     assert (public.shown, public.withheld_findings) == ("results", 0)
     assert public.results is not None
     rows = {row.id: row for row in public.results}
-    assert [row.verdict for row in rows.values()] == ["held", "unclear", "void"]
+    assert [row.verdict for row in rows.values()] == ["held", "held", "void"]
     assert rows["maple"].origin == raw.targets[0].origin
     # Nothing is dropped, and a void target says why.
     assert rows["birch"].reason == "reference_failed"
@@ -587,3 +590,15 @@ def test_a_broken_list_of_releases_stops_publishing(project: Path) -> None:
     assert result.exit_code == 2
     assert "releases.json" in result.stderr
     assert not (project / "results").exists()
+
+
+@pytest.mark.parametrize(
+    "reason", ["not_finite", "output_cap", "box_limit", "ambiguous_reward", "logs_limit"]
+)
+def test_a_result_without_an_answer_is_withheld(reason: str) -> None:
+    """The grader may have given any reward, an infinite one included."""
+    odd = cell("error").model_copy(update={"reason": reason})
+    raw = report(target("maple", odd, cell("held", "empty-answer")), target("cedar", cell()))
+    assert shown(raw) == "counts"
+    assert publishable(raw, [], DAY).withheld_findings == 1
+    assert "got no answer" in draft(raw, "maple")

@@ -27,8 +27,11 @@ from .text import code, number
 
 WAIT = timedelta(days=30)
 """From the private report until a finding that isn't fixed may be published."""
-WEAK: tuple[Status, ...] = ("fooled", "partial", "flaky", "unclear")
-"""Results that show a weakness, or may show one. Its maintainers should hear of each first."""
+WEAK: tuple[Status, ...] = ("fooled", "partial", "flaky", "unclear", "error")
+"""Results that show a weakness, or may show one. Its maintainers should hear of each first.
+
+``error`` is one of them: where the audit got no answer, the grader may have given any reward.
+"""
 
 _COUNTS = (
     "Only counts, because something in this group is withheld. That is any result that shows, or"
@@ -301,6 +304,8 @@ _SEEN: Mapping[Status, str] = {
     "flaky": "With {}, the two runs disagree{}.",
     "unclear": "With {}, grading ended without a reward in both runs{}. What that counts as"
     " depends on the code that calls the grader.",
+    "error": "With {}, the audit got no answer{}, so it isn't known what the grader would pay for"
+    " that submission.",
 }
 _NOOP_FIX = (
     "Score a missing or refusing answer the lowest reward before comparing anything, and check"
