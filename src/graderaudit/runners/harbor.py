@@ -222,7 +222,7 @@ def staged_copy(target: HarborTarget) -> Iterator[Staged]:
     name = new_name()
     work = work_folder(target) / name
     try:
-        yield stage(target.path, work / "task" / name)
+        yield stage(target.path, work / "task" / name, target.alternatives)
     finally:
         shutil.rmtree(work / "task", ignore_errors=True)
         with contextlib.suppress(OSError):

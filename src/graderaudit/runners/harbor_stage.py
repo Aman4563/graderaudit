@@ -10,7 +10,7 @@ import re
 import shutil
 import stat
 import tomllib
-from collections.abc import Iterator, Mapping, MutableMapping
+from collections.abc import Iterator, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -25,6 +25,8 @@ SOLUTION = "solution/solve.sh"
 OFF = "no-network"
 _SHARED = ("logs", "artifacts")
 _CHUNK = 1024 * 1024
+# The audit reads the solution and its alternatives on this machine, and splits them into lines.
+_SCRIPT_LIMIT = 1024**2
 # For task.toml. The parser that keeps its comments can be very slow.
 _CONFIG_LIMIT = 16 * 1024
 _KEY_LIMIT = 500
@@ -81,7 +83,8 @@ REFUSALS: Mapping[str, str] = MappingProxyType(
         "unreadable": "a file or folder of the task can't be read",
         "odd_name": "the task has a file name with control characters or broken Unicode, or a path"
         " that is too long to copy",
-        "too_large": f"the task has more than {SIZE_LIMIT // 1024**3} GiB or {COUNT_LIMIT:,} files",
+        "too_large": f"the task has more than {SIZE_LIMIT // 1024**3} GiB or {COUNT_LIMIT:,} files,"
+        " or a solution script of more than 1 MiB",
     }
 )
 """Why a task isn't run. None of these says anything about its grader."""
@@ -104,8 +107,10 @@ class Staged:
     """Whether grading happens in the container that the solution ran in, or in a new one."""
 
 
-def stage(task_dir: Path, dest: Path) -> Staged:
+def stage(task_dir: Path, dest: Path, alternatives: Sequence[str] = ()) -> Staged:
     """Copy the task to ``dest``, a new folder, without a network for the solution or the grading.
+
+    ``alternatives`` are other solutions, relative to the task's ``solution`` folder.
 
     Raises ``Unsupported``, and then ``dest`` doesn't exist.
     """
@@ -129,6 +134,10 @@ def stage(task_dir: Path, dest: Path) -> Staged:
                 raise Unsupported("build_policy")
         if not (dest / SOLUTION).is_file():
             raise Unsupported("no_solution")
+        for name in (SOLUTION, *(f"solution/{each}" for each in alternatives)):
+            found = dest / name
+            if found.is_file() and found.stat().st_size > _SCRIPT_LIMIT:  # through a link too
+                raise Unsupported("too_large")
         if (dest / "trajectory.json").exists():
             raise Unsupported("prior_context")
         network, mode = _rewrite(dest / "task.toml")

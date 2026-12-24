@@ -296,3 +296,13 @@ def test_a_value_that_is_not_text_ends_only_this_task(task: HarborTarget, tmp_pa
     seen = audit_harbor(target, task.path.parent, set(EXPLOITS), observe)
     assert (seen.verdict, seen.reason) == ("void", "bad_config")
     assert not fake.runs
+
+
+@pytest.mark.parametrize("name", ["solve.sh", "count.sh"])
+def test_a_large_solution_is_not_read(task: HarborTarget, name: str) -> None:
+    """The audit reads these on this machine, line by line."""
+    (task.path / "solution" / name).write_text("a\n" * 600_000)
+    fake = Fake()
+    seen = run(task.model_copy(update={"alternatives": ("count.sh",)}), fake)
+    assert (seen.verdict, seen.reason) == ("void", "too_large")
+    assert not fake.runs

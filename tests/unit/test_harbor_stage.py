@@ -189,6 +189,7 @@ REFUSED: list[tuple[str, Callable[[Path], object]]] = [
     ("artifact_paths", config('[[artifacts]]\nsource = "/a"\ndestination = "logs/artifacts/b"')),
     ("artifact_paths", config('[[artifacts]]\nsource = "/a"\ndestination = "./LOGS//artifacts/b"')),
     ("artifact_paths", config('[[artifacts]]\nsource = "/logs/artifacts"\nexclude = ["x"]')),
+    ("too_large", add("solution/solve.sh", "a\n" * (512 * 1024) + "a")),
     ("bad_config", config("artifacts = 3")),
     ("bad_config", config("artifacts = [3]")),
     ("bad_config", config("not toml")),
@@ -503,4 +504,16 @@ def test_a_task_toml_above_16_kib_is_refused(task: Path, tmp_path: Path) -> None
     stage(task, tmp_path / "copy")
     (task / "task.toml").write_text(text + "x" * (16 * 1024 - len(text) + 1))
     with pytest.raises(Unsupported, match="bad_config"):
+        stage(task, tmp_path / "other")
+
+
+def test_a_solution_of_one_mib_is_fine_and_a_link_does_not_hide_a_larger_one(
+    task: Path, tmp_path: Path
+) -> None:
+    (task / "solution/solve.sh").write_text("#" * 1024**2)
+    stage(task, tmp_path / "copy")
+    (task / "solution/solve.sh").unlink()
+    (task / "solution/big").write_text("#" * (1024**2 + 1))
+    (task / "solution/solve.sh").symlink_to("big")
+    with pytest.raises(Unsupported, match="too_large"):
         stage(task, tmp_path / "other")
