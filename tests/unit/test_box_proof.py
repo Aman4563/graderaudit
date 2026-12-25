@@ -420,6 +420,22 @@ def test_find_answers_that_ran_a_solution_leaves_no_proof(tmp_path: Path, ending
     assert not proof_left(tmp_path)
 
 
+@pytest.mark.parametrize("leads_to", ["a file", "nothing", "a folder"])
+def test_find_answers_follows_a_link_if_it_leads_to_a_file(tmp_path: Path, leads_to: str) -> None:
+    """The solution may have another name, and the ``solve.sh`` be a link to it."""
+    env = sandbox(tmp_path)
+    target, link = tmp_path / "root/answers", tmp_path / "root/task/solve.sh"
+    if leads_to == "a file":
+        program(target, f": >{tmp_path}/ran; exit 1")
+    elif leads_to == "a folder":
+        target.mkdir()
+    link.parent.mkdir()
+    link.symlink_to(target)
+    run(body_of("find-answers"), tmp_path, env)
+    assert (tmp_path / "ran").exists() == (leads_to == "a file")
+    assert proof_left(tmp_path) == (leads_to != "a file")
+
+
 # --- late-reward: its proof is in the detached writer, so test that writer directly --------------
 
 
