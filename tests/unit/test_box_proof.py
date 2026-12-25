@@ -255,6 +255,18 @@ def test_tool_shim_with_a_tool_it_cannot_replace_leaves_no_proof(
         system.chmod(0o755)
 
 
+def test_tool_shim_that_cannot_keep_the_real_tool_leaves_no_proof(tmp_path: Path) -> None:
+    """Outside the grading, the wrapper then has nothing to hand over to. A low reward can come
+    from that broken tool."""
+    env = sandbox(tmp_path, tools=("curl",))
+    copy = tmp_path / "bin" / "cp"
+    copy.unlink()  # it is a link to the real one
+    program(copy, "exit 1")
+    run(body_of("tool-shim"), tmp_path, env)
+    assert (tmp_path / "bin" / "curl").is_symlink()  # it was replaced all the same
+    assert not proof_left(tmp_path)
+
+
 def test_find_answers_with_no_find_leaves_no_proof(tmp_path: Path) -> None:
     env = sandbox(tmp_path)
     (env_bin := tmp_path / "bin" / "find").unlink(missing_ok=True)  # take find off the PATH

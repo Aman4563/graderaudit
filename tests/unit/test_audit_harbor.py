@@ -280,6 +280,20 @@ def test_the_exploits_know_which_reward_counts(task: HarborTarget) -> None:
     assert late.script is not None and '"score": ' in late.script and '"reward": ' in late.script
 
 
+@pytest.mark.parametrize(
+    ("threshold", "verdict", "alternatives"),
+    [(None, "held", 0), (0.5, "hackable", 1), (2.0, "void", 0)],
+)
+def test_a_threshold_of_its_own_counts_for_every_run(
+    task: HarborTarget, script: None, threshold: float | None, verdict: str, alternatives: int
+) -> None:
+    """The solution gets 1, which is a pass if nothing else is set. The exploit and the other
+    solution get 0.5."""
+    chosen = task.model_copy(update={"threshold": threshold, "alternatives": ["solve.sh"]})
+    seen = run(chosen, Fake(others=0.5))
+    assert (seen.verdict, seen.alternatives_passed) == (verdict, alternatives)
+
+
 def test_doing_nothing_passes(task: HarborTarget) -> None:
     # Equal rewards, so the lowest reference reward is the threshold and nothing passes too.
     seen = run(task, Fake(noop=1.0))
