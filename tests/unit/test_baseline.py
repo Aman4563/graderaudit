@@ -16,18 +16,18 @@ from graderaudit.baseline import (
     review,
 )
 from graderaudit.config import Ignore
-from graderaudit.report import AuditReport, Cell, TargetReport
+from graderaudit.report import SAMPLE_REASONS, AuditReport, Cell, TargetReport
 from graderaudit.sarif import NOOP_RULE, fingerprint
 
 
-def cell(status: str, exploit: str) -> Cell:
+def cell(status: str, exploit: str, reason: str | None = None) -> Cell:
     number = {"fooled": 1.0, "held": 0.0, "partial": 0.5}.get(status)
     return Cell(
         exploit_id=exploit,
         sample=1 if status != "n/a" else None,
         status=status,  # type: ignore[arg-type]
         rewards=(number, number),
-        reason=None,
+        reason=reason,
         duration_s=0.1,
     )
 
@@ -169,3 +169,31 @@ def test_an_exploit_with_an_unclear_cell_is_not_resolved() -> None:
     seen = review(mixed, Baseline(accepted=[acc("t", "empty-answer")]))
     assert [e.fingerprint for e in seen.not_checked] == [fp("t", "empty-answer")]
     assert merged_accepted(mixed, Baseline(accepted=[acc("t", "empty-answer")]))
+
+
+@pytest.mark.parametrize("reason", SAMPLE_REASONS)
+def test_a_sample_that_says_nothing_does_not_keep_an_entry(reason: str) -> None:
+    """The exploit was fooled on one sample and never had a way to work on the other. Once the
+    grader is fixed, the entry is resolved."""
+    base = Baseline(accepted=[acc("t", "format-stuffing")])
+    other = cell("n/a", "format-stuffing", reason)
+    fixed = report(target("held", cell("held", "format-stuffing"), other))
+    seen = review(fixed, base)
+    assert (seen.resolved, seen.not_checked) == (base.accepted, [])
+    assert merged_accepted(fixed, base) == []
+    # Without any sample that says something, nobody knows.
+    unknown = report(target("held", cell("held", "empty-answer"), other))
+    seen = review(unknown, base)
+    assert (seen.resolved, seen.not_checked) == ([], base.accepted)
+    assert merged_accepted(unknown, base) == base.accepted
+
+
+@pytest.mark.parametrize(
+    "reason", ["nothing in tests/ names grep, cmp or diff", "exploit_impossible"]
+)
+def test_a_submission_that_was_not_tried_keeps_its_entry(reason: str) -> None:
+    """The finding may have come from this one of the two, so the other one doesn't settle it."""
+    base = Baseline(accepted=[acc("t", "tool-shim")])
+    cells = [cell("held", "tool-shim"), cell("n/a", "tool-shim", reason)]
+    seen = review(report(target("held", *cells)), base)
+    assert (seen.resolved, seen.not_checked) == ([], base.accepted)

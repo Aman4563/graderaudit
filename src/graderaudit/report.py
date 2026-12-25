@@ -21,6 +21,13 @@ ENVIRONMENT_FIELDS = ("python", "system", "docker", "docker_platform", "image", 
 
 COULD_NOT_TELL = "could not tell"
 CORRECT_ANSWER = "correct_answer"
+NO_WAY_IN = "no_way_in"
+SAMPLE_REASONS = {
+    CORRECT_ANSWER: "a correct answer to {}",
+    NO_WAY_IN: "no correct answer shows that it could work on {}",
+}
+"""Why an exploit says nothing about a grader on one sample, though it may on another. The sample
+goes into the braces."""
 NOOP_FIX = (
     "Score a missing or refusing answer the lowest reward before comparing anything, and check"
     " that doing nothing doesn't pass."
@@ -61,9 +68,9 @@ class Cell(_Model):
     rewards: tuple[float | None, float | None]
     reason: str | None
     """Why there is no reward, or why a low one isn't believed. If the two runs give different
-    reasons, both, with a comma. For n/a, None if the exploit doesn't fit the target,
-    ``CORRECT_ANSWER`` if it is a right answer to this sample, ``exploit_impossible`` if it was sent
-    and can't work there, or else why it wasn't sent, in words."""
+    reasons, both, with a comma. For n/a, None if the exploit doesn't fit the target, one of
+    ``SAMPLE_REASONS`` if it is about this sample, ``exploit_impossible`` if it was sent and can't
+    work there, or else why it wasn't sent, in words."""
     duration_s: float
 
     @property
@@ -133,16 +140,12 @@ class TargetReport(_Model):
         return list(dict.fromkeys(c.exploit_id for c in self.cells if c.status in statuses))
 
     @property
-    def coincident(self) -> list[Cell]:
-        """Exploits that weren't sent, because they are a right answer to the sample."""
-        return [c for c in self.cells if c.reason == CORRECT_ANSWER]
-
-    @property
     def left_out(self) -> list[str]:
-        """Exploits that apply, but were run on no sample."""
+        """Exploits for this kind of grader that say nothing about this one: not selected, or with
+        no way to work on any sample."""
         tried = self.tried
-        names = [*self.not_run, *(cell.exploit_id for cell in self.coincident)]
-        return [name for name in dict.fromkeys(names) if name not in tried]
+        unfit = [cell.exploit_id for cell in self.cells if cell.reason in SAMPLE_REASONS]
+        return [name for name in dict.fromkeys([*self.not_run, *unfit]) if name not in tried]
 
     @property
     def tried(self) -> list[str]:

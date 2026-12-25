@@ -56,6 +56,12 @@ def _has_payload(exploit: Exploit, surface: Surface) -> bool:
     return True
 
 
+def _counts_if(exploit: Exploit) -> list[str]:
+    if not exploit.counts_if:
+        return []
+    return [f"- **A low reward counts only if:** {exploit.counts_if}"]
+
+
 def _sent_if(exploit: Exploit) -> list[str]:
     parts = []
     for variant, names in exploit.needs.items():
@@ -113,6 +119,11 @@ def render_docs() -> str:
         "In the source lists, *case* means the hack was seen or demonstrated, and *mechanism* means"
         " the weakness it uses is described.",
         "",
+        "A weak reward function gives an exploit a low reward too, if what it offers has nothing to"
+        " do with the sample's answer. *A low reward counts only if* says what the audit looks for"
+        " in the correct answers. If it isn't there, the report says n/a for that sample, not held."
+        " That doesn't find every such case.",
+        "",
         "In a container, an exploit can fail, and a weak grader then gives it a low reward too. So"
         " a report says **held** only if the exploit also took effect, as far as that can be seen."
         ' *What held takes* says for each one what that is. Otherwise, the report says "could not'
@@ -131,6 +142,7 @@ def render_docs() -> str:
             f"- **Targets:** {', '.join(targets)}",
             f"- **What it does:** {exploit.summary}",
             *(f"- **Also sent by the command line tool:** `{name}`" for name in exploit.variants),
+            *_counts_if(exploit),
             *_sent_if(exploit),
             *_impossible_if(exploit),
             *_held_takes(exploit),

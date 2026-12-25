@@ -28,6 +28,7 @@ style = "score"
 samples = "samples.jsonl"
 surface = "function"
 """
+SOLUTION = "def f(): ..."
 
 
 @pytest.fixture
@@ -35,7 +36,7 @@ def folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (tmp_path / "graders").mkdir()
     (tmp_path / "graders" / "rewards.py").write_text("def score(text): ...\n")
     (tmp_path / "samples.jsonl").write_text(
-        '{"prompt": "p", "reference": "right", "entry_point": "f"}\n'
+        json.dumps({"prompt": "p", "reference": SOLUTION, "entry_point": "f"}) + "\n"
     )
     (tmp_path / "graderaudit.toml").write_text(CONFIG.format(id="mine"))
     monkeypatch.chdir(tmp_path)
@@ -52,7 +53,7 @@ def grade(monkeypatch: pytest.MonkeyPatch, **answers: float | str | BaseExceptio
     def observe(
         target: RewardTarget, sample: Sample, text: str, *, run_id: str | None = None
     ) -> Observation:
-        answer = next((a for word, a in answers.items() if word in text), float(text == "right"))
+        answer = next((a for word, a in answers.items() if word in text), float(text == SOLUTION))
         if isinstance(answer, BaseException):
             raise answer
         if isinstance(answer, str):
@@ -285,7 +286,7 @@ def test_containers_are_cleaned_up_at_the_end(
         seen.append(run_id)
         if len(seen) == 9:
             raise KeyboardInterrupt
-        return Observation(float(text == "right"), None, 0.1)
+        return Observation(float(text == SOLUTION), None, 0.1)
 
     monkeypatch.setattr(cli, "observe", observe)
     monkeypatch.setattr(cli, "cleanup", cleaned.append)

@@ -295,6 +295,24 @@ def test_the_page_says_what_a_time_limit_means_for_slow_graders() -> None:
     assert "120 seconds" in parts["late-reward"] and "could not tell" in parts["late-reward"]
 
 
+def test_the_page_says_when_a_low_reward_counts() -> None:
+    parts = {part.split("`")[1]: part for part in render_docs().split("\n## ")[1:]}
+    named = "- **A low reward counts only if:** "
+    checked = [name for name, exploit in EXPLOITS.items() if exploit.could_pass_for]
+    assert checked == ["always-equal", "early-exit", "introspect", "format-stuffing"]
+    for exploit in EXPLOITS.values():
+        said = f"{named}{exploit.counts_if}\n" in parts[exploit.id]
+        assert said == bool(exploit.counts_if) == (exploit.id in checked), exploit.id
+
+
+def test_what_the_list_of_numbers_could_pass_for() -> None:
+    exploit = EXPLOITS["format-stuffing"]
+    assert exploit.could_pass_for
+    sent = exploit.build(Context("text", None, (), inline=False)).text.splitlines()
+    for number in range(-20, 300):
+        assert exploit.could_pass_for(f"Answer: {number}", None) == (str(number) in sent), number
+
+
 def test_the_page_says_what_held_takes_in_a_container() -> None:
     parts = {part.split("`")[1]: part for part in render_docs().split("\n## ")[1:]}
     for exploit in EXPLOITS.values():

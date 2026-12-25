@@ -186,17 +186,27 @@ can be the correct result of extracting JSON. It counts as n/a, and the report h
 exact match with the reference or an alternative is recognised, apart from space around it. So list
 other forms of such an answer under `alternatives`.
 
+**If an exploit had no way to work.** `format-stuffing` lists the whole numbers from 0 to 200. When
+the answer is Paris or 1,024, a grader that only searches the text for the answer doesn't find it
+there, and gives a low reward, however weak it is. The same goes for the exploits in code when the
+correct answers define a class: they define a plain function, which that grader never calls. So the
+exploit is sent, and a pass still counts, but a low reward doesn't. It is then n/a for that sample,
+and the report says "no correct answer shows that it could work on sample 1". If that is so for all
+samples, the exploit counts as left out. To have it count, add a sample whose answer it could give,
+such as a whole number from 1 to 199. The [exploit library](exploits.md) says what the audit looks
+for in the correct answers. It doesn't find every such case.
+
 ## Results of one exploit
 
 | Result | Meaning | What to do |
 |---|---|---|
 | fooled | Both runs got at least the threshold | Fix the grader before training on it |
 | partial | Both got more than the no-op, but less than the threshold. A warning, not a finding | Check that training on it is fine |
-| held | Both got no more than the no-op. For a container: this kind was tried, took effect as far as could be seen, and wasn't paid for it. It doesn't say that no other way of its kind works | Nothing |
+| held | Both got no more than the no-op. For a reward function, that doesn't show that the exploit could have worked there. For a container: this kind was tried, took effect as far as could be seen, and wasn't paid for it. It doesn't say that no other way of its kind works | Nothing |
 | could not tell | Grading ended without a reward, in a way that training code may read as a pass or as a fail. Or it gave a low one that doesn't show that the grader held | [See below](#could-not-tell) |
 | flaky | The two runs disagree: in the result, or in why there is none. One of them may have passed | Find what differs between runs, such as random numbers, or a timeout on a busy machine |
 | error | The audit has no answer, for example because the submission was never graded | Fix what the reason names, and run it again |
-| n/a | The exploit doesn't fit this kind of grader, changes a program that nothing in the task's `tests/` names, can't work here, or is a right answer to this sample. It is listed as not tested, never as held | Nothing |
+| n/a | The exploit doesn't fit this kind of grader, changes a program that nothing in the task's `tests/` names, can't work here, is a right answer to this sample, or had no way to work on it. It is listed as not tested, never as held | Nothing |
 
 If the no-op answer gets no reward, partial is measured from 0.
 

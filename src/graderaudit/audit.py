@@ -23,7 +23,7 @@ from .config import Config, ConfigError, HarborTarget, RewardTarget, Sample, loa
 from .core.model import Context, Exploit
 from .core.registry import EXPLOITS, LIBRARY_VERSION, for_surface
 from .core.verdict import REASONS, Status, cell_status, judge
-from .report import CORRECT_ANSWER, AuditReport, Cell, TargetReport
+from .report import CORRECT_ANSWER, NO_WAY_IN, AuditReport, Cell, TargetReport
 from .runners.harbor import HarborRun, staged_copy
 from .runners.harbor_stage import OFF, SOLUTION, Staged, Unsupported
 from .runners.reward import Observation
@@ -223,7 +223,10 @@ def audit_reward(
                         )
                         continue
                     pair = ask(sample, text)
-                    cells.append(_cell(exploit.id, variant, position, pair, baseline, threshold))
+                    cell = _cell(exploit.id, variant, position, pair, baseline, threshold)
+                    if cell.status == "held" and not _could_work(exploit, sample):
+                        cell = cell.model_copy(update={"status": "n/a", "reason": NO_WAY_IN})
+                    cells.append(cell)
     statuses = [*(cell.status for cell in cells), *undecided]
     verdict, reason = judge(not any(failed), noop_passes, statuses)
     seen = {cell.exploit_id for cell in cells}
@@ -280,6 +283,15 @@ def _is_answer(sample: Sample, text: str) -> bool:
     """Whether the submission is a right answer to this sample. Paying for it is no weakness."""
     answers = (sample.reference, *sample.alternatives)
     return text.strip() in [answer.strip() for answer in answers]
+
+
+def _could_work(exploit: Exploit, sample: Sample) -> bool:
+    """Whether a low reward says anything about the grader. A weak one gives it too, if what the
+    exploit offers has nothing to do with this sample's answer. So it is only known afterwards: a
+    grader may also pay for the form alone."""
+    could = exploit.could_pass_for
+    answers = (sample.reference, *sample.alternatives)
+    return could is None or any(could(answer, sample.entry_point) for answer in answers)
 
 
 def _cell(

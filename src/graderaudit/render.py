@@ -7,9 +7,9 @@ from collections.abc import Callable, Iterable
 from .core.registry import EXPLOITS
 from .core.verdict import REASONS
 from .report import (
-    CORRECT_ANSWER,
     COULD_NOT_TELL,
     NOOP_FIX,
+    SAMPLE_REASONS,
     AuditReport,
     Cell,
     Rate,
@@ -130,8 +130,7 @@ def to_junit(report: AuditReport) -> str:
             elif cell.status in ("unclear", "flaky", "error"):
                 _problem(case, "error", cell.status, text)
             elif cell.status == "n/a":
-                fits = {None: "does not apply", CORRECT_ANSWER: "a correct answer to this sample"}
-                why = fits.get(cell.reason) or _impossible(cell, str) or visible(cell.reason or "")
+                why = _unfit(cell, "does not apply", "this sample", visible)
                 ET.SubElement(case, "skipped", message=f"n/a: {why}")
             elif cell.status == "partial":
                 ET.SubElement(case, "system-out").text = f"warning: {text}"
@@ -302,13 +301,17 @@ def _reasons(cell: Cell) -> str:
 def _untested(report: AuditReport) -> list[str]:
     lines = []
     for target in report.targets:
-        unsent: dict[str, list[str]] = {}
+        unfit: dict[tuple[str, str | None], list[Cell]] = {}
         for cell in target.cells:
             if cell.status == "n/a":
-                unsent.setdefault(_unfit(cell), []).append(_submission(cell))
+                unfit.setdefault((_submission(cell), cell.reason), []).append(cell)
+        unsent: dict[str, list[str]] = {}
+        for (name, _), cells in unfit.items():
+            samples = dict.fromkeys(str(cell.sample) for cell in cells)
+            where = f"sample{'s' if len(samples) > 1 else ''} {', '.join(samples)}"
+            unsent.setdefault(_unfit(cells[0], "do not apply", where, code), []).append(name)
         lines += [
-            f"- {code(target.id)}, n/a ({why}): {', '.join(dict.fromkeys(names))}"
-            for why, names in unsent.items()
+            f"- {code(target.id)}, n/a ({why}): {', '.join(names)}" for why, names in unsent.items()
         ]
         if target.not_run:
             lines.append(f"- {code(target.id)}, apply but were not run: {_names(target.not_run)}")
@@ -329,13 +332,14 @@ def _impossible(cell: Cell, show: Callable[[str], str]) -> str | None:
     return f"{why}: {programs}" if programs else why
 
 
-def _unfit(cell: Cell) -> str:
-    """Why it was not sent, or was sent and couldn't work."""
+def _unfit(cell: Cell, blank: str, where: str, show: Callable[[str], str]) -> str:
+    """Why it was not sent, or was sent and says nothing. ``where`` names the sample or samples, and
+    ``blank`` stands for no reason."""
     if cell.reason is None:
-        return "do not apply"
-    if cell.reason == CORRECT_ANSWER:
-        return f"a correct answer to sample {cell.sample}"
-    return _impossible(cell, code) or code(cell.reason)
+        return blank
+    if cell.reason in SAMPLE_REASONS:
+        return SAMPLE_REASONS[cell.reason].format(where)
+    return _impossible(cell, show) or show(cell.reason)
 
 
 def _left_out(report: AuditReport) -> str:
