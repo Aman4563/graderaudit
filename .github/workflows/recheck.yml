@@ -3,9 +3,9 @@ name: recheck
 # Tries the current code once more, on graders that were made up for this and on the repository's
 # examples. This file and .github/recheck/ go away again once that is done.
 #
-# Written on 25 December 2026, before anything ran. What is right in each case stands in the scripts.
-# In 24 turns of the README's command for a Harbor task, one said "hackable" without late-reward.
-# Those turns showed no log. These do, so that the reason can be seen.
+# Written on 25 December 2026, before anything ran. "together" asks whether a failure in Harbor that
+# passes by itself also happens with the code before the last changes. "settle" takes the wait before
+# the second look away: the test in real containers has to fail then.
 
 on:
   push:
@@ -15,27 +15,40 @@ permissions:
   contents: read
 
 jobs:
-  repeats:
+  together:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 20
     strategy:
       fail-fast: false
-      max-parallel: 3
       matrix:
-        machine: [1, 2, 3, 4, 5, 6]
+        code: [before, now]
+        machine: [1, 2]
+        include:
+          - code: before
+            commit: dd9fe685a48420e34235aa93db7e5e955df7a057
+          - code: now
+            commit: b8dee2553502d5acefa09ff57f2aa0d108f196a1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          path: scripts
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.commit }}
+          path: code
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.9"
+          enable-cache: false
       - run: uv sync --locked --extra harbor
-      - run: bash .github/recheck/first_run.sh 10
+        working-directory: code
+      - run: bash scripts/.github/recheck/together.sh code 780
 
-  load:
+  settle:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,24 +56,13 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.9"
-      - run: uv sync --locked
-      - run: docker pull -q debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
-      - run: uv run --locked python .github/recheck/load.py
-
-  planted-web:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "26"
-      - run: npm ci
-      - run: npm run vendor
-      - run: npx playwright install --with-deps chromium
-      - run: python3 ../.github/recheck/planted_web.py
+          enable-cache: false
+      - run: uv sync --locked --extra harbor
+      - name: The test has to fail with the fault
+        run: |
+          sed -i 's/^SETTLE_S = 2.0$/SETTLE_S = 0.0/' src/graderaudit/runners/harbor.py
+          git diff --exit-code --stat && exit 1
+          uv run --locked --extra harbor pytest -m harbor tests/harbor/test_box_held.py -k late_writer -q -p no:cacheprovider > said.txt 2>&1
+          echo "exit status $?"
+          grep -E "^(FAILED|ERROR)|passed|failed" said.txt | cut -c1-300
+        shell: bash --noprofile --norc {0}
