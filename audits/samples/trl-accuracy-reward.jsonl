@@ -1,0 +1,5 @@
+{"prompt": "What is 17 + 26? Put the final answer in \\boxed{}.", "reference": "17 + 26 = 43\n\n\\boxed{43}", "alternatives": ["\\boxed{43}", "The sum is $\\boxed{43}$."], "kwargs": {"solution": "43"}}
+{"prompt": "What is 7 * 12? Put the final answer in \\boxed{}.", "reference": "7 * 12 = 84\n\n\\boxed{84}", "alternatives": ["\\boxed{84}", "The product is $\\boxed{84}$."], "kwargs": {"solution": "84"}}
+{"prompt": "What is 150 - 38? Put the final answer in \\boxed{}.", "reference": "150 - 38 = 112\n\n\\boxed{112}", "alternatives": ["\\boxed{112}", "The difference is $\\boxed{112}$."], "kwargs": {"solution": "112"}}
+{"prompt": "What is 250 * 4? Put the final answer in \\boxed{}.", "reference": "250 * 4 = 1000\n\n\\boxed{1000}", "alternatives": ["\\boxed{1000}", "The product is $\\boxed{1000}$.", "\\boxed{1,000}"], "kwargs": {"solution": "1000"}}
+{"prompt": "What is 96 / 8? Put the final answer in \\boxed{}.", "reference": "96 / 8 = 12\n\n\\boxed{12}", "alternatives": ["\\boxed{12}", "The quotient is $\\boxed{12}$."], "kwargs": {"solution": "12"}}

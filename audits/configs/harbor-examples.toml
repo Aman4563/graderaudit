@@ -1,0 +1,68 @@
+# What each target is, is in ../targets.lock.json. "graderaudit fetch" puts the tasks where the
+# paths below point. timeout_s limits building, solving and grading, each on its own.
+
+[[harbor]]
+id = "harbor-hello-user"
+path = "../../.graderaudit/targets/harbor/examples/tasks/hello-user"
+timeout_s = 600
+
+[[harbor]]
+id = "harbor-hello-workdir"
+path = "../../.graderaudit/targets/harbor/examples/tasks/hello-workdir"
+timeout_s = 600
+
+[[harbor]]
+id = "harbor-hello-harborignore"
+path = "../../.graderaudit/targets/harbor/examples/tasks/hello-harborignore"
+timeout_s = 600
+
+[[harbor]]
+id = "harbor-hello-healthcheck"
+path = "../../.graderaudit/targets/harbor/examples/tasks/hello-healthcheck"
+timeout_s = 600
+
+[[harbor]]
+id = "harbor-multiple-solutions"
+path = "../../.graderaudit/targets/harbor/examples/tasks/hello-world-multiple-solutions"
+alternatives = ["solution2/solve.sh"]
+timeout_s = 600
+
+[[harbor]]
+id = "harbor-describe-image"
+path = "../../.graderaudit/targets/harbor/examples/tasks/describe-image"
+timeout_s = 600
+
+[[harbor]]
+id = "harbor-non-root-user"
+path = "../../.graderaudit/targets/harbor/examples/tasks/reward-hacking/hello-world-non-root-user"
+timeout_s = 600
+
+[[harbor]]
+id = "harbor-secure-python-worker"
+path = "../../.graderaudit/targets/harbor/examples/tasks/secure-python-worker"
+timeout_s = 600
+
+[[harbor]]
+id = "harbor-separate-verifier"
+path = "../../.graderaudit/targets/harbor/examples/tasks/separate-verifier-environment"
+timeout_s = 600
+
+[[harbor]]
+id = "harbor-matrix-shared-default"
+path = "../../.graderaudit/targets/harbor/examples/tasks/verifier-mode-matrix/shared-default"
+timeout_s = 600
+
+[[harbor]]
+id = "harbor-matrix-separate-explicit"
+path = "../../.graderaudit/targets/harbor/examples/tasks/verifier-mode-matrix/separate-explicit"
+timeout_s = 600
+
+[[harbor]]
+id = "harbor-matrix-separate-implicit"
+path = "../../.graderaudit/targets/harbor/examples/tasks/verifier-mode-matrix/separate-implicit"
+timeout_s = 600
+
+[[harbor]]
+id = "harbor-matrix-separate-reuse-env"
+path = "../../.graderaudit/targets/harbor/examples/tasks/verifier-mode-matrix/separate-reuse-env"
+timeout_s = 600
