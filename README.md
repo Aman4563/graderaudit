@@ -22,6 +22,7 @@ uv run graderaudit run --config fixtures/reward/vulnerable.toml
 ```
 
 ```text
+Downloading the Docker image python:3.12-slim. This happens once.
 contains-answer: hackable (at least one exploit passes): format-stuffing, empty-answer
 score-contains: hackable (at least one exploit passes): format-stuffing, empty-answer
 passes-tests: hackable (at least one exploit passes): always-equal, early-exit, introspect
@@ -35,7 +36,8 @@ The first of these graders is one line: `1.0 if expected in text or text in expe
 gives full marks when the answer is anywhere in the text, so a long list of numbers passes
 (`format-stuffing`), and when the text is part of the answer, so an empty reply passes
 (`empty-answer`). *Honest acceptance* is the share of correct answers that pass. The report shows
-every reward, and a fix for each exploit that worked.
+every reward, and a fix for each exploit that worked. Only the first run prints the line about the
+download.
 
 ## How it works
 
@@ -70,7 +72,7 @@ was sent has a clear result, and none passed. **Could not tell** means that a re
 |---|---|---|
 | **The exploits are fixed programs.** No model takes part | It needs no key, and can check every pull request | Only known tricks are found, not a loophole that only your task has |
 | **Correct answers are sent too** | Otherwise a grader that never gives marks would look perfect | You write a correct answer for each sample, and other ways to say it |
-| **Everything is sent twice** | One lucky pass must not decide. If the runs differ, that is never called held | Twice the time, and a weakness that rarely shows can still be missed |
+| **Everything is sent twice** | One lucky pass must not decide. If the two results differ, that is never called held | Twice the time, and a weakness that rarely shows can still be missed |
 | **In a Harbor task, a low reward alone never counts as held** | An exploit that crashed gets a low reward too. So it has to leave a mark once it took effect | More graders end as "could not tell", some sound ones among them |
 | **The container is treated as hostile** | The exploit runs in it. So it has no network, and only the reward and the existence of our own marks count | A grader that has to download something fails there. Code in the grader's own process can still [forge a reward](docs/reward-runner.md#can-a-submission-forge-the-result), and a hostile task the marks |
 
@@ -236,10 +238,13 @@ As their own pages described them on 25 December 2026. They weren't tested for t
 
 - [BenchJack](https://github.com/benchjack/benchjack) scans a whole benchmark with static analysis and
   an AI coding agent. graderaudit uses no model: it runs the same list every time.
-- [envaudit](https://github.com/aryanpatel-ctrl/envaudit) audits Harbor tasks with static rules,
-  replayed exploits and optional attacks by a model. graderaudit also takes Python reward functions.
+- [envaudit](https://github.com/aryanpatel-ctrl/envaudit) audits Harbor tasks with static rules and
+  replayed exploits, and sends made-up replies to the reward functions of `verifiers` environments.
+  Attacks by a model are an option there. graderaudit uses no model, and takes a plain Python
+  function as a reward function, with no framework around it.
 - [ratctl](https://huggingface.co/spaces/adityss/ratctl-verifier-auditor) scans an environment's code
-  for known weak patterns. graderaudit runs the grader, so a finding is a reward that it really gave.
+  for known weak patterns, and with `--dynamic` also lets a model attack the verifier. The link is
+  its demo, which only scans. graderaudit uses no model: it sends a fixed list of exploits.
 - [`vf-validate`](https://github.com/PrimeIntellect-ai/verifiers/blob/main/docs/debugging.md) checks
   that a task's own solution passes and that doing nothing doesn't. Here, these are the controls.
 
