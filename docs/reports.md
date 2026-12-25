@@ -312,6 +312,9 @@ For an exploit in a container, there are four:
 - `exploit_unused`: nothing used the changed pytest report. If the grader keeps such files out, that
   is right, and there is nothing to fix.
 - `exploit_outlasted`: the grading ended after the exploit had stopped, or may have. Make it faster.
+  `late-reward` stops after 120 seconds, and until then it takes some of the processor. On a single
+  processor, a loop that only counts took 13% longer beside it, and 19% in an earlier measurement.
+  So a grading that takes more than about 95 seconds by itself can end here.
 - `exploit_still_active`: the exploit could still change the reward after the grading, or that
   couldn't be checked. Stop every process of the submission before the grading and remove the reward
   files, or take away its right to write them. The 2 seconds until the reward is looked at again
