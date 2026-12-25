@@ -327,6 +327,19 @@ def test_a_draft_does_not_call_a_weaker_result_a_pass(status: Status, expected: 
     assert "passing reward" not in text
 
 
+def test_a_draft_about_a_reward_from_after_the_exploit_had_stopped() -> None:
+    """The grader did give a low reward, but that is no answer. So there is nothing to fix yet."""
+    late = cell("unclear", "late-reward").model_copy(
+        update={"rewards": (0.0, 0.0), "reason": "exploit_outlasted"}
+    )
+    task = target("maple", cell("held", "tool-shim"), late).model_copy(update={"kind": "harbor"})
+    text = draft(report(task), "maple", "trees")
+    assert "| `late-reward` | 1 | 0, 0 | could not tell: the grader took longer" in text
+    assert "With `late-reward`, the audit got no answer" in text
+    assert "without a reward" not in text
+    assert EXPLOITS["late-reward"].fix_hint not in text
+
+
 def test_a_draft_about_an_answer_that_does_not_try() -> None:
     text = draft(report(target("maple", cell(), noop=0.875)), "maple", "trees")
     assert "An answer that doesn't try got a passing reward" in text

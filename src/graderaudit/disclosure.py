@@ -883,11 +883,16 @@ def _result(cell: Cell) -> str:
     return f"{cell.shown_as}: {'; '.join(explain(r) or code(r) for r in cell.reason.split(', '))}"
 
 
+def _told_as(cell: Cell) -> Status:
+    """What a draft calls it. A low reward from after the exploit had stopped is no answer."""
+    return "error" if cell.reason == "exploit_outlasted" else cell.status
+
+
 def _effects(target: TargetReport, names: Collection[str]) -> list[str]:
     lines = []
     for name in names:
         for status, text in _SEEN.items():
-            found = [c for c in target.cells if c.exploit_id == name and c.status == status]
+            found = [c for c in target.cells if c.exploit_id == name and _told_as(c) == status]
             if found:
                 lines.append(f"- {text.format(code(name), _samples(target, found))}")
     if NOOP_RULE in names:
@@ -938,7 +943,7 @@ def _fixes(target: TargetReport, names: Collection[str]) -> list[str]:
         if name == NOOP_RULE:
             what, seen, fix = _idle(target), _paid(target), _NOOP_FIX
         else:
-            statuses = {cell.status for cell in target.cells if cell.exploit_id == name}
+            statuses = {_told_as(cell) for cell in target.cells if cell.exploit_id == name}
             what, seen = code(name), bool(statuses & set(WEAK) - {"error"})
             fix = EXPLOITS[name].fix_hint if name in EXPLOITS else "none known"
         lines.append(f"- {what}: {fix if seen else _NO_FIX}")
