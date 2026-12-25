@@ -2,12 +2,15 @@ name: held
 
 # Measurements for a pull request. This file and .github/held/ go away again once they are done.
 #
-# Written on 25 December 2026, before anything ran. This is the sixth round. Since the fifth, whether
-# a grader needs the other numbers of the answer is asked with two controls instead of one.
+# Written on 25 December 2026, before anything ran. This is the seventh round, with the code that the
+# pull request ends with.
 #
 # rewards: 17 reward functions that were made up for this, in real containers. What each should get
 # was written down before. No weak one may be plainly held, and no sound one hackable. For three
 # more, all that the command prints is kept, and for one of them also with an entry that accepts it.
+#
+# cost: how often the graders of three examples are asked and how long that takes, with the code
+# before (b8dee25) and now, five times each in turn.
 #
 # faults: breaks one thing after the other. The tests have to notice each.
 
@@ -39,6 +42,53 @@ jobs:
           path: |
             tree.txt
             lines.txt
+          retention-days: 14
+
+  cost:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: now
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: b8dee2553502d5acefa09ff57f2aa0d108f196a1
+          path: before
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9"
+          enable-cache: false
+      - run: |
+          {
+            echo "image $ImageOS $ImageVersion, $(nproc) cores"
+            for code in before now; do echo "$code: code $(git -C "$code" rev-parse HEAD:src)"; done
+          } | tee cost.txt
+          here=$PWD
+          for code in before now; do
+            (cd "$code" && uv sync --quiet --locked)
+            # The first one downloads the image, so it doesn't count.
+            (cd "$code" && uv run --locked python "$here/now/.github/held/cost.py" 0 \
+              "$here/now/.github/held/readme/graderaudit.toml" > /dev/null)
+          done
+          for turn in 1 2 3 4 5; do
+            order="before now"
+            [ $((turn % 2)) = 0 ] && order="now before"
+            for code in $order; do
+              (cd "$code" && uv run --locked python "$here/now/.github/held/cost.py" "$turn" \
+                "$here/now/.github/held/readme/graderaudit.toml" \
+                "$here/now/fixtures/reward/vulnerable.toml" \
+                "$here/now/fixtures/reward/hardened.toml") | sed "s/^/$code /" >> cost.txt
+            done
+            echo "turn $turn is done"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: cost
+          path: cost.txt
           retention-days: 14
 
   faults:

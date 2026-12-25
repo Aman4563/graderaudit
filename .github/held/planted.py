@@ -73,6 +73,36 @@ FAULTS = {
         "lambda found: _unlike(found[0]), rest)",
         "lambda found: _other(found[0]), rest)",
     ),
+    "a changed number is even where the right one is": (
+        STUFFING,
+        "for each in far if (each - value) % 2 and gcd(each, value or 1) == 1)",
+        "for each in far if gcd(each, value or 1) == 1)",
+    ),
+    "a changed number has a divisor of the right one": (
+        STUFFING,
+        "for each in far if (each - value) % 2 and gcd(each, value or 1) == 1)",
+        "for each in far if (each - value) % 2)",
+    ),
+    "a changed number is close to the right one, below it": (
+        STUFFING,
+        "range(least, 2 * value // 3 + 1)",
+        "range(least, value)",
+    ),
+    "a changed number is close to the right one, above it": (
+        STUFFING,
+        "(4 * value + 2) // 3",
+        "value + 1",
+    ),
+    "a changed number has fewer digits": (
+        STUFFING,
+        "count(max(least, (4 * value + 2) // 3))",
+        "count((4 * value + 2) // 3)",
+    ),
+    "the search goes through all the numbers in between": (
+        STUFFING,
+        "far = chain(range(least, 2 * value // 3 + 1), count(max(least, (4 * value + 2) // 3)))",
+        "far = (each for each in count(least) if 3 * abs(each - value) >= value)",
+    ),
     "a number with thousands of digits stops the audit": (
         STUFFING,
         'changed = re.sub(r"\\d{1,9}",',
