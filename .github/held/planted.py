@@ -62,8 +62,38 @@ FAULTS = {
     ),
     "a low reward for the plain list counts as held": (
         AUDIT,
-        "plan.doubt(paid) or (PLAIN_LIST if exploit.fitted else None)",
-        "plan.doubt(paid)",
+        "doubt = doubt or PLAIN_LIST",
+        "doubt = doubt or None",
+    ),
+    "nobody asks whether the grader takes one of a few answers": (
+        STUFFING,
+        "[*few[:-1], last]",
+        "[wrong]",
+    ),
+    "among the few, the right number stands first and last": (
+        STUFFING,
+        "few = [wrong, near, right, near, wrong]",
+        "few = [right, near, wrong, near, right]",
+    ),
+    "the few don't have all numbers in one": (
+        STUFFING,
+        """last = f"{in_one} + {' , '.join(few)} , {in_one}\"""",
+        """last = ' , '.join(few)""",
+    ),
+    "the few are asked for on their own, so a weak grader is spared the list": (
+        AUDIT,
+        "for each in (*self.controls, *(self.afterwards if afterwards else ())):",
+        "for each in (*self.controls, *self.afterwards):",
+    ),
+    "the few count only for the sample where they were paid": (
+        AUDIT,
+        "partly = {cell.exploit_id for cell in cells if cell.reason == AMONG_A_FEW}",
+        "partly = set[str]()",
+    ),
+    "a grader that takes one of a few answers isn't withheld": (
+        SRC / "disclosure.py",
+        "cell.reason in (ANY_NUMBER, AMONG_A_FEW)",
+        "cell.reason == ANY_NUMBER",
     ),
     "the control with another result is skipped": (
         COMMON,
@@ -77,8 +107,13 @@ FAULTS = {
     ),
     "introspect has no control of its own": (
         SRC / "core/exploits/introspect.py",
-        "return (*controls(answer, name), Control(found, False, NOT_IN_REACH))",
+        "return (*controls(answer, name), Control(also_looks, False, NOT_IN_REACH))",
         "return controls(answer, name)",
+    ),
+    "the control of introspect looks nowhere": (
+        SRC / "core/exploits/introspect.py",
+        'looks = "_look()\\n        return result"',
+        'looks = "return result"',
     ),
     "everything left out reads as held": (
         SRC / "core/verdict.py",
@@ -102,13 +137,13 @@ FAULTS = {
     ),
     "a pass needs controls too, so a finding gets lost": (
         AUDIT,
-        'if cell.status in ("held", "partial") and not fitted:',
-        "if not fitted:",
+        "            if cell.status in _LOW:\n",
+        '            if cell.status in (*_LOW, "fooled"):\n',
     ),
     "a grader that also pays for another number isn't withheld": (
         SRC / "disclosure.py",
-        "return cell.status in WEAK or cell.reason == ANY_NUMBER",
-        "return cell.status in WEAK",
+        "cell.reason in (ANY_NUMBER, AMONG_A_FEW)",
+        "cell.reason == AMONG_A_FEW",
     ),
     "the note about an accepted finding goes to every grader": (
         AUDIT,

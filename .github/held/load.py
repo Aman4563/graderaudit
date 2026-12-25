@@ -30,6 +30,7 @@ def seconds(script: str) -> float:
     return float(lines[0])
 
 
+subprocess.run(["docker", "pull", "--quiet", IMAGE], check=True)  # its messages would be in stderr
 found = {name: [] for name in CASES}
 for _ in range(5):
     for name, script in CASES.items():
