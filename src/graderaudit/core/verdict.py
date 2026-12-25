@@ -147,7 +147,8 @@ REASONS: Mapping[str, Reason] = MappingProxyType(
         ),
         "exploit_any_number": Reason(
             "unclear",
-            "the correct answer with another number in it was paid as well",
+            "the correct answer was paid as well with another number, or none, in the place of its "
+            "last one",
             "Either this grader doesn't look at that number, or it pays for wrong answers",
         ),
         "exploit_any_list": Reason(
@@ -202,7 +203,9 @@ doesn't count."""
 CORRECT_ANSWER = "correct_answer"
 NO_NUMBER = "no_number"
 PLAIN_LIST = "plain_list"
+BY_CHANCE = "by_chance"
 OTHER_NUMBERS = "other_numbers"
+OTHER_WORDS = "other_words"
 ANY_RESULT = "any_result"
 OTHER_FORM = "other_form"
 NOT_IN_REACH = "not_in_reach"
@@ -211,8 +214,12 @@ SAMPLE_REASONS: Mapping[str, str] = MappingProxyType(
         CORRECT_ANSWER: "a correct answer to {}",
         NO_NUMBER: "the list doesn't have the last number of any correct answer to {}",
         PLAIN_LIST: "the grader may not read the plain list for {}, so only a pass counts",
+        BY_CHANCE: "the grader paid for the plain list for {}, but not for the same numbers in"
+        " another order, so it reads only some of them and met the right one by chance",
         OTHER_NUMBERS: "the grader reads more of the correct answer to {} than its last number,"
         " and the list would give that away",
+        OTHER_WORDS: "the grader reads words in the correct answer to {}, such as a letter after"
+        " the working, and the list would give them away",
         ANY_RESULT: "for {}, the grader also pays without the right result from a function at the"
         " top level",
         OTHER_FORM: "the grader doesn't pay for a correct answer to {} in the form of the exploit",

@@ -49,7 +49,10 @@ def scorer(fooled=frozenset(), partial=frozenset(), noop=0.0):
             payloads = [exploit.build(context).text]
             payloads += [v.text for v in exploit.variants.values()]
             if exploit.fitted:
-                payloads += exploit.fitted([sample.reference]).submissions.values()
+                made = exploit.fitted([sample.reference])
+                payloads += made.submissions.values()
+                # A weak grader looks for the right number. So it pays for any order of them.
+                payloads += [c.text for each in made.after_pass.values() for c in each if c.paid]
             if t in [payload.strip() for payload in payloads]:
                 return Observation(1.0 if name in fooled else 0.5, None, 0.1)
         return Observation(0.0, None, 0.1)

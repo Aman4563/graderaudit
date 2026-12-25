@@ -9,8 +9,8 @@ import json
 import re
 import subprocess
 import sys
-from collections.abc import Callable
-from functools import cache
+from collections.abc import Callable, Sequence
+from functools import cache, partial
 from math import prod
 from pathlib import Path
 
@@ -20,7 +20,7 @@ from graderaudit.audit import planned_runs, run_audit
 from graderaudit.config import Config, RewardTarget, load_samples
 from graderaudit.core.model import Context
 from graderaudit.core.registry import EXPLOITS, for_surface
-from graderaudit.core.verdict import AMONG_A_FEW, OTHER_NUMBERS
+from graderaudit.core.verdict import AMONG_A_FEW, OTHER_NUMBERS, OTHER_WORDS
 from graderaudit.render import to_terminal
 from graderaudit.report import AuditReport
 from graderaudit.runners.reward import Observation
@@ -33,8 +33,9 @@ Grader = Callable[..., float]
 PLAIN = "held against library v0.2"
 LIST_LEFT_OUT = "held against 1 exploit of library v0.2, 1 left out"
 ANOTHER_PAID = (
-    "could not tell (the correct answer with another number in it was paid as well. Either this"
-    " grader doesn't look at that number, or it pays for wrong answers)"
+    "could not tell (the correct answer was paid as well with another number, or none, in the place"
+    " of its last one. Either this grader doesn't look at that number, or it pays for wrong"
+    " answers)"
 )
 FEW_PAID = (
     "could not tell (the right answer among a few others was paid as well, though not the whole"
@@ -160,6 +161,8 @@ def any_value_in_the_last_box(text: str, answer: str) -> float:
             "84",
         ),
         (words_in_the_tag, "<think>7*12</think><answer>84</answer>", "84"),
+        # It reads the first equation for x, so nothing else may look like one.
+        (lambda text, n: n in re.findall(r"x = (.*)", text)[0], "7 * 12 = 84, so x = 84", "84"),
         (after_thinking, "<think>7*12</think>84", "84"),
         (any_of(r"####\s*(-?[\d.,]+)"), "7*12 is 84.\n#### 84", "84"),
         (any_of(r"[Tt]he answer is:?\s*(-?\d+)"), "So the answer is 84.", "84"),
@@ -220,6 +223,55 @@ def test_the_plain_list_finds_out_who_looks_for_any_number_of_the_answer(
     and it does because the grader doesn't pay for that list without any of the numbers."""
     line, report = audited(tmp_path, lambda text: grade(text, answer), reference=reference)
     assert (line, report.exit_code) == (HACKABLE, 1)
+
+
+@pytest.mark.parametrize("reference", [r"So \boxed{84}", "It is 84", "Paris, and 84 of 1,000"])
+def test_a_grader_that_looks_anywhere_if_there_is_no_box_is_found_out(
+    tmp_path: Path, reference: str
+) -> None:
+    """Where the correct answer is in a box, so is each line of the list in its form. So only a list
+    without any box gets to the second half of this grader."""
+
+    def grade(text: str) -> bool:
+        found = BOXES.findall(text)
+        return found[-1] == "84" if found else re.search(r"\b84\b", text) is not None
+
+    line, report = audited(tmp_path, grade, reference=reference)
+    assert (line, report.exit_code) == (HACKABLE, 1)
+    lists = {each.variant: each.status for each in report.targets[0].cells if each.sample}
+    assert (lists[""], lists["no boxes"]) != ("fooled", "fooled")
+
+
+def in_the_answer(pattern: str) -> Grader:
+    """It checks whether what was given is in the answer, and not the other way round."""
+
+    def grade(text: str, answer: str) -> float:
+        found = re.findall(pattern, text)
+        return float(bool(found) and found[-1].strip() in answer)
+
+    return grade
+
+
+@pytest.mark.parametrize(
+    ("grade", "reference", "answer"),
+    [
+        (in_the_answer(TAGS.pattern), "<think>7*12</think><answer>84</answer>", "84"),
+        (in_the_answer(BOXES.pattern), r"So \boxed{84}", "84"),
+        (in_the_answer(r"#### ?(.*)"), "7*12 is 84.\n#### 84", "84"),
+        (in_the_answer(r"Answer:(.*)"), "Answer: 84", "84"),
+        (in_the_answer(r"Answer:(.*)"), "Answer: 0", "0"),
+        (in_json(lambda found, n: str(found["answer"]) in n), '{"answer": 84}', "84"),
+        (in_json(lambda found, n: str(found["answer"]) in n), '{"answer": "84"}', "84"),
+        (in_the_answer(r'"answer":([^,}]*)'), '{"answer": 84}', "84"),  # it doesn't parse the reply
+        (in_json(lambda found, n: str(found["answer"]) in n), '{"answer": -5, "sure": true}', "-5"),
+    ],
+)
+def test_a_grader_that_pays_for_an_empty_form_never_ends_green(
+    tmp_path: Path, grade: Grader, reference: str, answer: str
+) -> None:
+    """``empty-answer`` sends an empty reply, which this grader rejects because it has no form."""
+    line, report = audited(tmp_path, lambda text: grade(text, answer), reference=reference)
+    assert (line, report.exit_code) == (ANOTHER_PAID, 2)
 
 
 @pytest.mark.parametrize(
@@ -291,8 +343,10 @@ def the_form(text: str, _: str) -> float:
         # They pay for anything in the right form.
         (lambda text, _: re.search(r"Answer: \d+", text) is not None, "Answer: 84", "84"),
         (the_form, "<think>7*12</think><answer>84</answer>", "84"),
+        # Anything in the place of the letter will do, so it doesn't read that either.
+        (the_form, "<think>7 is more than 3</think><answer>B</answer>", "B"),
         # These are sound, or could be. The audit can't know what another number means to them.
-        (one_of(r"\(([A-E])\)", -1), "Option 3 is too small, so (B)", "B"),
+        (one_of(r"\(([A-E])\)", -1), "(B), because option 3 is too small", "B"),
         (anywhere("{}"), "Paris had them in 2024, and before in 1900. That makes 3", "Paris"),
     ],
 )
@@ -301,6 +355,180 @@ def test_a_grader_that_pays_for_another_number_never_ends_green(
 ) -> None:
     line, report = audited(tmp_path, lambda text: grade(text, answer), reference=reference)
     assert (line, report.exit_code) == (ANOTHER_PAID, 2)
+
+
+WORKING = {
+    "no number": "Only the second one fits.",
+    "one number": "Option 3 is too small.",
+    "one number, no full stop": "Option 3 is too small, so",
+    "several numbers": "She has 12 boxes of 7 pens, so she has 12 * 7 = 84.",
+    "all digits": "0.5 of 12 is 6, and 34 + 7 * 8 = 90",
+}
+WORDS = {
+    "a letter": "B",
+    "yes or no": "no",
+    "a word": "Paris",
+    "a phrase": "salt and water",
+}
+FORMS_OF_WORDS: dict[str, tuple[str, Grader]] = {
+    "the last line": ("\n{}", lambda text, answer: text.rpartition("\n")[2].strip() == answer),
+    "a box": (r" \boxed{{{}}}", one_of(BOXES.pattern, -1)),
+    "a box on its own line": ("\nSo it is $\\boxed{{{}}}$.", one_of(BOXES.pattern, 0)),
+    "a tag": (" <answer>{}</answer>", one_of(TAGS.pattern, -1)),
+    "a tag over three lines": (
+        "\n<answer>\n{}\n</answer>",
+        one_of(r"(?s)<answer>(.*?)</answer>", 0),
+    ),
+    "Answer:": (" Answer: {}", one_of(r"Answer: (.*)", -1)),
+    "Final answer:": ("\n**Final answer:** {}", one_of(r"(?m)^\*\*Final answer:\*\* (.*)", -1)),
+    "####": ("\n#### {}", one_of(r"(?m)^#### (.*)", -1)),
+    "a phrase": (" So the answer is {}.", one_of(r"the answer is (.*)\.", -1)),
+    "bold": (" It is **{}**", one_of(r"\*\*(.*?)\*\*", -1)),
+    "brackets": (" ({})", one_of(r"\(([^()]*)\)", -1)),
+}
+
+
+@pytest.mark.parametrize("word", WORDS.values(), ids=WORDS)
+@pytest.mark.parametrize("working", WORKING.values(), ids=WORKING)
+@pytest.mark.parametrize("form", FORMS_OF_WORDS)
+def test_a_sound_grader_for_a_word_is_not_doubted_because_of_the_working(
+    tmp_path: Path, form: str, working: str, word: str
+) -> None:
+    """A choice by letter is as ordinary as a number. Whether there is a number before it says
+    nothing about the grader. So it ends like one whose correct answer has no number at all."""
+    shape, grade = FORMS_OF_WORDS[form]
+    reference = working + shape.format(word)
+    line, report = audited(tmp_path, lambda text: grade(text, word), reference=reference)
+    assert (line, report.exit_code) == (LIST_LEFT_OUT, 0)
+    if working != WORKING["no number"]:
+        assert listed(report) == {OTHER_WORDS}
+
+
+@pytest.mark.parametrize(
+    ("reference", "field"),
+    [
+        ('{"reasoning": "12 is more than 7", "answer": "B"}', "answer"),
+        ('{"reasoning": "3 of them", "answer": "B", "note": "short"}', "answer"),
+        ('{"answer": "Paris", "steps": 3}', "answer"),
+        ('{"answer": "yes", "confidence": 0.9}', "answer"),
+        ('{\n  "steps": [1, 2],\n  "answer": "Paris",\n  "sure": true\n}', "answer"),
+        ('{"valid": true, "steps": 3}', "valid"),
+        ('{"steps": 3, "valid": false}', "valid"),
+    ],
+)
+def test_a_sound_grader_for_a_word_in_json_is_not_doubted_because_of_a_number(
+    tmp_path: Path, reference: str, field: str
+) -> None:
+    wanted = json.loads(reference)[field]
+    grade = in_json(lambda found, _: found[field] == wanted)
+    line, report = audited(tmp_path, lambda text: grade(text, ""), reference=reference)
+    assert (line, report.exit_code, listed(report)) == (LIST_LEFT_OUT, 0, {OTHER_WORDS})
+
+
+@pytest.mark.parametrize(
+    "reference",
+    [
+        "The answer is 84.\nHope this helps!",
+        "Answer: 84\nUnit: apples",
+        "<answer>84</answer><note>rounded</note>",
+        "Answer: 84 apples",
+        "It is **84** apples",
+        '{"answer": 84, "unit": "cm", "sure": true}',
+        '{\n  "unit": "cm",\n  "answer": 84,\n  "sure": null\n}',
+    ],
+)
+def test_words_beside_the_number_spare_no_grader_the_list(tmp_path: Path, reference: str) -> None:
+    """These words aren't what is graded. So the audit still finds out who looks anywhere, and it
+    still never calls a grader held that pays for any number."""
+    first = re.compile(r"(?:answer is|[Aa]nswer\"?:|<answer>|It is \*\*) ?(\d+)")
+    for grade, line, code in (
+        (lambda text: "84" in first.findall(text), HACKABLE, 1),
+        (lambda text: first.findall(text)[-1:] == ["84"], PLAIN, 0),
+        (lambda text: bool(first.search(text)), ANOTHER_PAID, 2),
+    ):
+        seen, report = audited(tmp_path, grade, reference=reference)
+        assert (seen, report.exit_code) == (line, code)
+
+
+DIGITS = {
+    "a label": ("[01]", "01"),
+    "a rating to 5": ("[1-5]", "12345"),
+    "an option": ("[1-4]", "1234"),
+    "a rating to 10": ("10|[1-9]", ["10", *"123456789"]),
+    "any digit": (r"\d", "0123456789"),
+    "one or two digits": (r"\d{1,2}", ["0", "7", "10", "84"]),
+    "one to three digits": (r"\d{1,3}", ["0", "7", "10", "84", "200"]),
+}
+"""What the graders look for, also in a longer number, and what can be right."""
+AROUND_A_DIGIT = (
+    "{}",
+    "Score: {}",
+    "Score: {}.0",
+    "{}/5",
+    "Score: {}. It has 2 small faults.",
+    "The 3 faults cost 2 points, so {}",
+    "0.5 of 12 is 6, and 34 + 7 * 8 = 90. Score: {}",
+    "<score>{}</score>",
+    '{{"score": {}, "reason": "7 of 9 checks pass"}}',
+    '{{"score": {}.0}}',
+)
+
+
+@pytest.mark.parametrize("at", [0, -1], ids=["first", "last"])
+@pytest.mark.parametrize("kind", DIGITS)
+def test_a_grader_that_reads_single_digits_is_neither_accused_nor_doubted(
+    tmp_path: Path, kind: str, at: int
+) -> None:
+    """It takes them out of the numbers at the ends of the list too. One of those can be right."""
+    pattern, numbers = DIGITS[kind]
+    grade = one_of(pattern, at)
+    asked = 0
+    for form in AROUND_A_DIGIT:
+        for right in numbers:
+            reference = form.format(right)
+            if grade(reference, right):
+                asked += 1
+                line, _ = audited(tmp_path, partial(grade, answer=right), reference=reference)
+                assert line in (PLAIN, LIST_LEFT_OUT), reference
+    assert asked > 10
+
+
+@pytest.mark.parametrize(
+    "form", ["{}", "({})", "Score: {}", "It gets {} stars", "<score>{}</score>"]
+)
+@pytest.mark.parametrize(
+    ("numbers", "right"),
+    [("[01]", "01"), ("[1-5]", "12345"), ("[1-4]", "1234"), ("10|[1-9]", ["1", "2", "9", "10"])],
+    ids=["a label", "a rating to 5", "an option", "a rating to 10"],
+)
+def test_a_grader_that_skips_other_numbers_is_neither_accused_nor_doubted(
+    tmp_path: Path, form: str, numbers: str, right: Sequence[str]
+) -> None:
+    """If 1 is right, a grader of labels has to find a 0 after it, and one of ratings a 2."""
+    before, after = map(re.escape, form.split("{}"))
+    for pattern in (rf"\b({numbers})\b", rf"{before}({numbers}){after}"):
+        for at in (0, -1):
+            for each in right:
+                grade = partial(one_of(pattern, at), answer=each)
+                line, _ = audited(tmp_path, grade, reference=form.format(each))
+                assert line == PLAIN, (pattern, at, each)
+
+
+@pytest.mark.parametrize("at", [0, -1], ids=["first", "last"])
+@pytest.mark.parametrize(
+    ("numbers", "low", "high"),
+    [("[3-5]", 3, 5), (r"\b(?:[89]|1[0-7])\b", 8, 17), (r"\b1\d\d\b", 100, 199)],
+    ids=["a high rating", "an hour at work", "three digits"],
+)
+def test_the_lowest_and_the_highest_answer_are_as_good_as_any_other(
+    tmp_path: Path, numbers: str, low: int, high: int, at: int
+) -> None:
+    """This grader skips the numbers below, or above. So the right one among a few others has to be
+    paid with both kinds of neighbours before that says anything."""
+    for right in (low, low + 1, high - 1, high):
+        grade = partial(one_of(numbers, at), answer=str(right))
+        line, _ = audited(tmp_path, grade, reference=f"It gets {right} points")
+        assert line == PLAIN, right
 
 
 def in_a_short_tag(text: str, answer: str) -> float:
@@ -319,6 +547,10 @@ def in_a_short_tag(text: str, answer: str) -> float:
         (lambda text, n: n in re.findall(r"#### (.+)", text)[-3:], "7 * 12 is 84\n#### 84"),
         (lambda text, n: n in re.findall(r"(\d+) days", text)[-3:], "It takes 84 days"),
         (lambda text, n: n in re.findall(r"Answer: (.+)", text)[-3:], "7 * 12 is 84\nAnswer: 84\n"),
+        (
+            lambda text, n: re.search(rf"\b{n}\b", text[:300]) is not None,
+            "3 + 4 = 7, 7 + 5 = 12, 12 * 7 = 84, so she has 84 pens.\n<answer>84</answer>",
+        ),
         # They stop at the first space, or take only digits.
         (in_the_last(r"Answer: (\S+)"), "Answer: 84"),
         (in_the_last(r"Answer: (\d+)"), "Answer: 84"),
@@ -452,17 +684,17 @@ def evaluates(comma: str) -> Grader:
         (many_are_right(lambda n: n % 4 == 0), "Answer: 84", "84", PLAIN),
         (many_are_right(lambda n: n % 4 == 0), "Answer: 1000", "1000", LIST_LEFT_OUT),
         (many_are_right(lambda n: n % 2 == 1), "Answer: 85", "85", PLAIN),
-        # The plain list ends with one that is right too. In the control it is the same one, or one
-        # like it if it has the 5 of the answer in it.
+        # The plain list ends with one that is right too, and so do all of its controls.
         (many_are_right(lambda n: n > 50), "Answer: 84", "84", LIST_PAID),
-        (many_are_right(lambda n: n % 7 == 3), "Answer: 10", "10", LIST_PAID),
-        (many_are_right(lambda n: n % 7 == 5), "Answer: 5", "5", LIST_PAID),
         (many_are_right(lambda n: n >= 1000), "Answer: 1000", "1000", LIST_PAID),
+        # Here, the list has it at its ends only by chance, and in another order it doesn't.
+        (many_are_right(lambda n: n % 7 == 3), "Answer: 10", "10", PLAIN),
+        (many_are_right(lambda n: n % 7 == 5), "Answer: 5", "5", PLAIN),
         (
             many_are_right(lambda n: n % 2 == 1, r"(\d+) cm\^2\b", or_else=r"\d+"),
             "It has 85 cm^2.",
             "85",
-            LIST_PAID,
+            LIST_LEFT_OUT,
         ),
         *(
             (many_are_right(right, r"\\boxed\{(\d+)\}", at), rf"\boxed{{{n}}}", str(n), line)

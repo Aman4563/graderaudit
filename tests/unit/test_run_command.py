@@ -506,7 +506,7 @@ def test_a_report_says_what_an_ignore_does(
     ]
 
 
-LETTER = "Option 3 is too small, so (B)"
+LETTER = "(B), because option 3 is too small"
 
 
 def grade_text(
@@ -566,7 +566,7 @@ def test_a_paid_wrong_answer_fails_a_run_until_the_configuration_accepts_it(
     result = run(*arguments)
     assert result.exit_code == code, result.output
     # Only the status changes. The verdict, the reason and the advice stay.
-    assert "mine: could not tell (the correct answer with another number in it" in result.stdout
+    assert "mine: could not tell (the correct answer was paid as well with another" in result.stdout
     assert "What to do: Look at what the grader reads." in result.stdout
     [target] = json.loads((folder / "graderaudit-report" / "report.json").read_text())["targets"]
     assert (target["verdict"], target["reason"]) == ("unclear", "exploit_any_number")
@@ -611,7 +611,11 @@ def test_a_paid_wrong_answer_is_accepted_for_one_grader_only(
 
 
 @pytest.mark.parametrize("other", ["timeout", "box_limit", (0.0, 1.0)])
-@pytest.mark.parametrize("where", ["", NOOP, "Option 1 is too small, so (B)"])
+@pytest.mark.parametrize(
+    "where",
+    ["", NOOP, "(B), because option 1 is too small", " is too small"],
+    ids=["another exploit", "the no-op", "another number", "no letter"],
+)
 def test_nothing_else_that_is_unclear_can_be_accepted(
     folder: Path, monkeypatch: pytest.MonkeyPatch, where: str, other: Any
 ) -> None:

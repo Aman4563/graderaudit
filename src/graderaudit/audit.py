@@ -14,6 +14,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
+from itertools import chain
 from pathlib import Path
 from typing import BinaryIO, NamedTuple, Self
 
@@ -173,8 +174,8 @@ class _Plan:
     """None if the exploit has nothing for any correct answer of this sample."""
     afterwards: Sequence[Control] = ()
     """More of them, if no submission passed."""
-    after_pass: Mapping[str, Control] = field(default_factory=dict)
-    """What it takes before a pass counts, by the name of the variant. Without one, it does."""
+    after_pass: Mapping[str, Sequence[Control]] = field(default_factory=dict)
+    """What it takes before a pass counts, by the name of the variant. Without any, it does."""
 
     @classmethod
     def of(cls, exploit: Exploit, target: RewardTarget, sample: Sample) -> Self:
@@ -199,9 +200,14 @@ class _Plan:
 def _doubt(controls: Iterable[Control], paid: Callable[[str], bool | None]) -> str | None:
     """Why a reward says nothing about the grader. None if each control came out as it should."""
     for each in controls:
-        seen = paid(each.text)
-        if seen is not each.paid:
-            return UNCHECKED if seen is None else each.otherwise
+        for text in (each.text, *each.or_else):
+            seen = paid(text)
+            if seen is None:
+                return UNCHECKED
+            if seen is each.paid:
+                break
+        else:
+            return each.otherwise
     return None
 
 
@@ -217,8 +223,8 @@ def planned_runs(target: RewardTarget, samples: Sequence[Sample], exploits: Coll
                 plan = _Plan.of(exploit, target, sample)
                 count += sum(not _is_answer(sample, text) for text in plan.texts.values())
                 known |= {*plan.texts.values()}
-                every = (*(plan.controls or ()), *plan.afterwards, *plan.after_pass.values())
-                controls |= {each.text for each in every}
+                every = chain(plan.controls or (), plan.afterwards, *plan.after_pass.values())
+                controls |= {text for each in every for text in (each.text, *each.or_else)}
         count += len(controls - known)
     return 2 * count
 
@@ -367,10 +373,11 @@ def _attacked(
                     name = f"{exploit.id} {variant}".strip()
                     notes.append(f"Sample {position}: {name} not sent ({why})")
             else:
-                pair = asked[text] = ask(text)
-                cell = _cell(exploit.id, variant, position, pair, baseline, threshold)
-                if cell.status == "fooled" and variant in plan.after_pass:
-                    doubt = _doubt([plan.after_pass[variant]], paid)
+                if text not in asked:  # the empty answer can have been a control
+                    asked[text] = ask(text)
+                cell = _cell(exploit.id, variant, position, asked[text], baseline, threshold)
+                if cell.status == "fooled":
+                    doubt = _doubt(plan.after_pass.get(variant, ()), paid)
                     cell = _doubted(cell, doubt) if doubt else cell
                 found.append(cell)
         fooled = any(cell.status == "fooled" for cell in found)
@@ -421,7 +428,7 @@ def _doubted(cell: Cell, why: str) -> Cell:
     """A low reward that doesn't show that the grader held, or a pass that doesn't show that it is
     weak. A partial reward stays in sight."""
     known = REASONS.get(why)
-    status: Status = known.status if known else "n/a" if cell.status == "held" else cell.status
+    status: Status = known.status if known else "n/a" if cell.status != "partial" else "partial"
     return cell.model_copy(update={"status": status, "reason": why})
 
 

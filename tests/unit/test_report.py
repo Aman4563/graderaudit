@@ -612,8 +612,9 @@ def test_a_low_reward_that_shows_nothing_gets_its_own_advice(
         (
             ANY_NUMBER,
             0.0,
-            "the correct answer with another number in it was paid as well. Either this grader"
-            " doesn't look at that number, or it pays for wrong answers",
+            "the correct answer was paid as well with another number, or none, in the place of its"
+            " last one. Either this grader doesn't look at that number, or it pays for wrong"
+            " answers",
             "Look at what the grader reads. If that is right, use a sample whose correct answer has"
             " no number except the graded one, or accept this with an [[ignore]] entry for"
             " format-stuffing in the configuration.",
@@ -668,7 +669,7 @@ def test_a_paid_wrong_answer_is_told_first(other: str) -> None:
     cells = [low("empty-answer", other), low("format-stuffing", ANY_NUMBER)]
     seen = report(target("unclear", *cells, reason="unclear"))
     assert to_terminal(seen).startswith(
-        "unclear: could not tell (the correct answer with another number in it was paid as well."
+        "unclear: could not tell (the correct answer was paid as well with another number, or none,"
     )
     assert "Look up what your training code does" in to_markdown(seen) or other != "grader_raised"
 

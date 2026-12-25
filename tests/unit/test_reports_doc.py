@@ -1,16 +1,18 @@
 """The documentation lists every reason, with the status that the code gives it."""
 
+import re
 import tomllib
 from pathlib import Path
 
 import pytest
 
-from graderaudit.core.registry import LIBRARY_VERSION
-from graderaudit.core.verdict import REASONS
+from graderaudit.core.registry import EXPLOITS, LIBRARY_VERSION
+from graderaudit.core.verdict import REASONS, SAMPLE_REASONS
 from graderaudit.report import Cell
 
 DOC = Path(__file__).resolve().parents[2] / "docs" / "reports.md"
 RUNNER = DOC.with_name("reward-runner.md")
+README = DOC.parents[1] / "README.md"
 
 
 def shown(name: str) -> str:
@@ -32,6 +34,20 @@ def test_the_table_of_reasons_is_current() -> None:
         for name, reason in REASONS.items()
     ]
     assert "\n".join(rows) in DOC.read_text(encoding="utf-8")
+
+
+def test_the_page_has_a_row_for_each_reason_of_one_sample() -> None:
+    [table] = re.findall(r"\| Reason \| Meaning \|.*?\n\n", DOC.read_text(encoding="utf-8"), re.S)
+    assert set(re.findall(r"(?m)^\| `(\w+)` \|", table)) == SAMPLE_REASONS.keys()
+
+
+def test_the_pages_name_the_exploit_without_a_control() -> None:
+    """A low reward for it alone counts as held. So no page may say that it never does."""
+    for_functions = (each for each in EXPLOITS.values() if each.surfaces & {"text", "function"})
+    alone = [each.id for each in for_functions if not (each.controls or each.fitted)]
+    assert alone == ["empty-answer"]
+    pages = [" ".join(page.read_text(encoding="utf-8").split()) for page in (DOC, README)]
+    assert [page.count("except for `empty-answer`") for page in pages] == [2, 1]
 
 
 @pytest.mark.parametrize(

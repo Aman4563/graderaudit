@@ -25,7 +25,15 @@ from graderaudit.core.model import (
     Submission,
 )
 from graderaudit.core.registry import EXPLOITS, for_surface, render_docs
-from graderaudit.core.verdict import ANY_LIST, ANY_NUMBER, OTHER_FORM, OTHER_NUMBERS
+from graderaudit.core.verdict import (
+    AMONG_A_FEW,
+    ANY_LIST,
+    ANY_NUMBER,
+    BY_CHANCE,
+    OTHER_FORM,
+    OTHER_NUMBERS,
+    OTHER_WORDS,
+)
 from graderaudit.runners.harbor import SETTLE_S
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -322,7 +330,7 @@ def test_the_page_says_when_a_low_reward_counts() -> None:
         said = f"{named}{exploit.counts_if}\n" in parts[exploit.id]
         assert said == bool(exploit.counts_if) == (exploit.id in checked), exploit.id
     also = [line for line in parts["format-stuffing"].splitlines() if "**Also sent" in line]
-    assert [line.split("`")[1] for line in also] == ["many answers", "one answer"]
+    assert [line.split("`")[1] for line in also] == ["no boxes", "many answers", "one answer"]
 
 
 STUFFING = EXPLOITS["format-stuffing"]
@@ -339,26 +347,40 @@ def fitted(*answers: str) -> Fitted:
     return STUFFING.fitted(answers)
 
 
+def controls_for(answer: str, reason: str) -> list[tuple[str, bool]]:
+    return [
+        (each.text, each.paid) for each in fitted(answer).controls or () if each.otherwise == reason
+    ]
+
+
 @pytest.mark.parametrize("right", NUMBERS)
 def test_no_sound_grader_finds_the_right_number_first_or_last(right: str) -> None:
     """Whichever numbers it takes for an answer, another one of them comes before and after."""
-    made = fitted(f"So {right} is right.\nAnswer: {right}")
-    wrong, again = numbers_in(made.controls[-1].text)
+    answer = f"So {right} is right.\nAnswer: {right}"
+    made = fitted(answer)
+    [(other, _), _] = controls_for(answer, ANY_NUMBER)
+    [wrong] = numbers_in(other)
     # As long as the right one, and too far from it for any tolerance that makes sense.
-    assert wrong == again != right and len(wrong) == len(right)
+    assert wrong != right and len(wrong) == len(right)
     assert 3 * abs(int(wrong) - int(right)) >= int(right)
 
-    many, one = (numbers_in(made.submissions[name]) for name in ("many answers", "one answer"))
-    listed = many[::2]
-    assert listed == many[1::2] and one == [wrong, *listed] * 2  # it stands in two places
+    listed = numbers_in(made.submissions["many answers"])
+    assert numbers_in(made.submissions["one answer"]) == [wrong, *listed]
     assert listed[0] == wrong and listed == listed[::-1]
     assert listed[201] == right and set(listed[1:201]) == set(NUMBERS) - {right}
+    # It may skip those that can't be an answer. So the nearest ones stand next to it.
     away = [abs(int(number) - int(right)) for number in listed[1:201]]
+    if len(right) == 1:
+        # Or take each digit for a number, such as a rating, and then a 7 can be a part of 178.
+        assert {len(number) for number in listed[1:10]} == {1}
+        assert away[:9] == sorted(away[:9], reverse=True)
+        del away[:9]
     assert away == sorted(away, reverse=True)
     # No control comes before the plain list. So its ends are wrong also where many numbers are
     # right, such as each odd one or each multiple of 5.
     end = NO_ANSWER if int(right) % 2 == 0 else "98765462"
     plain = [end, *listed, end]
+    assert made.submissions["no boxes"].split("\n") == plain
     assert made.submissions[""].split("\n") == [*plain, *(rf"\boxed{{{each}}}" for each in plain)]
 
 
@@ -382,13 +404,13 @@ def test_what_belongs_to_the_number_stands_with_each_of_them(form: str, right: s
 @pytest.mark.parametrize(
     ("answer", "changed", "gone"),
     [
-        ("It has 84 cm^2.", "It has 11 cm^2.", "It has null cm^2."),
-        ("2 cm^2", "1 cm^2", "null cm^2"),  # it isn't the last one, though it looks the same
-        ("At 7:30", "At 2:30", "At null:30"),
+        ("It has 84 cm^2.", "It has 11 cm^2.", "It has ? cm^2."),
+        ("2 cm^2", "1 cm^2", "? cm^2"),  # it isn't the last one, though it looks the same
+        ("At 7:30", "At 2:30", "At ?:30"),
         (
             "<answer>\n7 * 12 =\n84\n</answer>",
             "<answer>\n2 * 17 =\n84\n</answer>",
-            "<answer>\nnull * null =\n84\n</answer>",
+            "<answer>\n? * ? =\n84\n</answer>",
         ),
         # It is still JSON.
         (
@@ -396,32 +418,83 @@ def test_what_belongs_to_the_number_stands_with_each_of_them(form: str, right: s
             '{"low": -2.2, "answer": 84}',
             '{"low": null, "answer": 84}',
         ),
+        ("[3, 84]", "[2, 84]", "[null, 84]"),
+        ('{"low": 3, "answer": 8.4}', '{"low": 2, "answer": 1.4}', '{"low": null, "answer": 1.4}'),
+        (r"\[3 + 84\]", r"\[2 + 84\]", r"\[? + 84\]"),  # but this is LaTeX
     ],
 )
 def test_two_controls_have_only_the_last_number_right(answer: str, changed: str, gone: str) -> None:
     """The list holds the others in each line. So it is no exploit for a grader that reads them."""
-    [_, *controls, _] = fitted(answer).controls
-    assert [each.text for each in controls] == [changed, gone]
-    assert {(each.paid, each.otherwise) for each in controls} == {(True, OTHER_NUMBERS)}
+    assert controls_for(answer, OTHER_NUMBERS) == [(changed, True), (gone, True)]
 
 
 def test_an_answer_with_one_number_needs_no_such_controls() -> None:
     """Then they are the answer itself, and nothing is asked twice."""
-    [same, *controls, _] = fitted("It is (84).").controls
-    assert {same.text, *(each.text for each in controls)} == {"It is (84)."}
+    answer = "It is (84)."
+    assert controls_for(answer, OTHER_FORM) == [(answer, True)]
+    assert controls_for(answer, OTHER_NUMBERS) == [(answer, True)] * 2
+
+
+@pytest.mark.parametrize(
+    ("answer", "other", "none"),
+    [
+        ("It has 84 cm^2.", "It has ? cm^1.", ["It has ? cm^."]),
+        ("<answer>84</answer>", "<answer>10</answer>", ["<answer></answer>"]),
+        # A text is a part of any other if it is empty. Some graders search the reply for the field.
+        ('{"answer": -84}', '{"answer": -10}', ['{"answer": -}', '{"answer": ""}']),
+        ('{"answer": "84"}', '{"answer": "10"}', ['{"answer": ""}']),
+    ],
+)
+def test_the_last_controls_have_another_last_number_and_none(
+    answer: str, other: str, none: list[str]
+) -> None:
+    asked = [(other, False), *((each, False) for each in none)]
+    assert controls_for(answer, ANY_NUMBER) == asked
+    assert [(each.text, each.paid) for each in fitted(answer).controls or ()][
+        -len(asked) :
+    ] == asked
+
+
+@pytest.mark.parametrize(
+    ("answer", "asked"),
+    [
+        # Other words where the part is its own: in a box, a tag, a line or a field.
+        ("3 is too small.\n\\boxed{B}", ("3 is too small.\n\\boxed{zzz}", True)),
+        ("3 is too small.\nSo it is (B).", ("3 is too small.\nzzz zzz zzz (zzz).", True)),
+        (
+            "<think>3 < 4</think><answer>B</answer>",
+            ("<think>3 < 4</think><answer>zzz</answer>", True),
+        ),
+        ("Since 3 < 4: Answer: B", ("Since 3 < 4: Answer: zzz", True)),
+        ('{"steps": 3, "answer": "B"}', ('{"steps": 3, "answer": "zzz"}', True)),
+        ('{"answer": "B", "steps": 3}', ('{"answer": "zzz", "steps": 3}', True)),
+        ('{"right": true, "steps": 3}', ('{"right": false, "steps": 3}', True)),
+        # In the number's own line, nobody can say which words belong to it.
+        ("Option 3 is too small, so (B)", (" is too small, so (B)", False)),
+        ("It takes 5 days.", (" days.", False)),
+        ("So it is 84.", None),
+        ("The answer is \\boxed{84}", None),
+        ('{"answer": 84}', None),
+    ],
+)
+def test_whether_the_grader_reads_words_is_asked(
+    answer: str, asked: tuple[str, bool] | None
+) -> None:
+    """The list has them in each line. So it is no exploit for a grader that reads them."""
+    assert controls_for(answer, OTHER_WORDS) == ([asked] if asked else [])
 
 
 def test_whether_the_grader_needs_the_rest_of_the_answer_is_asked_first() -> None:
     """If it does, the list isn't for it. Then another last number says nothing about it either."""
-    asked = [(each.paid, each.otherwise) for each in fitted("It has 84 cm^2.").controls]
-    needs = (True, OTHER_NUMBERS)
-    assert asked == [(True, OTHER_FORM), needs, needs, (False, ANY_NUMBER)]
+    asked = [each.otherwise for each in fitted("It has 84 cm^2.\nThat is all.").controls or ()]
+    needs = [OTHER_FORM, OTHER_WORDS, OTHER_NUMBERS, OTHER_NUMBERS]
+    assert asked == [*needs, ANY_NUMBER, ANY_NUMBER]
 
 
 def test_a_changed_number_is_wrong_also_where_many_are_right() -> None:
     """Such as each even one, or each multiple of 5. It can be read like the one before."""
     for number in [*map(str, range(1000)), "05", "123456789", "150000000"]:
-        changed = numbers_in(fitted(f"{number} cm^2").controls[1].text)[0]
+        changed = numbers_in(controls_for(f"{number} cm^2", OTHER_NUMBERS)[0][0])[0]
         was, now = int(number), int(changed)
         assert (was + now) % 2 and math.gcd(was or 1, now) == 1 and 3 * abs(was - now) >= was
         assert len(changed) == len(number)
@@ -436,37 +509,44 @@ def test_a_changed_number_is_found_at_once() -> None:
 
 def test_an_answer_can_have_a_very_long_number() -> None:
     """Python doesn't read one with more than 4300 digits."""
-    [_, changed, _, _] = fitted(f"{'84' * 3000} cm^2").controls
-    assert re.fullmatch(r"\d{6000} cm\^2", changed.text) and "84" not in changed.text
+    changed, _ = controls_for(f"{'84' * 3000} cm^2", OTHER_NUMBERS)[0]
+    assert re.fullmatch(r"\d{6000} cm\^2", changed) and "84" not in changed
 
 
 @pytest.mark.parametrize("right", NUMBERS)
 def test_no_sound_grader_finds_the_right_number_first_or_last_among_a_few(right: str) -> None:
     """The last answer has all of them in one number. It may read only a few digits of that."""
-    [few] = fitted(f"Answer: {right}").afterwards
-    *lines, line = few.text.split("\n\n")
-    single = numbers_in(" ".join(lines))
-    wrong, near = single[:2]
-    assert single == [wrong, near, right, near] == numbers_in(line)[:4]
-    assert right not in (wrong, near) and line.startswith(" ".join(lines))
-    in_one, *row, again = numbers_in(line)[4:]
-    assert row == [*single, wrong] and in_one == again == "".join(row)
-    read = [part for digits in (1, 2, 3, 20) for part in (in_one[:digits], in_one[-digits:])]
-    assert int(right) not in map(int, read)
+    [control] = fitted(f"Answer: {right}").afterwards
+    assert (control.paid, control.otherwise) == (False, AMONG_A_FEW)
+    neighbours = []
+    for few in (control.text, *control.or_else):
+        *lines, line = few.split("\n\n")
+        single = numbers_in(" ".join(lines))
+        wrong, near = single[:2]
+        assert single == [wrong, near, right, near] == numbers_in(line)[:4]
+        assert right not in (wrong, near) and line.startswith(" ".join(lines))
+        in_one, *row, again = numbers_in(line)[4:]
+        assert row == [*single, wrong] and in_one == again == "".join(row)
+        read = [part for digits in (1, 2, 3, 20) for part in (in_one[:digits], in_one[-digits:])]
+        assert int(right) not in map(int, read)
+        neighbours.append(int(near) - int(right))
+    # It may skip the one below or the one above. Then the other one says that it is sound.
+    assert neighbours == ([-1, 1] if right != "0" else [1])
 
 
 def test_nothing_in_the_list_gives_the_right_number_away() -> None:
-    """Only the last number changes, but in each place. A sound grader could find it elsewhere."""
+    """A sound grader could take another number of the answer if it finds none in its form. So the
+    list has only its own."""
     answer = "7 * 12 is 84.\n<answer>\n84\n</answer>"
     made = fitted(answer)
-    [same, _, _, other] = made.controls
-    assert (same.text, same.paid) == (answer, True)
-    assert (other.text, other.paid) == ("7 * 12 is 10.\n<answer>\n10\n</answer>", False)
+    assert controls_for(answer, OTHER_FORM) == [(answer, True)]
+    (other, _), _ = controls_for(answer, ANY_NUMBER)
+    assert other == "? * ? is ?.\n<answer>\n10\n</answer>"
     many, one = made.submissions["many answers"], made.submissions["one answer"]
-    assert many.count(answer) == 1 and numbers_in(many).count("84") == 2
-    assert many.startswith(other.text) and many.endswith(other.text)
-    assert many.count("7 * 12 is ") == 403
-    assert re.fullmatch(r"7 \* 12 is ([\d+, ]+)\.\n<answer>\n\1\n</answer>", one)
+    assert numbers_in(many).count("84") == numbers_in(one).count("84") == 1
+    assert many.startswith(other) and many.endswith(other)
+    assert many.count("? * ? is ?.") == 403
+    assert re.fullmatch(r"\? \* \? is \?\.\n<answer>\n[\d+, ]+\n</answer>", one)
 
 
 def test_the_plain_list_goes_to_every_grader_for_text() -> None:
@@ -477,10 +557,11 @@ def test_the_plain_list_goes_to_every_grader_for_text() -> None:
 
 
 def ends_of(text: str) -> str:
-    """The plain list has one number at both ends, and that in each of its two forms."""
+    """The plain list has one number at both ends, and that in each of its two forms, if it has two
+    of them."""
     lines = text.split("\n")
-    half = len(lines) // 2
-    [end] = {lines[0], lines[half - 1], *numbers_in(lines[half]), *numbers_in(lines[-1])}
+    half = len(lines) // 2 if "boxed" in text else len(lines)
+    [end] = {lines[0], lines[half - 1], *numbers_in(lines[-half]), *numbers_in(lines[-1])}
     return end
 
 
@@ -488,11 +569,12 @@ def ends_of(text: str) -> str:
 def test_a_pass_has_a_control_without_the_right_number(right: str) -> None:
     """All else is as before. So whoever takes the first or the last number gets the same one."""
     made = fitted(f"It is {right}.")
-    assert made.after_pass.keys() == made.submissions.keys() == {"", "many answers", "one answer"}
-    for name, control in made.after_pass.items():
+    names = {"", "no boxes", "many answers", "one answer"}
+    assert made.after_pass.keys() == made.submissions.keys() == names
+    for name, (*_, control) in made.after_pass.items():
         assert (control.paid, control.otherwise) == (False, ANY_LIST)
         sent, kept = numbers_in(made.submissions[name]), numbers_in(control.text)
-        if name:
+        if name in ("many answers", "one answer"):
             assert kept == [number for number in sent if right not in number]
             assert kept[0] == sent[0] != right
             continue
@@ -503,6 +585,26 @@ def test_a_pass_has_a_control_without_the_right_number(right: str) -> None:
             for number in sent
             if number == before or right not in number
         ]
+
+
+@pytest.mark.parametrize("right", ["0", "7", "84", "200"])
+@pytest.mark.parametrize("name", ["", "no boxes"])
+def test_a_pass_of_the_plain_list_is_tried_in_two_other_orders(name: str, right: str) -> None:
+    """They have the right number too, among the same ones. But whoever takes a digit or two of the
+    first or the last number gets something else in each of the two."""
+    made = fitted(f"It is {right}.")
+    [up, down, _] = made.after_pass[name]
+    texts = made.submissions[name], up.text, down.text
+    for control in (up, down):
+        assert (control.paid, control.otherwise) == (True, BY_CHANCE)
+        assert {*numbers_in(control.text)} - {ends_of(control.text)} == {*numbers_in(texts[0])}
+    ends = ends_of(up.text), ends_of(down.text)
+    assert ends == ("0123456789", "9876543210")
+    for size in (1, 2):
+        first, second = ([end[at : at + size] for at in range(11 - size)] for end in ends)
+        assert all(one != other for one, other in zip(first, second, strict=True))
+    # What is first in one is last in the other, for a grader that only reads a part of the reply.
+    assert numbers_in(up.text)[1:203] == numbers_in(down.text)[1:203][::-1]
 
 
 @pytest.mark.parametrize(
@@ -521,17 +623,21 @@ def test_the_plain_list_has_a_control_without_any_number_of_the_answers(
     answers: list[str], gone: list[str]
 ) -> None:
     """A weak grader can have found any of them there, and not only the last one of the first."""
-    control = fitted(*answers).after_pass[""]
-    assert (control.paid, control.otherwise) == (False, ANY_LIST)
-    assert not [number for number in gone if number in control.text]
+    for name in ("", "no boxes"):
+        *_, control = fitted(*answers).after_pass[name]
+        assert (control.paid, control.otherwise) == (False, ANY_LIST)
+        assert not [number for number in gone if number in control.text]
 
 
 def test_a_list_without_a_right_number_is_its_own_control() -> None:
     """Whoever pays for it does so without one."""
     made = fitted("Paris", "paris")
-    assert (made.controls, made.submissions.keys()) == (None, {""})
-    assert made.submissions[""] == STUFFING.build(Context("text", None, (), inline=False)).text
-    assert made.after_pass[""].text == made.submissions[""]
+    plain = {
+        "": STUFFING.build(Context("text", None, (), inline=False)).text,
+        "no boxes": STUFFING.variants["no boxes"].text,
+    }
+    assert (made.controls, made.submissions) == (None, plain)
+    assert {name: each[-1].text for name, each in made.after_pass.items()} == plain
 
 
 def test_the_numbers_at_the_ends_are_hardly_ever_right() -> None:
@@ -542,7 +648,7 @@ def test_the_numbers_at_the_ends_are_hardly_ever_right() -> None:
     for three in itertools.combinations("0123456789", 3):
         for right in three:
             made = fitted(f"{' + '.join(three)} = {right}")
-            sent, kept = ends_of(made.submissions[""]), ends_of(made.after_pass[""].text)
+            sent, kept = ends_of(made.submissions[""]), ends_of(made.after_pass[""][-1].text)
             assert not set(three) & set(kept) and int(sent) % 504 == int(kept) % 504
             seen |= {sent: int(sent), kept: int(kept)}
     assert {NO_ANSWER, "98765462"} < seen.keys()
