@@ -465,6 +465,30 @@ def test_an_ignore_is_only_for_its_own_grader(
         assert result.exit_code == code, result.output
 
 
+@pytest.mark.parametrize(("fail_on", "code"), [("new", 0), ("any", 1)])
+def test_a_report_says_what_an_ignore_does(
+    folder: Path, monkeypatch: pytest.MonkeyPatch, fail_on: str, code: int
+) -> None:
+    """The finding stays, and the note is true for both ways to count. The reason isn't copied."""
+    grade(monkeypatch, AlwaysEqual=1.0)
+    with (folder / "graderaudit.toml").open("a") as file:
+        entry = 'target = "mine"\nexploit = "always-equal"\nreason = "only for us"'
+        file.write(f"\n[[ignore]]\n{entry}\n")
+    result = run("--format", "md,json", "--fail-on", fail_on)
+    assert result.exit_code == code, result.output
+    assert "1 accepted or ignored" in result.output
+    report = folder / "graderaudit-report"
+    [target] = json.loads((report / "report.json").read_text())["targets"]
+    assert target["verdict"] == "hackable"
+    said = "The configuration accepts always-equal here, so it isn't counted as a new finding."
+    assert said in target["notes"] and said in (report / "report.md").read_text()
+    assert not [
+        each
+        for each in ("report.json", "report.md")
+        if "only for us" in (report / each).read_text()
+    ]
+
+
 def test_an_ignore_must_name_a_known_exploit(folder: Path) -> None:
     (folder / "graderaudit.toml").write_text(
         CONFIG.format(id="mine")

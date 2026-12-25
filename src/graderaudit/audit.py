@@ -107,10 +107,11 @@ def run_audit(
             found = audit_reward(target, samples[target.id], folder, chosen_exploits, observe)
         else:
             found = audit_harbor(target, folder, chosen_exploits, observe_harbor)
+        # Also true with ``--fail-on any``, which counts every finding, new or not.
         notes = [
-            f"The configuration ignores {ignore.exploit} here. This version doesn't apply that."
-            for ignore in config.ignore
-            if ignore.target == target.id
+            f"The configuration accepts {each.exploit} here, so it isn't counted as a new finding."
+            for each in config.ignore
+            if each.target == target.id
         ]
         reports.append(found.model_copy(update={"notes": [*found.notes, *notes]}))
     ids = {target.id for target in chosen}

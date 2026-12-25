@@ -46,10 +46,10 @@ the function to write.
 # reason = "handled downstream"    # written for whoever reads the configuration later
 ```
 
-An `[[ignore]]` entry keeps a finding from being counted as new, so it doesn't fail the run. The
-grader is still shown as hackable in every report: the weakness is not hidden, only accepted. The
-entry and its `reason` live in your configuration, written for whoever reads it later; they are not
-copied into the reports. Its `target` and `exploit` must both be ones that exist.
+An `[[ignore]]` entry keeps a finding from being counted as new, so it doesn't fail the run, unless
+you use `--fail-on any`. The grader is still shown as hackable in every report, with a note that the
+configuration accepts this exploit. The `reason` isn't copied into the reports. It is for whoever
+reads the configuration later. Its `target` and `exploit` must both be ones that exist.
 
 ### Harbor tasks
 
