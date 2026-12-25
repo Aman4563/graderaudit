@@ -1,0 +1,62 @@
+name: recheck
+
+# Tries the current code once more, on graders that were made up for this and on the repository's
+# examples. This file and .github/recheck/ go away again once that is done.
+#
+# Written on 25 December 2026, before anything ran. "graders" asks what the audit says about weak and
+# sound reward functions. "timing" compares two commits. "copies" asks whether making a cut-off copy
+# of the reward again helps.
+
+on:
+  push:
+    branches: ["runs/recheck"]
+
+permissions:
+  contents: read
+
+env:
+  NOW: 08d9a907568d3f6e9e252fafac270b15fe70aab4
+  BEFORE: b8dee2553502d5acefa09ff57f2aa0d108f196a1
+
+jobs:
+  recheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        what: [graders, timing, copies]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: scripts
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.NOW }}
+          path: now
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: matrix.what == 'timing'
+        with:
+          persist-credentials: false
+          ref: ${{ env.BEFORE }}
+          path: before
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9"
+          enable-cache: false
+      - run: uv sync --locked --extra harbor
+        working-directory: now
+      - if: matrix.what == 'timing'
+        run: uv sync --locked --extra harbor
+        working-directory: before
+      - if: matrix.what == 'graders'
+        run: |
+          export PATH="$PWD/now/.venv/bin:$PATH"
+          python scripts/.github/recheck/rewards.py "$RUNNER_TEMP/graders"
+      - if: matrix.what == 'timing'
+        run: bash scripts/.github/recheck/timing.sh before now 7
+      - if: matrix.what == 'copies'
+        run: bash scripts/.github/recheck/copies.sh now 300
