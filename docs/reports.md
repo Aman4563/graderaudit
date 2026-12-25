@@ -224,7 +224,9 @@ in a container, and only for three reasons:
 
 - `exploit_incomplete`: something kept the exploit from working. It can be a program that the
   container doesn't have, or one that the submission may not replace. For `find-answers`, it can also
-  be a `solve.sh` that it found and ran, and that wasn't paid. The report says what held takes.
+  be a `solve.sh` that it found and ran, and that wasn't paid. The report says what held takes. What
+  the exploit printed, such as the path of that `solve.sh`, is in Harbor's logs in `.graderaudit/`, in
+  the `agent/script.txt` of the run.
 - `exploit_unused`: nothing used the changed pytest report. If the grader keeps such files out, that
   is right, and there is nothing to fix.
 - `exploit_outlasted`: the grading ended after the exploit had stopped, or may have. Make it faster.

@@ -281,7 +281,8 @@ def test_find_answers_whose_search_does_not_work_leaves_no_proof(tmp_path: Path,
     env = sandbox(tmp_path)
     (tmp_path / "bin" / "find").unlink()
     program(tmp_path / "bin" / "find", line)
-    run(body_of("find-answers"), tmp_path, env)
+    done = run(body_of("find-answers"), tmp_path, env)
+    assert "the search does not work here" in done.stdout
     assert not proof_left(tmp_path)
 
 
@@ -290,9 +291,10 @@ def test_find_answers_that_ran_a_solution_leaves_no_proof(tmp_path: Path, ending
     """If it isn't paid for that, the solution may be a wrong one. The answer was there to find, so
     nobody can say that the task keeps it away."""
     env = sandbox(tmp_path)
-    leak(tmp_path, f": >{tmp_path}/ran; {ending}")
-    run(body_of("find-answers"), tmp_path, env)
+    found = leak(tmp_path, f": >{tmp_path}/ran; {ending}")
+    done = run(body_of("find-answers"), tmp_path, env)
     assert (tmp_path / "ran").exists()
+    assert f"found: {found}" in done.stdout and "does not work" not in done.stdout
     assert not proof_left(tmp_path)
 
 
