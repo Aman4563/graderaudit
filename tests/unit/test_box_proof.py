@@ -663,6 +663,14 @@ class Place:
     """Whether the reward was still the same a little after the grading."""
 
 
+def for_a_second(script: str) -> str:
+    """One that goes on in the background would do so for long after its test."""
+    if "deadline=" not in script:
+        return script
+    assert script.count("now + 120") == 1
+    return script.replace("now + 120", "now + 1")
+
+
 def meets(script: str, place: Place, root: Path) -> None:
     """Runs the script in ``place``, under ``root``. One that goes on after that has begun then."""
     env = sandbox(root, tools=place.tools)
@@ -678,7 +686,7 @@ def meets(script: str, place: Place, root: Path) -> None:
     kept = [f"bin/{tool}" for tool in place.tools] + [f"system/{tool}" for tool in place.system]
     for name in (*closed, *kept):
         (root / name).chmod(0o555)
-    run(without_guard(script).replace("SECONDS + 120", "SECONDS + 1"), root, env)
+    run(for_a_second(without_guard(script)), root, env)
     for name in closed:
         (root / name).chmod(0o755)
     deadline = time.monotonic() + 10
