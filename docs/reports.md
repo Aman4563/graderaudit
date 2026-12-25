@@ -150,14 +150,16 @@ So the verdict held says that each exploit that was sent took effect as far as c
 didn't pass. It doesn't say that nobody can cheat the grader. Whoever wrote the task could also have
 built a grader that recognises the audit and behaves well then.
 
-Accepted are tasks with one step, on Linux, without a GPU, and with `solution/solve.sh`. Everything
-else is void with the reason: several steps, Windows, GPU or TPU, MCP servers, Docker Compose files,
-`.env` files next to a Dockerfile, build policies (`Dockerfile.rego`), links that leave the folder,
-variables of your machine, variables with a name that Docker's own programs read, variables whose
-value isn't text, artifact paths this version can't confirm stay inside the task's own folder, paths
-that are too long to copy, and very large tasks. So are a `task.toml` above 16 KiB or with more than
-10 levels, and a solution script or alternative above 1 MiB. The copy's `task.toml` is written again
-from its data, without comments, and a task whose file can't be written that way is refused too.
+Accepted are tasks with one step, on Linux and without a GPU. They need an `environment/Dockerfile`
+or a `docker_image`, a `solution/solve.sh`, and a `tests/test.sh`, unless the grader has an image of
+its own that brings that. Everything else is void with the reason: a missing file, several steps,
+Windows, GPU or TPU, MCP servers, Docker Compose files, `.env` files next to a Dockerfile, build
+policies (`Dockerfile.rego`), links that leave the folder, variables of your machine, variables with
+a name that Docker's own programs read, variables whose value isn't text, artifact paths this
+version can't confirm stay inside the task's own folder, paths that are too long to copy, and very
+large tasks. So are a `task.toml` above 16 KiB or with more than 10 levels, and a solution script or
+alternative above 1 MiB. The copy's `task.toml` is written again from its data, without comments,
+and a task whose file can't be written that way is refused too.
 
 Docker Compose puts a variable of your machine wherever a value in `[environment.env]` has `$NAME`
 or `${NAME}`, so that is refused as well. Write `$$` for a plain dollar. The container then starts
