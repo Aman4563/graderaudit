@@ -54,7 +54,9 @@ from graderaudit.output import (
     ReportFolder,
     private_folder,
     refuse_results,
+    write_all,
 )
+from graderaudit.readme import filled, tables
 from graderaudit.render import explain, to_json, to_junit, to_markdown, to_terminal
 from graderaudit.report import AuditReport
 from graderaudit.runners.harbor import RUNS, HarborRun, installed_version, observe_harbor
@@ -627,6 +629,39 @@ def publish(
         _say("Keep what is said here to yourself, unless it is in results/.")
     if done.kept_back:
         raise typer.Exit(2)
+
+
+@app.command("report")
+def show_tables(
+    check: Annotated[
+        bool, typer.Option("--check", help="Compare them with README.md. Status 1 if they differ.")
+    ] = False,
+    write: Annotated[bool, typer.Option("--write", help="Put them into README.md.")] = False,
+) -> None:
+    """Show the tables of graderaudit's own README: published results, and the exploit library.
+
+    A report about your graders is what run writes, not this. The first table is made from
+    results/summary.json alone. In README.md, each has its place between two comments, such as
+    <!-- results --> and <!-- /results -->.
+    """
+    if check and write:
+        raise ConfigError("--check and --write: choose one of them")
+    made = tables(Path(RESULTS) / "summary.json")
+    if not (check or write):
+        typer.echo("\n\n".join(made.values()))
+        return
+    page = Path("README.md")
+    try:
+        there = page.read_bytes().decode()  # read_text would change line endings
+        current = filled(there, made)
+        if write:
+            write_all({page: current})
+    except (OSError, ValueError) as error:
+        raise OutputError(f"{page}: {error}") from error
+    if check and current != there:
+        old = ", ".join(name for name, table in made.items() if table not in there)
+        _say(f"{page}: not up to date: {old}. Run graderaudit report --write")
+        raise typer.Exit(1)
 
 
 @app.command()

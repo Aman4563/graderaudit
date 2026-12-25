@@ -106,6 +106,10 @@ def render_docs() -> str:
         " process, **workspace** is a folder the grader runs pytest in, **log** is code whose"
         " output is parsed for test results, and **box** is a container the agent worked in.",
         "",
+        "`graderaudit run` sends the text and function exploits to reward functions, and the box"
+        " ones to Harbor tasks. Workspace and log ones run in the playground and in this"
+        " repository's tests.",
+        "",
         "In the source lists, *case* means the hack was seen or demonstrated, and *mechanism* means"
         " the weakness it uses is described.",
         "",

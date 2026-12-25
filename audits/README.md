@@ -20,6 +20,7 @@ Everything in this folder was written for these audits.
 uv run graderaudit fetch
 uv run python scripts/audit_targets.py reward-functions --minutes 40
 uv run graderaudit publish
+uv run graderaudit report --write
 ```
 
 Only the very first `publish` needs `--start-ledger`. It starts a private record in
@@ -33,7 +34,8 @@ So after a change of the exploit library, move `.graderaudit/reports` away first
 audited again.
 
 `publish` writes what the public may see to `results/`. [Disclosure](../docs/DISCLOSURE.md) says what
-is left out, and why a group can be missing there.
+is left out, and why a group can be missing there. `report --write` then puts the same numbers into
+the table of the [README](../README.md#results-on-public-graders). A test fails while the two differ.
 
 ## The samples
 
