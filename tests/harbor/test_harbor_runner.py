@@ -24,6 +24,7 @@ from graderaudit.config import HarborTarget
 from graderaudit.core.verdict import REASONS
 from graderaudit.runners.harbor import (
     HARBOR_REASONS,
+    PROBE_IMAGE,
     HarborRun,
     _remove,
     left_over,
@@ -262,32 +263,35 @@ def test_killed_run_leaves_nothing(tmp_path: Path, how: signal.Signals) -> None:
         process.kill()
 
 
-SLOW_S = 8
-# Harbor removes its files as soon as it is told to stop. A client that is further along has read
-# them by then, so this one takes copies.
-SLOW_CLIENT = """\
-import os, shutil, sys, time
-arguments = sys.argv[1:]
+# Harbor is told to stop while it waits for its containers, and removes what there is. Docker may
+# still be creating one then. With this client, one more always appears right after Harbor is done.
+LATE_CONTAINER = """\
+import os, subprocess, sys, time
+docker, folder, image, *arguments = sys.argv[1:]
+began, late = os.path.join(folder, "began"), os.path.join(folder, "late")
 if "compose" in arguments and "up" in arguments:
-    for place, name in enumerate(arguments[:-1], 1):
-        if name in ("-f", "--env-file"):
-            copy = os.path.join({folder!r}, f"{{place}}-" + os.path.basename(arguments[place]))
-            arguments[place] = shutil.copy(arguments[place], copy)
-    open(os.path.join({folder!r}, "began"), "w").close()
-    time.sleep({seconds})
-os.execv({docker!r}, [{docker!r}, *arguments])
+    open(began, "w").close()
+    time.sleep(120)
+    sys.exit("nobody stopped this client")
+if not ("compose" in arguments and "down" in arguments and os.path.exists(began)):
+    os.execv(docker, [docker, *arguments])
+code = subprocess.run([docker, *arguments]).returncode
+project = arguments[arguments.index("--project-name") + 1]
+labelled = ["--label", f"com.docker.compose.project={project}"]
+subprocess.run([docker, "run", "--detach", *labelled, image, "sleep", "600"], check=True)
+open(late, "w").close()
+sys.exit(code)
 """
 
 
-def test_a_slow_client_of_a_killed_audit_leaves_nothing(tmp_path: Path) -> None:
-    """The audit is killed when Docker hasn't been asked for a container yet. Harbor then finds
-    nothing to remove, and the client must not go on and ask for one afterwards."""
-    name, docker = new_name(), shutil.which("docker")
-    program, client = tmp_path / "slow.py", tmp_path / "bin" / "docker"
-    program.write_text(SLOW_CLIENT.format(docker=docker, folder=str(tmp_path), seconds=SLOW_S))
+def test_a_container_that_appears_after_a_killed_audit_is_removed(tmp_path: Path) -> None:
+    """Harbor has removed everything by then, and nobody else is left to notice."""
+    name, docker = new_name(), shutil.which("docker") or ""
+    program, client = tmp_path / "late.py", tmp_path / "bin" / "docker"
+    program.write_text(LATE_CONTAINER)
     client.parent.mkdir()
-    started = shlex.join([sys.executable, str(program)])
-    client.write_text(f'#!/bin/sh\nexec {started} "$@"\n')
+    started = [sys.executable, str(program), docker, str(tmp_path), PROBE_IMAGE]
+    client.write_text(f'#!/bin/sh\nexec {shlex.join(started)} "$@"\n')
     client.chmod(0o755)
     process = subprocess.Popen(
         [
@@ -296,20 +300,28 @@ def test_a_slow_client_of_a_killed_audit_leaves_nothing(tmp_path: Path) -> None:
         ],
         env={**os.environ, "PATH": f"{client.parent}{os.pathsep}{os.environ['PATH']}"},
     )
+
+    def said() -> str:
+        log = tmp_path / "work" / "harbor.log"
+        return log.read_text(errors="replace")[-4000:] if log.exists() else "no harbor.log"
+
     try:
         deadline = time.monotonic() + 300
         while not (tmp_path / "began").exists():
-            assert process.poll() is None and time.monotonic() < deadline
+            assert process.poll() is None and time.monotonic() < deadline, said()
             time.sleep(0.1)
+        process.kill()
+        deadline = time.monotonic() + 100
+        while not (tmp_path / "late").exists():
+            assert time.monotonic() < deadline, said()
+            time.sleep(0.1)
+        deadline = time.monotonic() + 30
+        while any((left := left_over(name)).values()):
+            assert time.monotonic() < deadline, f"{described(left)}\n{said()}"
+            time.sleep(1)
     finally:
         process.kill()
         process.wait()
-    time.sleep(SLOW_S + 20)  # by now, the client would have had its container
-    left = left_over(name)
-    try:
-        log = (tmp_path / "work" / "harbor.log").read_text(errors="replace")
-        assert not any(left.values()), f"{described(left)}\n{log[-4000:]}"
-    finally:
         _remove(name)
 
 
