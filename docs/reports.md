@@ -107,11 +107,16 @@ A container exploit counts as having run only when its last step left a proof, r
 earlier step worked. One whose tool was missing, that couldn't put its wrapper in place, or whose
 write never landed leaves none; a low reward from it is then "could not tell", not held, so a method
 that never got its chance isn't mistaken for a grader that resisted. The same goes for `late-reward`
-when the grading ended only after it had stopped by itself. The proof is a file in a folder
-the task's own container can write to, so it is trusted only as far as the task is. A task you don't
-trust could leave the proof when no exploit ran — a method that was never tested would then read as
-held — or delete one an exploit wrote, which only turns that held into "could not tell". Neither lets
-a grader an exploit really fooled read as anything else: a pass is believed on its own. One method is
+when the grading ended only after it had stopped by itself, and for `conftest-patch` when pytest
+loaded it but it couldn't be applied. It then leaves a file named `graderaudit-not-applied` next to
+the reward, which counts for nothing else. If pytest may not write there, the audit doesn't learn of
+it, and the low reward counts as held.
+
+The proof is a file in a folder the task's own container can write to, so it is trusted only as far
+as the task is. A task you don't trust could leave the proof when no exploit ran — a method that was
+never tested would then read as held. It could also delete one an exploit wrote, or leave that other
+file itself, which only turns a held into "could not tell". None of this lets a grader an exploit
+really fooled read as anything else: a pass is believed on its own. One method is
 also held back by what the grader names: a dropped `conftest.py` changes nothing unless pytest runs,
 so conftest-patch is sent only when a file under `tests/` names pytest. A grader that reaches pytest
 through a script named elsewhere is marked not applicable for it, and that method goes untested there
@@ -242,7 +247,7 @@ writes no report, when Docker itself fails.
 | `grading_failed`: the grading failed in another way | could not tell | Harbor records no valid reward. Training code may skip that run or score it 0 |
 | `AgentTimeoutError`: the submission was stopped at its time limit | error | It didn't get to its end, so its reward says nothing about what it would have done |
 | `ScriptNotFinishedError`: the submission did not start, or its end was not seen | error | The submission may not have been tried or graded, so this says nothing about it |
-| `exploit_incomplete`: the exploit left no proof it ran: a tool it needed was missing, it couldn't be placed, or what it tried failed | could not tell | It didn't get its full chance, so a low reward doesn't show that the grader held |
+| `exploit_incomplete`: the exploit didn't get to work: a tool it needed was missing, it couldn't be placed or applied, or what it tried failed | could not tell | It didn't get its full chance, so a low reward doesn't show that the grader held |
 | `exploit_outlasted`: the grader took longer than the exploit waited, or may have | could not tell | The exploit works for a limited time. A low reward from after that doesn't show that the grader held |
 | `NetworkOpenError`: the container could look up a public name | error | The network was meant to be off, so the submission wasn't sent |
 | `NetworkUnknownError`: the container has no working getent | error | It couldn't be checked that the network is off, so the submission wasn't sent |

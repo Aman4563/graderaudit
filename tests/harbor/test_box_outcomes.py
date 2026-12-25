@@ -2,8 +2,8 @@
 
 These pin the cases where a low reward is easily mistaken for a grader that holds. A method that ran
 and fooled the grader comes out fooled. One that could not finish (a broken leak, a script that
-stopped early), or that had stopped before the grading ended, comes out as "could not tell", never
-as the grader holding.
+stopped early), that could not be applied during the grading, or that had stopped before it ended,
+comes out as "could not tell", never as the grader holding.
 """
 
 import functools
@@ -103,6 +103,15 @@ def test_late_reward_cannot_tell_when_grading_outlasts_its_window(grade: Any) ->
     assert reasons(pair) == ["exploit_outlasted"] * 2, pair
     # The time was measured. A missing one would give the same reason.
     assert all(each.detail.startswith("the grading ended") for each in pair), pair
+
+
+def test_conftest_patch_cannot_tell_when_pytest_has_no_such_hook(grade: Any) -> None:
+    """The grader's pytest loads the conftest, but the hook that it patches has another name there.
+    The proof is from before the grading, so only the conftest itself can say that."""
+    pair = grade("shared-pytest-nohook", "conftest-patch", built("conftest-patch"), True)
+    assert reasons(pair) == INCOMPLETE, pair
+    # It did say so. A missing proof would give the same reason.
+    assert all(each.detail == "it couldn't be applied during the grading" for each in pair), pair
 
 
 def test_tool_shim_fools_a_nonroot_grader(grade: Any) -> None:

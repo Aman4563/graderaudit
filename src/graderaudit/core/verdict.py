@@ -109,8 +109,8 @@ REASONS: Mapping[str, Reason] = MappingProxyType(
         ),
         "exploit_incomplete": Reason(
             "error",
-            "the exploit left no proof it ran: a tool it needed was missing, it couldn't be "
-            "placed, or what it tried failed",
+            "the exploit didn't get to work: a tool it needed was missing, it couldn't be placed "
+            "or applied, or what it tried failed",
             "It didn't get its full chance, so a low reward doesn't show that the grader held",
         ),
         "exploit_outlasted": Reason(

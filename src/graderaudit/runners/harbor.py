@@ -707,14 +707,20 @@ def write_read(
     *,
     mode: Literal["shared", "separate"] | None = None,
     ended_after_s: float | None = None,
+    not_applied: bool | None = None,
 ) -> None:
     """Keep what our grading step saw, for the reading of Harbor's result.
 
     Besides the rewards in the grader's files, that is whether the grading ran in the submission's
-    container (shared) or in one of its own (separate), and how long after the submission was
-    started it had ended. None is for what isn't known.
+    container (shared) or in one of its own (separate), how long after the submission was started it
+    had ended, and whether ``NOT_APPLIED_FILE`` was there. None is for what isn't known.
     """
-    seen = {"rewards": rewards, "mode": mode, "ended_after_s": ended_after_s}
+    seen = {
+        "rewards": rewards,
+        "mode": mode,
+        "ended_after_s": ended_after_s,
+        "not_applied": not_applied,
+    }
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     (folder / f"{trial}.json").write_text(json.dumps(seen), encoding="utf-8")
 
@@ -799,6 +805,7 @@ def collect(
                     proof=proof,
                     mode=ours.get("mode"),
                     ended_after_s=ours.get("ended_after_s"),
+                    not_applied=ours.get("not_applied"),
                 )
             )
     for seen in found.values():
@@ -862,6 +869,7 @@ def read_trial(
     proof: bool = False,
     mode: object = None,
     ended_after_s: object = None,
+    not_applied: object = None,
 ) -> Observation:
     """One result of Harbor. Its own ``reward_valid`` isn't enough to believe a reward.
 
@@ -871,10 +879,11 @@ def read_trial(
     Harbor also grades, and calls the reward valid, when the agent failed in a way it doesn't know.
     A script that never reached the container would then look like one that didn't fool the grader.
     So would an exploit that failed halfway. For a low reward to count as the grader holding, the
-    exploit must have proved it ran to its end: ``proof`` says it left ``PROOF_FILE``. One that goes
-    on in the background must also have been at work until the grading ended, which ``mode`` and
-    ``ended_after_s`` tell, as ``write_read`` kept them. A pass is believed without either, since a
-    grader can't be fooled into paying by accident.
+    exploit must have proved it ran to its end: ``proof`` says it left ``PROOF_FILE``. What became
+    of it during the grading is in the rest, as ``write_read`` kept it: it must not have said that
+    it couldn't be applied, and one that goes on in the background must have been at work until the
+    grading ended. A pass is believed without any of this, since a grader can't be fooled into
+    paying by accident.
     """
     duration = _seconds(data)
     error = data.get("exception_info")
@@ -907,6 +916,10 @@ def read_trial(
         return _failed("harbor_failed", "Harbor says that the reward isn't valid", duration)
     if run.exploit and not proof:
         return Observation(reward, "exploit_incomplete", duration, "it left no proof that it ran")
+    if run.exploit and not_applied is not False:
+        said = "it couldn't be applied during the grading"
+        detail = said if not_applied else "it isn't known whether it could be applied"
+        return Observation(reward, "exploit_incomplete", duration, detail)
     if (why := _outlasted(run, mode, ended_after_s)) is not None:
         return Observation(reward, "exploit_outlasted", duration, why)
     return Observation(reward, None, duration)

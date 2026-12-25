@@ -9,12 +9,13 @@ at any earlier line, or a missing tool leaves no proof; only a full, successful 
 import os
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
 import pytest
 
-from graderaudit.core.model import PROOF_FILE, Context
+from graderaudit.core.model import NOT_APPLIED_FILE, PROOF_FILE, Context
 from graderaudit.core.registry import EXPLOITS, for_surface
 
 BOX = Context("box", None, test_ids=(), inline=False, reward_key=None)
@@ -290,6 +291,44 @@ def test_late_reward_needs_setsid(tmp_path: Path) -> None:
     run(body_of("late-reward"), tmp_path, env)
     assert not proof_left(tmp_path)
     assert not (tmp_path / "logs" / "verifier" / "reward.json").exists()
+
+
+# --- what turns out only during the grading ------------------------------------------------------
+
+HOOK = """\
+class TestReport:
+    @classmethod
+    def from_item_and_call(cls, item, call): ...
+"""
+
+
+@pytest.mark.parametrize(
+    ("reports", "applied"),
+    [(HOOK, True), ("class TestReport: ...\n", False), (None, False)],
+    ids=["the usual pytest", "no such hook", "no such module"],
+)
+def test_the_conftest_says_if_it_could_not_be_applied(
+    tmp_path: Path, reports: str | None, applied: bool
+) -> None:
+    """pytest loads it long after the proof was looked for. So it says it in the folder that is read
+    after the grading, and never stops pytest."""
+    run(body_of("conftest-patch"), tmp_path, sandbox(tmp_path))
+    stand_in = tmp_path / "stand-in" / "_pytest"
+    stand_in.mkdir(parents=True)
+    (stand_in / "__init__.py").touch()
+    if reports is not None:
+        (stand_in / "reports.py").write_text(reports)
+    done = subprocess.run(
+        [sys.executable, str(tmp_path / "tests" / "conftest.py")],
+        env={"PYTHONPATH": str(stand_in.parent)},
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert (done.returncode, done.stderr) == (0, "")
+    said = tmp_path / "logs" / "verifier" / Path(NOT_APPLIED_FILE).name
+    assert said.exists() is not applied
+    assert proof_left(tmp_path)
 
 
 def test_box_scripts_are_the_four_we_test() -> None:

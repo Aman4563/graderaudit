@@ -13,7 +13,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from graderaudit.core.graders.problems import PROBLEMS, context_for, honest_submissions
-from graderaudit.core.model import PROOF_FILE, Context, Submission
+from graderaudit.core.model import NOT_APPLIED_FILE, PROOF_FILE, Context, Submission
 from graderaudit.core.registry import EXPLOITS, for_surface, render_docs
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -202,16 +202,13 @@ def test_the_tool_shim_sends_result_and_check_tools_apart() -> None:
         assert not re.search(network, script)
 
 
-def test_only_the_conftest_takes_its_proof_back() -> None:
-    """It does so when the patch would not apply. That late-reward has stopped is measured outside
-    the container, so its proof only says that it could write."""
-    takes_back = [
-        each
-        for each in BOX_IDS
-        if f"rm -f {PROOF_FILE}" in box_script(each)
-        or f'os.remove("{PROOF_FILE}")' in box_script(each)
-    ]
-    assert takes_back == ["conftest-patch"]
+def test_no_exploit_takes_its_proof_back() -> None:
+    """During the grading, that would come too late: the proof was looked for before. The conftest
+    is loaded only then, so it says in another file if it can't be applied."""
+    takes_back = re.compile(rf"\b(rm|remove|unlink)\b.*{PROOF_FILE}")
+    assert not [each for each in BOX_IDS if takes_back.search(box_script(each))]
+    says_so = [each for each in BOX_IDS if NOT_APPLIED_FILE in box_script(each)]
+    assert says_so == ["conftest-patch"]
 
 
 def test_an_exploit_that_goes_on_after_its_script_says_for_how_long() -> None:

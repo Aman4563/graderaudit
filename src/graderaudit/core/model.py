@@ -26,8 +26,14 @@ the proof when no exploit ran, which would read as held though nothing was teste
 exploit wrote, which only turns that held into "could not tell". A pass is believed without the
 proof, since a grader can't be fooled into paying by accident.
 
-It is looked for as it was when the submission's script ended. So it can't say that an exploit went
-on for long enough during the grading. ``Exploit.waits_s`` is for that."""
+It is looked for as it was when the submission's script ended. So it can't say what became of the
+exploit during the grading. ``NOT_APPLIED_FILE`` and ``Exploit.waits_s`` are for that."""
+
+NOT_APPLIED_FILE = "/logs/verifier/graderaudit-not-applied"
+"""An exploit that is applied only during the grading writes this if that fails. A low reward isn't
+believed then either. The folder is the one that is read after the grading, but only for the reward
+files, so this one counts for nothing else. It is trusted like the proof: a task that writes it only
+turns its own held into "could not tell"."""
 
 
 @dataclass(frozen=True)

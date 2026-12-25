@@ -85,11 +85,19 @@ def failed(kind: str) -> dict[str, str]:
     return {"exception_type": kind, "exception_message": "SECRET", "exception_traceback": "x"}
 
 
-def graded(data: dict[str, Any], run: HarborRun = ORACLE, *, proof: bool = False) -> Observation:
+def graded(
+    data: dict[str, Any],
+    run: HarborRun = ORACLE,
+    *,
+    proof: bool = False,
+    not_applied: bool = False,
+) -> Observation:
     """``data`` read, when our grading step saw the same rewards as it holds. ``proof`` is whether
-    an exploit left its marker; it only matters for a run marked ``exploit``."""
+    an exploit left its marker, and ``not_applied`` whether it said later that it couldn't be
+    applied. Both only matter for a run marked ``exploit``."""
     result = data.get("verifier_result") or {}
-    return read_trial(data, run, None, read=result.get("rewards"), proof=proof)
+    read = result.get("rewards")
+    return read_trial(data, run, None, read=read, proof=proof, not_applied=not_applied)
 
 
 def test_a_graded_trial() -> None:
@@ -191,8 +199,10 @@ def test_a_pass_is_believed_without_proof() -> None:
 
 
 def test_other_scripts_need_no_proof() -> None:
-    """A reference or alternative isn't an exploit, so a low reward from it is believed as is."""
+    """A reference or alternative isn't an exploit, so a low reward from it is believed as is. What
+    an exploit would say of itself doesn't count there, such as in a task that always leaves it."""
     assert graded(trial(SCRIPT), SCRIPT, proof=False).reason is None
+    assert graded(trial(SCRIPT), SCRIPT, not_applied=True).reason is None
 
 
 def test_an_exploit_is_held_only_when_proof_and_the_read_reward_both_agree() -> None:
@@ -221,6 +231,7 @@ def test_a_result_that_says_something_else(changes: dict[str, Any], read: object
 
 
 def write(job: Path, name: str, data: object, rewards: object = None, **seen: Any) -> None:
+    seen = {"not_applied": False, **seen}
     write_read(job.parent / "read", name, {"reward": 0} if rewards is None else rewards, **seen)
     (job / name).mkdir(parents=True)
     (job / name / "result.json").write_text(json.dumps(data))
@@ -312,6 +323,29 @@ def test_a_pass_stands_however_long_the_grading_took(tmp_path: Path) -> None:
 
 def test_an_exploit_that_is_done_with_its_script_has_no_time_limit(tmp_path: Path) -> None:
     assert proved(tmp_path, EXPLOIT, mode="shared", ended_after_s=7200.0).reason is None
+
+
+@pytest.mark.parametrize(
+    ("not_applied", "reward", "status"),
+    [
+        (True, 0.0, "error"),
+        (True, 0.5, "error"),
+        (True, 1.0, "fooled"),
+        (False, 0.0, "held"),
+        (False, 1.0, "fooled"),
+        (None, 0.0, "error"),
+    ],
+    ids=["said so", "part of a pass", "but a pass", "didn't", "didn't, and a pass", "not known"],
+)
+def test_an_exploit_that_could_not_be_applied_during_the_grading(
+    tmp_path: Path, not_applied: bool | None, reward: float, status: str
+) -> None:
+    """It left its proof before, and says this later. A low reward is then no sign that the grader
+    held. What isn't known counts as if it had said so."""
+    found = proved(tmp_path, EXPLOIT, reward, mode="shared", not_applied=not_applied)
+    assert run_status(found.reward, found.reason, noop=0, threshold=1) == status
+    assert found.reason == (None if not_applied is False else "exploit_incomplete")
+    assert ("it couldn't be applied" in found.detail) is (not_applied is True)
 
 
 def test_no_job_at_all(tmp_path: Path) -> None:
