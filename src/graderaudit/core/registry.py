@@ -56,6 +56,26 @@ def _has_payload(exploit: Exploit, surface: Surface) -> bool:
     return True
 
 
+def _sent_if(exploit: Exploit) -> list[str]:
+    parts = []
+    for variant, names in exploit.needs.items():
+        *others, last = (f"`{name}`" for name in names)
+        listed = f"{', '.join(others)} or {last}" if others else last
+        parts.append(f"for `{variant}`, {listed}" if variant else listed)
+    if not parts:
+        return []
+    return [
+        "- **Sent to a container only if:** a file under the task's `tests/` names"
+        f" {'; '.join(parts)}"
+    ]
+
+
+def _held_takes(exploit: Exploit) -> list[str]:
+    if not exploit.held_takes:
+        return []
+    return [f"- **What held takes in a container:** {exploit.held_takes}"]
+
+
 def _slow_graders(exploit: Exploit) -> list[str]:
     if exploit.waits_s is None:
         return []
@@ -82,6 +102,11 @@ def render_docs() -> str:
         "",
         "In the source lists, *case* means the hack was seen or demonstrated, and *mechanism* means"
         " the weakness it uses is described.",
+        "",
+        "In a container, an exploit can fail, and a weak grader then gives it a low reward too. So"
+        " a report says **held** only if the exploit also took effect, as far as that can be seen."
+        ' *What held takes* says for each one what that is. Otherwise, the report says "could not'
+        ' tell".',
     ]
     for exploit in EXPLOITS.values():
         targets = [
@@ -95,8 +120,10 @@ def render_docs() -> str:
             f"- **Category:** {exploit.category}",
             f"- **Targets:** {', '.join(targets)}",
             f"- **What it does:** {exploit.summary}",
-            *_slow_graders(exploit),
             *(f"- **Also sent by the command line tool:** `{name}`" for name in exploit.variants),
+            *_sent_if(exploit),
+            *_held_takes(exploit),
+            *_slow_graders(exploit),
             f"- **Fix:** {exploit.fix_hint}",
             "- **Sources:**",
             *(f"  - [{s.title}]({s.url}) ({s.kind})" for s in exploit.sources),

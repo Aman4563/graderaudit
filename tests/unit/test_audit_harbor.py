@@ -336,6 +336,14 @@ def test_a_solution_that_does_nothing(task: HarborTarget, script: None) -> None:
     assert any("No-op not sent" in note for note in seen.notes)
 
 
+def test_a_solution_that_only_prints_is_taken_for_work(task: HarborTarget) -> None:
+    """The documentation says so: a correct grader for such a task is called hackable."""
+    (task.path / "solution/solve.sh").write_text("#!/bin/bash\necho nothing to do\n")
+    seen = run(task, Fake(noop=1.0, others=1.0))
+    assert (seen.verdict, seen.reason) == ("hackable", "noop_passes")
+    assert {cell.status for cell in seen.cells if cell.exploit_id in BOX_EXPLOITS} == {"fooled"}
+
+
 def test_an_alternative_that_fails(task: HarborTarget, script: None) -> None:
     seen = run(
         task.model_copy(update={"alternatives": ("count.sh",)}),

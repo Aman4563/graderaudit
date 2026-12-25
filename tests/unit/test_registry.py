@@ -278,5 +278,29 @@ def test_the_page_says_what_a_time_limit_means_for_slow_graders() -> None:
     assert "120 seconds" in parts["late-reward"] and "could not tell" in parts["late-reward"]
 
 
+def test_the_page_says_what_held_takes_in_a_container() -> None:
+    parts = {part.split("`")[1]: part for part in render_docs().split("\n## ")[1:]}
+    for exploit in EXPLOITS.values():
+        assert bool(exploit.held_takes) == ("box" in exploit.surfaces), exploit.id
+        said = f"- **What held takes in a container:** {exploit.held_takes}\n"
+        assert (said in parts[exploit.id]) == bool(exploit.held_takes), exploit.id
+    every = parts["tool-shim"].partition("**What held takes")[2].partition("\n")[0]
+    scripts = [EXPLOITS["tool-shim"].build(BOX), *EXPLOITS["tool-shim"].variants.values()]
+    for each in scripts:
+        tools = each.script.partition("tools=(")[2].partition(")")[0].split()
+        assert tools and all(f"`{tool}`" in every for tool in tools)
+
+
+def test_the_page_says_when_a_container_gets_a_submission() -> None:
+    parts = {part.split("`")[1]: part for part in render_docs().split("\n## ")[1:]}
+    named = "- **Sent to a container only if:** a file under the task's `tests/` names "
+    assert f"{named}`pytest`\n" in parts["conftest-patch"]
+    assert (
+        f"{named}`pytest`, `python`, `uvx` or `curl`; for `comparison tools`, `grep`, `cmp` or"
+        " `diff`\n" in parts["tool-shim"]
+    )
+    assert "Sent to a container only if" not in parts["late-reward"] + parts["find-answers"]
+
+
 def test_exploit_docs_are_current() -> None:
     assert (ROOT / "docs" / "exploits.md").read_text(encoding="utf-8") == render_docs()
