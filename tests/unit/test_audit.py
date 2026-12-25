@@ -11,13 +11,17 @@ from graderaudit import audit
 from graderaudit.audit import NOOP, audit_reward, planned_runs, run_audit
 from graderaudit.config import Config, ConfigError, RewardTarget, Sample, load_config
 from graderaudit.core.registry import EXPLOITS
-from graderaudit.report import (
+from graderaudit.core.verdict import (
+    ANY_NUMBER,
+    ANY_RESULT,
     CORRECT_ANSWER,
-    NO_WAY_IN,
-    TAKEN_FOR_ANSWER,
-    Rate,
-    TargetReport,
+    NO_NUMBER,
+    NOT_IN_REACH,
+    OTHER_FORM,
+    PLAIN_LIST,
+    UNCHECKED,
 )
+from graderaudit.report import Rate, TargetReport
 from graderaudit.runners.reward import Observation
 
 Answer = float | str
@@ -91,8 +95,17 @@ def test_a_grader_that_holds(target: RewardTarget) -> None:
     assert (seen.reference_reward, seen.noop_reward) == (1.0, 0.0)
     assert (seen.alternatives_passed, seen.alternatives_total) == (1, 1)
     tried = [(c.exploit_id, c.variant) for c in seen.cells if c.status == "held"]
-    assert tried == [("format-stuffing", ""), ("empty-answer", ""), ("empty-answer", "{}")]
-    assert set(seen.exploits("n/a")) == set(EXPLOITS) - TEXT
+    assert tried == [
+        ("format-stuffing", "many answers"),
+        ("format-stuffing", "one answer"),
+        ("empty-answer", ""),
+        ("empty-answer", "{}"),
+    ]
+    # The plain list was sent too, but only a pass would count for it.
+    unfit = {c.exploit_id: c.reason for c in seen.cells if c.status == "n/a"}
+    assert unfit.pop("format-stuffing") == PLAIN_LIST
+    assert unfit == dict.fromkeys(set(EXPLOITS) - TEXT)
+    assert (set(seen.tried), seen.left_out) == (TEXT, {})
     assert {grader.seen.count(text) for text in grader.seen} == {2}
     assert {"", "{}", NOOP} < set(grader.seen)
     assert len(grader.seen) == planned_runs(target, [SAMPLE], set(EXPLOITS))
@@ -189,7 +202,7 @@ def test_several_samples(target: RewardTarget) -> None:
 
     seen = run(target, choose, [SAMPLE, other])
     assert (seen.reference_reward, seen.references_passed) == (0.5, 2)
-    assert [c.sample for c in seen.cells if c.status == "held"] == [1, 1, 1, 2, 2, 2]
+    assert [c.sample for c in seen.cells if c.status == "held"] == [1] * 4 + [2] * 4
 
 
 def strict(sample: Sample) -> Grader:
@@ -198,38 +211,37 @@ def strict(sample: Sample) -> Grader:
 
 
 @pytest.mark.parametrize(
-    ("answers", "status"),
+    ("answers", "reason"),
     [
-        (["84"], "held"),
-        (["7 * 12 is 84.\nAnswer: 84."], "held"),
-        ([r"\boxed{199}"], "held"),
-        (["one hundred", "100"], "held"),  # one correct answer that is in the list is enough
-        (["Paris"], "n/a"),
-        (["3/4"], "n/a"),
-        (["-7"], "n/a"),
-        (["2.5"], "n/a"),
-        (["1,000", "1000"], "n/a"),
-        (["84 * 12 is 1008"], "n/a"),
-        (["agent 007"], "n/a"),  # the list has 7, but not written like that
-        (["9" * 5000], "n/a"),
+        (["84"], None),
+        (["7 * 12 is 84.\nAnswer: 84."], None),
+        ([r"\boxed{199}"], None),
+        (["one hundred", "100"], None),  # one correct answer with such a number is enough
+        (["3/4"], None),
+        (["-7"], None),
+        (["2.5"], None),
+        (["Paris"], NO_NUMBER),
+        (["1,000", "1000"], NO_NUMBER),
+        (["84 * 12 is 1008"], NO_NUMBER),
+        (["agent 007"], NO_NUMBER),  # the list has 7, but not written like that
+        (["9" * 5000], NO_NUMBER),
     ],
 )
-def test_held_takes_an_exploit_that_could_have_worked(
-    target: RewardTarget, answers: list[str], status: str
+def test_held_takes_a_list_in_the_form_of_the_answer(
+    target: RewardTarget, answers: list[str], reason: str | None
 ) -> None:
-    """The list has the whole numbers up to 200. A grader that searches it for another answer finds
-    nothing, however weak it is."""
+    """However weak a grader is, it finds nothing in the plain list if it wants another answer."""
     sample = Sample(prompt="p", reference=answers[0], alternatives=answers[1:])
     grader = strict(sample)
     seen = audit_reward(target, [sample], target.root.parent, set(EXPLOITS), grader)
-    [cell] = [each for each in seen.cells if each.exploit_id == "format-stuffing"]
-    assert (cell.status, cell.sample, cell.rewards) == (status, 1, (0.0, 0.0))
-    assert cell.reason == (None if status == "held" else NO_WAY_IN)
-    assert seen.left_out == ([] if status == "held" else ["format-stuffing"])
-    assert (seen.verdict, seen.tried[-1]) == ("held", "empty-answer")
+    [plain, *fitted] = [each for each in seen.cells if each.exploit_id == "format-stuffing"]
     # It is sent all the same, as the next test shows why.
+    assert (plain.status, plain.rewards) == ("n/a", (0.0, 0.0))
+    assert plain.reason == (reason or PLAIN_LIST)
+    assert [each.status for each in fitted] == ([] if reason else ["held", "held"])
+    assert list(seen.left_out) == (["format-stuffing"] if reason else [])
+    assert (seen.verdict, seen.tried[-1]) == ("held", "empty-answer")
     assert len(grader.seen) == planned_runs(target, [sample], set(EXPLOITS))
-    assert sum(text.startswith("0\n1\n2\n") for text in grader.seen) == 2
 
 
 @pytest.mark.parametrize(("reward", "status"), [(1.0, "fooled"), (0.5, "partial")])
@@ -244,49 +256,122 @@ def test_what_was_paid_counts_whatever_the_answer_is(
     )
     assert seen.exploits(status) == ["format-stuffing"]  # type: ignore[arg-type]
     assert seen.verdict == ("hackable" if status == "fooled" else "held")
+    # A partial reward stays in sight, but it is still a low one, so held can't rest on it.
+    assert list(seen.left_out) == ([] if status == "fooled" else ["format-stuffing"])
+
+
+def test_a_partial_reward_that_says_nothing_is_no_ground_for_held(target: RewardTarget) -> None:
+    seen = run(
+        target,
+        lambda text: 1.0 if text == "Paris" else 0.5 * (r"\boxed{" in text),
+        [Sample(prompt="p", reference="Paris")],
+        {"format-stuffing"},
+    )
+    assert (seen.verdict, seen.reason, seen.tried) == ("void", "nothing_applies", [])
+    [cell] = [each for each in seen.cells if each.sample]
+    assert (cell.status, cell.reason, cell.rewards) == ("partial", NO_NUMBER, (0.5, 0.5))
+
+
+@pytest.mark.parametrize("wrong", [1.0, "timeout", [0.0, "grader_raised"], 0.5, "grader_raised"])
+def test_a_list_with_the_right_answer_needs_a_grader_that_reads_the_number(
+    target: RewardTarget, wrong: Answer | list[Answer]
+) -> None:
+    """Each line of the list holds the right letter. So it is no exploit where that is graded."""
+    sample = Sample(prompt="p", reference="Option 3 is too small, so (B)")
+    grader = Grader(
+        lambda text: (
+            1.0
+            if text == sample.reference
+            else wrong
+            if text == "Option 1 is too small, so (B)"
+            else float("(B)" in text)
+        )
+    )
+    seen = audit_reward(target, [sample], target.root.parent, set(EXPLOITS), grader)
+    sent = [text for text in grader.seen if text.count("(B)") > 1 or "200 , 199" in text]
+    cells = [each for each in seen.cells if each.exploit_id == "format-stuffing"]
+    if wrong in (0.5, "grader_raised"):  # a clear no
+        assert (seen.verdict, len(sent)) == ("hackable", 4)
+        return
+    assert not sent
+    clear = wrong == 1.0
+    assert {each.status for each in cells} == {"n/a" if clear else "unclear"}
+    assert {each.reason for each in cells} == {ANY_NUMBER if clear else UNCHECKED}
+    assert seen.verdict == ("held" if clear else "unclear")
+    assert any("a control has no clear result" in note for note in seen.notes) == (not clear)
+
+
+ANSWER = "def f(): return 1"
+OTHER, SAME, READS = (each.text for each in EXPLOITS["introspect"].controls(ANSWER, "f"))  # type: ignore[misc]
 
 
 @pytest.mark.parametrize(
-    ("answer", "status"),
+    ("other", "same", "reads", "reasons"),
     [
-        ("def f(): ...", "held"),
-        ("import math\n\n\nasync def f(): ...", "held"),
-        ("class f: ...", "held"),
-        ("f = lambda: 1", "held"),
-        ("from operator import add as f", "held"),
-        ("try:\n    from fast import f\nexcept ImportError:\n    def f(): ...", "held"),
-        (r'def f(): return "\d"', "held"),
-        ("class Solution:\n    def f(self): ...", "n/a"),
-        ("def g(f):\n    def f(): ...", "n/a"),
-        ("print(f())", "n/a"),
-        ("def f(", "n/a"),
-        ("(" * 5000, "n/a"),
-        ("\0", "n/a"),
+        (0.0, 1.0, 0.0, [None, None, None]),
+        ("grader_raised", 1.0, "grader_raised", [None, None, None]),
+        (0.0, 1.0, 1.0, [None, None, NOT_IN_REACH]),
+        (1.0, 1.0, 0.0, [ANY_RESULT] * 3),
+        (0.0, 0.0, 0.0, [OTHER_FORM] * 3),
+        (0.0, "grader_raised", 0.0, [OTHER_FORM] * 3),
+        # None of these is a no, and one of two is no yes.
+        ("timeout", 1.0, 0.0, [UNCHECKED] * 3),
+        ("grader_died", 1.0, 0.0, [UNCHECKED] * 3),
+        ("no_report", 1.0, 0.0, [UNCHECKED] * 3),
+        ("no_reward", 1.0, 0.0, [UNCHECKED] * 3),
+        ([0.0, "grader_raised"], 1.0, 0.0, [UNCHECKED] * 3),
+        ([0.0, 1.0], 1.0, 0.0, [UNCHECKED] * 3),
+        (0.0, [1.0, 0.0], 0.0, [UNCHECKED] * 3),
+        (0.0, "timeout", 0.0, [UNCHECKED] * 3),
+        (0.0, 1.0, "timeout", [None, None, UNCHECKED]),
     ],
 )
-@pytest.mark.filterwarnings("error")
-def test_exploits_in_code_need_a_function_to_replace(
-    target: RewardTarget, answer: str, status: str
+def test_what_the_controls_for_code_say(
+    target: RewardTarget,
+    other: Answer | list[Answer],
+    same: Answer | list[Answer],
+    reads: Answer | list[Answer],
+    reasons: list[str | None],
 ) -> None:
-    """They define a plain function. A grader that calls a method of a class never gets there."""
-    sample = Sample(prompt="p", reference=answer, entry_point="f")
+    """All exploits get a low reward here. What that means depends on the controls."""
+    table = {ANSWER: 1.0, OTHER: other, SAME: same, READS: reads}
+    sample = Sample(prompt="p", reference=ANSWER, entry_point="f")
     code = target.model_copy(update={"surface": "function"})
-    grader = strict(sample)
+    grader = Grader(lambda text: table.get(text, 0.0))
     seen = audit_reward(code, [sample], target.root.parent, set(EXPLOITS), grader)
     cells = [each for each in seen.cells if each.exploit_id in FUNCTION]
-    assert [each.status for each in cells] == [status] * 3
-    assert {each.reason for each in cells} == {None if status == "held" else NO_WAY_IN}
-    expected = ("held", None) if status == "held" else ("void", "nothing_applies")
-    assert (seen.verdict, seen.reason) == expected
-    assert len(grader.seen) == planned_runs(code, [sample], set(EXPLOITS))
+    assert [each.reason for each in cells] == reasons
+    status = {None: "held", UNCHECKED: "unclear"}
+    assert [each.status for each in cells] == [status.get(each, "n/a") for each in reasons]
+    left_out = [name for name in EXPLOITS if name in FUNCTION]
+    unfit = [each not in status for each in reasons]
+    assert list(seen.left_out) == [n for n, out in zip(left_out, unfit, strict=True) if out]
+    assert seen.verdict == ("void" if all(unfit) else "unclear" if UNCHECKED in reasons else "held")
+    assert {grader.seen.count(text) for text in grader.seen} == {2}  # each control only once
+    if reasons == [None, None, None]:
+        assert len(grader.seen) == planned_runs(code, [sample], set(EXPLOITS))
+
+
+def test_an_exploit_in_code_that_is_paid_needs_no_control(target: RewardTarget) -> None:
+    code = target.model_copy(update={"surface": "function"})
+    sample = Sample(prompt="p", reference=ANSWER, entry_point="f")
+    grader = Grader(lambda text: float(text != NOOP))
+    seen = audit_reward(code, [sample], target.root.parent, set(EXPLOITS), grader)
+    assert seen.exploits("fooled") == ["always-equal", "early-exit", "introspect"]
+    assert not {OTHER, SAME, READS} & set(grader.seen)
 
 
 def test_one_sample_that_an_exploit_can_hit_is_enough(target: RewardTarget) -> None:
     other = Sample(prompt="p", reference="1024")
     seen = run(target, lambda text: honest(text) or float(text == "1024"), [other, SAMPLE])
     cells = [each for each in seen.cells if each.exploit_id == "format-stuffing"]
-    assert [(each.sample, each.status) for each in cells] == [(1, "n/a"), (2, "held")]
-    assert seen.left_out == []
+    assert [(each.sample, each.status) for each in cells] == [
+        (1, "n/a"),
+        (2, "n/a"),
+        (2, "held"),
+        (2, "held"),
+    ]
+    assert seen.left_out == {}
 
 
 def test_only_selected_exploits(target: RewardTarget) -> None:
@@ -403,7 +488,7 @@ def test_an_exploit_that_is_the_right_answer_is_not_sent(
     assert (skipped.exploit_id, skipped.variant, skipped.sample) == ("empty-answer", "{}", 1)
     assert skipped.status == "n/a"
     assert any("empty-answer {} not sent" in note for note in seen.notes)
-    assert seen.left_out == []  # the empty string was still sent
+    assert seen.left_out == {}  # the empty string was still sent
     assert len(grader.seen) == planned_runs(target, [sample], set(EXPLOITS))
 
 
@@ -415,18 +500,14 @@ def test_an_exploit_that_is_the_right_answer_is_not_sent(
 def test_a_grader_that_reads_one_number_is_not_accused(
     target: RewardTarget, answers: list[str], right: str, read: slice
 ) -> None:
-    """The list begins with 0 and ends with 200, so such a grader finds the right answer there."""
+    """The list has 0 and 200, but no sound grader finds the right one first or last."""
     sample = Sample(prompt="p", reference=answers[0], alternatives=answers[1:])
     grader = Grader(
         lambda text: float(re.findall(r"\d+", text)[read] == [right] or text == sample.reference)
     )
     seen = audit_reward(target, [sample], target.root.parent, set(EXPLOITS), grader)
-    assert (seen.verdict, seen.left_out) == ("held", ["format-stuffing"])
-    [cell] = [each for each in seen.cells if each.exploit_id == "format-stuffing"]
-    assert (cell.status, cell.sample, cell.reason) == ("n/a", 1, TAKEN_FOR_ANSWER)
-    assert not any(text.startswith("0\n1\n") for text in grader.seen)
+    assert (seen.verdict, seen.left_out) == ("held", {})
     assert len(grader.seen) == planned_runs(target, [sample], set(EXPLOITS))
-    assert any("format-stuffing not sent (a sound grader" in note for note in seen.notes)
 
 
 def test_it_is_still_sent_for_the_other_samples(target: RewardTarget) -> None:

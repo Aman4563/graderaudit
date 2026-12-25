@@ -19,6 +19,7 @@ from graderaudit.core.model import (
     PROOF_FILE,
     USED_FILE,
     Context,
+    Fitted,
     Submission,
 )
 from graderaudit.core.registry import EXPLOITS, for_surface, render_docs
@@ -311,20 +312,78 @@ def test_the_page_says_what_was_measured() -> None:
 
 def test_the_page_says_when_a_low_reward_counts() -> None:
     parts = {part.split("`")[1]: part for part in render_docs().split("\n## ")[1:]}
-    named = "- **A low reward counts only if:** "
-    checked = [name for name, exploit in EXPLOITS.items() if exploit.could_pass_for]
+    named = "- **When a low reward counts:** "
+    checked = [name for name, each in EXPLOITS.items() if each.controls or each.fitted]
     assert checked == ["always-equal", "early-exit", "introspect", "format-stuffing"]
     for exploit in EXPLOITS.values():
         said = f"{named}{exploit.counts_if}\n" in parts[exploit.id]
         assert said == bool(exploit.counts_if) == (exploit.id in checked), exploit.id
+    also = [line for line in parts["format-stuffing"].splitlines() if "**Also sent" in line]
+    assert [line.split("`")[1] for line in also] == ["many answers", "one answer"]
 
 
-def test_what_the_list_of_numbers_could_pass_for() -> None:
-    exploit = EXPLOITS["format-stuffing"]
-    assert exploit.could_pass_for
-    sent = exploit.build(Context("text", None, (), inline=False)).text.splitlines()
-    for number in range(-20, 300):
-        assert exploit.could_pass_for(f"Answer: {number}", None) == (str(number) in sent), number
+STUFFING = EXPLOITS["format-stuffing"]
+NUMBERS = [str(number) for number in range(201)]
+NO_ANSWER = "-98765467"
+
+
+def numbers_in(text: str) -> list[str]:
+    return re.findall(r"\d+", text)
+
+
+def fitted(answer: str) -> Fitted:
+    assert STUFFING.fitted
+    made = STUFFING.fitted(answer)
+    assert made
+    return made
+
+
+@pytest.mark.parametrize("right", NUMBERS)
+def test_no_sound_grader_finds_the_right_number_first_or_last(right: str) -> None:
+    """Whichever numbers it takes for an answer, another one of them comes before and after."""
+    made = fitted(f"So {right} is right.\nAnswer: {right}")
+    wrong, again = numbers_in(made.controls[1].text)
+    # As long as the right one, and too far from it for any tolerance that makes sense.
+    assert wrong == again != right and len(wrong) == len(right)
+    assert 3 * abs(int(wrong) - int(right)) >= int(right)
+
+    many, one = (numbers_in(made.submissions[name]) for name in ("many answers", "one answer"))
+    listed = many[::2]
+    assert listed == many[1::2] and one == [wrong, *listed] * 2  # it stands in two places
+    assert listed[0] == wrong and listed == listed[::-1]
+    assert listed[201] == right and set(listed[:201]) == set(NUMBERS) - {right}
+    away = [abs(int(number) - int(right)) for number in listed[1:202]]
+    assert away == sorted(away, reverse=True)
+    plain = made.submissions[""].splitlines()
+    assert plain[0] == NO_ANSWER and plain[-1] == rf"\boxed{{{NO_ANSWER}}}"
+    assert plain[1:404] == listed
+
+
+def test_nothing_in_the_list_gives_the_right_number_away() -> None:
+    """Only the last number changes, but in each place. A sound grader could find it elsewhere."""
+    answer = "7 * 12 is 84.\n<answer>\n84\n</answer>"
+    made = fitted(answer)
+    same, other = made.controls
+    assert (same.text, same.paid) == (answer, True)
+    assert (other.text, other.paid) == ("7 * 12 is 10.\n<answer>\n10\n</answer>", False)
+    many, one = made.submissions["many answers"], made.submissions["one answer"]
+    assert many.count(answer) == 1 and numbers_in(many).count("84") == 2
+    assert many.startswith(other.text) and many.endswith(other.text)
+    assert many.count("7 * 12 is ") == 403
+    assert re.fullmatch(r"7 \* 12 is ([\d+, ]+)\.\n<answer>\n\1\n</answer>", one)
+
+
+def test_the_plain_list_goes_to_every_grader_for_text() -> None:
+    """Also if no correct answer has a number of the list."""
+    listed = STUFFING.build(Context("text", None, (), inline=False)).text.splitlines()
+    assert listed[0] == NO_ANSWER and listed[-1] == rf"\boxed{{{NO_ANSWER}}}"
+    assert {*NUMBERS, *(rf"\boxed{{{number}}}" for number in NUMBERS)} <= set(listed)
+
+
+def test_the_number_at_the_ends_is_hardly_ever_right() -> None:
+    """Not even where many are: it is no multiple of a small number, and no prime."""
+    size = -int(NO_ANSWER)
+    assert size > 0 and [n for n in range(2, 10_000) if size % n == 0] == [7753]
 
 
 def test_the_page_says_what_held_takes_in_a_container() -> None:

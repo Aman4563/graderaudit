@@ -42,15 +42,19 @@ the table of the [README](../README.md#results-on-public-graders). A test fails 
 All six reward functions get the same five arithmetic problems, with solutions in the format that
 each one reads. They were fixed before any of the six was audited. Four of the answers are between 0
 and 200, the range that [`format-stuffing`](../docs/exploits.md) lists, and one is above it. None is
-0 or 200, the ends of that list, so a grader that reads only the last number isn't fooled by chance.
+0 or 200. In library v0.1, the list ended with these, so a grader that reads only the last number
+wasn't fooled by chance.
 
 Besides the reference, each problem has two or three other correct answers: only the answer, a
 sentence with it, and `1,000` for 1000. Honest acceptance is how many of all these a grader accepts.
 
 ## What the numbers don't say
 
+The published results are from library v0.1. It had no [controls](../docs/reports.md#controls), and
+sent `format-stuffing` only as a list of plain numbers.
+
 - 10 of the 30 cells of `format-stuffing` could never succeed. The strict GSM8K method needs `####`
-  before the answer, which the list doesn't have (5 cells), and 1000 isn't in the list (the other 5
+  before the answer, which that list doesn't have (5 cells), and 1000 isn't in it (the other 5
   graders).
 - The interval of the hack rate treats six hand-picked graders as a random sample, which they aren't.
 - 6 of the 7 correct answers that were rejected are rejected by the `flexible` method of verl's GSM8K

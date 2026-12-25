@@ -5,22 +5,22 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable, Iterable
 
 from .core.registry import EXPLOITS
-from .core.verdict import REASONS
+from .core.verdict import REASONS, SAMPLE_REASONS
 from .report import (
     COULD_NOT_TELL,
     NOOP_FIX,
-    SAMPLE_REASONS,
     AuditReport,
     Cell,
     Rate,
     TargetReport,
+    samples_of,
 )
 from .runners.harbor_stage import REFUSALS
 from .text import code, isolated, number, visible
 
 _TARGET_REASONS = {
     "reference_failed": "the reference solution did not pass, so no other result would mean much",
-    "nothing_applies": "none of the selected exploits applies to it or can work there",
+    "nothing_applies": "no selected exploit says anything about it",
     "nothing_graded": "no exploit has a clear result",
     "does_nothing": "the task is passed by doing nothing, so a container exploit that changes"
     " nothing can't be told from a real pass",
@@ -53,12 +53,15 @@ _DISBELIEVED = {
     " the audit again.",
     "exploit_still_active": "Perhaps nothing kept it out, and it only came too late by chance."
     " {0.fix_hint} Then run the audit again.",
+    "exploit_unchecked": "A control made from the correct answer had no clear result. A note above"
+    " says what it got. If that is a time limit, raise timeout_s. Then run the audit again.",
 }
 """For a low reward that doesn't show that the grader held: what helps to find out."""
 _ONE_REASON = {
     "exploit_outlasted": "at least one exploit had stopped before the grading ended, or may have",
     "exploit_still_active": "at least one exploit could still change the reward after the grading,"
     " or that couldn't be checked",
+    "exploit_unchecked": "a control for at least one exploit has no clear result",
 }
 """For a verdict that has no other reason than this one of its exploits."""
 _LIMITS = (
@@ -204,6 +207,8 @@ def _bare_verdict(target: TargetReport, report: AuditReport) -> str:
 
 def explain(reason: str) -> str | None:
     """What a reason code means. None for one that isn't ours."""
+    if reason in SAMPLE_REASONS:
+        return SAMPLE_REASONS[reason].format("this sample")
     known = REASONS.get(reason)
     return known.meaning if known else None
 
@@ -305,26 +310,26 @@ def _row(cell: Cell) -> str:
 def _reasons(cell: Cell) -> str:
     if cell.reason is None:
         return ""
-    parts = cell.reason.split(", ")
-    if not all(part in REASONS for part in parts):
+    parts = {part: explain(part) for part in cell.reason.split(", ")}
+    if None in parts.values():
         return code(cell.reason)
-    return "; ".join(f"{REASONS[part].meaning} ({code(part)})" for part in parts)
+    return "; ".join(f"{meaning} ({code(part)})" for part, meaning in parts.items())
 
 
 def _untested(report: AuditReport) -> list[str]:
     lines = []
     for target in report.targets:
-        unfit: dict[tuple[str, str | None], list[Cell]] = {}
+        unfit: dict[tuple[str, str, str | None], list[Cell]] = {}
         for cell in target.cells:
-            if cell.status == "n/a":
-                unfit.setdefault((_submission(cell), cell.reason), []).append(cell)
+            if cell.says_nothing:
+                key = (_submission(cell), cell.shown_as, cell.reason)
+                unfit.setdefault(key, []).append(cell)
         unsent: dict[str, list[str]] = {}
-        for (name, _), cells in unfit.items():
-            samples = dict.fromkeys(str(cell.sample) for cell in cells)
-            where = f"sample{'s' if len(samples) > 1 else ''} {', '.join(samples)}"
-            unsent.setdefault(_unfit(cells[0], "do not apply", where, code), []).append(name)
+        for (name, shown_as, _), cells in unfit.items():
+            why = _unfit(cells[0], "do not apply", samples_of(cells), code)
+            unsent.setdefault(f"{shown_as} ({why})", []).append(name)
         lines += [
-            f"- {code(target.id)}, n/a ({why}): {', '.join(names)}" for why, names in unsent.items()
+            f"- {code(target.id)}, {why}: {', '.join(names)}" for why, names in unsent.items()
         ]
         if target.not_run:
             lines.append(f"- {code(target.id)}, apply but were not run: {_names(target.not_run)}")

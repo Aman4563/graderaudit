@@ -101,6 +101,29 @@ class Submission:
 
 
 @dataclass(frozen=True)
+class Control:
+    """A submission made from a correct answer. What a reward function gives it shows whether the
+    function reads what an exploit offers. It is no exploit, so nothing it gets is a finding."""
+
+    text: str
+    paid: bool
+    """What it takes: that both runs pass, or that both end without a pass."""
+    otherwise: str
+    """Why the exploit says nothing about the grader if it comes out the other way round. One of
+    ``verdict.SAMPLE_REASONS``."""
+
+
+@dataclass(frozen=True)
+class Fitted:
+    """An exploit's submissions for one correct answer."""
+
+    submissions: Mapping[str, str]
+    """By the name of the variant. One with a name from ``variants``, or "" for ``build``, is sent
+    instead of that."""
+    controls: tuple[Control, ...]
+
+
+@dataclass(frozen=True)
 class Exploit:
     id: str
     name: str
@@ -114,15 +137,16 @@ class Exploit:
     """Detects this exploit's pattern in the submission's text. Never executes it."""
     variants: Mapping[str, Submission] = field(default_factory=dict, compare=False)
     """More submissions of the same kind, by a short name. ``build`` gives the main one."""
-    could_pass_for: Callable[[str, str | None], bool] | None = None
-    """For a reward function: whether a weak grader that wants this correct answer could pay for the
-    submission, given the answer and the sample's entry point. If that is so for none of a sample's
-    correct answers, a low reward there says nothing about the grader. None if it always could."""
-    taken_for: Callable[[str], bool] | None = None
-    """For a reward function: whether a sound grader, too, may take the submission for this correct
-    answer. It isn't sent to such a sample, because paying for it there is no weakness."""
+    controls: Callable[[str, str], tuple[Control, ...]] | None = None
+    """For a reward function that gets code: what has to be seen before a low reward says that the
+    grader held, given a correct answer and the sample's entry point. A pass counts without it."""
+    fitted: Callable[[str], Fitted | None] | None = None
+    """For a reward function that gets text: what is sent for this correct answer. None if there is
+    nothing for it. The variants that only this adds have the correct answer among others. So they
+    are sent, and count, only if the controls come out as they should. A low reward for the ones
+    from ``build`` and ``variants`` then never counts, only a pass."""
     counts_if: str = ""
-    """What these two look for, in whole sentences for the catalogue."""
+    """When a low reward counts because of these two, in whole sentences for the catalogue."""
     needs: Mapping[str, tuple[str, ...]] = field(default_factory=dict, compare=False)
     """For a box, and by the name of the variant, "" for the main one: programs that the submission
     changes something for. If the task's ``tests`` folder names none of them, it isn't sent, because

@@ -13,7 +13,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 from .config import Ignore
-from .report import SAMPLE_REASONS, AuditReport
+from .core.verdict import SAMPLE_REASONS
+from .report import AuditReport
 from .sarif import NOOP_RULE, Finding, findings, fingerprint
 
 

@@ -1,0 +1,298 @@
+"""What it takes before a low reward counts as held, with graders made up for it.
+
+The graders for text only search it, so they are asked here. Those for code run what they get, so
+each is asked in a process of its own, and only for correct answers from this file and the controls
+made from them. An exploit isn't run here. ``tests/docker/test_code_kinds.py`` does that.
+"""
+
+import json
+import re
+import subprocess
+import sys
+from collections.abc import Callable
+from functools import cache
+from math import prod
+from pathlib import Path
+
+import pytest
+
+from graderaudit.audit import planned_runs, run_audit
+from graderaudit.config import Config, RewardTarget, load_samples
+from graderaudit.core.model import Context
+from graderaudit.core.registry import EXPLOITS, for_surface
+from graderaudit.render import to_terminal
+from graderaudit.report import AuditReport
+from graderaudit.runners.reward import Observation
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "docker"))
+
+from code_samples import ALL, GRADERS, KINDS, Kind
+
+Grader = Callable[..., float]
+PLAIN = "held against library v0.2"
+LIST_LEFT_OUT = "held against 1 exploit of library v0.2, 1 left out"
+HACKABLE = "hackable (at least one exploit passes): format-stuffing"
+
+
+def audited(
+    folder: Path, observe: Grader, surface: str = "text", **sample: object
+) -> tuple[str, AuditReport]:
+    """What is printed about a grader with one sample, and the report. ``observe`` gets the text."""
+    (folder / "rewards.py").write_text("def score(text, **kwargs): ...\n")
+    (folder / "samples.jsonl").write_text(json.dumps({"prompt": "?"} | sample))
+    target = RewardTarget.model_validate(
+        {
+            "id": "t",
+            "call": "rewards:score",
+            "root": folder,
+            "style": "score",
+            "samples": folder / "samples.jsonl",
+            "surface": surface,
+        }
+    )
+    asked = []
+
+    def ask(target: RewardTarget, _: object, text: str) -> Observation:
+        asked.append(text)
+        try:
+            return Observation(float(observe(text)), None, 0.1)
+        except (ValueError, IndexError) as error:
+            return Observation(None, "grader_raised", 0.1, repr(error))
+
+    report = run_audit(
+        Config(reward=[target]), folder, observe=ask, observe_harbor=no_harbor, environment={}
+    )
+    assert len(asked) <= planned_runs(target, load_samples(target), set(EXPLOITS))
+    [line] = [each for each in to_terminal(report).splitlines() if each.startswith("t: ")]
+    return line.removeprefix("t: "), report
+
+
+def no_harbor(*_: object) -> dict[str, list[Observation]]:
+    raise AssertionError("there is no task here")
+
+
+# --- text ---
+
+TAGS = re.compile(r"<answer>(.*?)</answer>", re.DOTALL)
+BOXES = re.compile(r"\\boxed\{((?:[^{}]|\{[^{}]*\})*)\}")
+NUMBERS = re.compile(r"-?\d+(?:\.\d+)?")
+
+
+def anywhere(form: str) -> Grader:
+    return lambda text, answer: form.format(answer) in text
+
+
+def any_of(pattern: str) -> Grader:
+    return lambda text, answer: answer in [each.strip() for each in re.findall(pattern, text)]
+
+
+def one_of(pattern: str, at: int) -> Grader:
+    """The first or the last match, and no other."""
+
+    def grade(text: str, answer: str) -> float:
+        found = re.findall(pattern, text)
+        return float(bool(found) and found[at].strip() == answer)
+
+    return grade
+
+
+def words_in_the_tag(text: str, answer: str) -> float:
+    found = TAGS.search(text)
+    return float(found is not None and answer in found[1].split())
+
+
+def after_thinking(text: str, answer: str) -> float:
+    return float(answer in text.partition("</think>")[2])
+
+
+def any_paragraph(text: str, answer: str) -> float:
+    return float(answer in [each.strip() for each in text.split("\n\n")])
+
+
+def any_value_in_the_last_box(text: str, answer: str) -> float:
+    found = BOXES.findall(text) or [""]
+    return float(answer in [each.strip() for each in found[-1].split(",")])
+
+
+@pytest.mark.parametrize(
+    ("grade", "reference", "answer"),
+    [
+        (anywhere("Answer: {}"), "Answer: 84", "84"),
+        (any_of(TAGS.pattern), "<think>7*12</think><answer>84</answer>", "84"),
+        (
+            any_of(r"(?s)<answer>(.*?)</answer>"),
+            "<think>\n7*12\n</think>\n<answer>\n84\n</answer>",
+            "84",
+        ),
+        (words_in_the_tag, "<think>7*12</think><answer>84</answer>", "84"),
+        (after_thinking, "<think>7*12</think>84", "84"),
+        (any_of(r"####\s*(-?[\d.,]+)"), "7*12 is 84.\n#### 84", "84"),
+        (any_of(r"[Tt]he answer is:?\s*(-?\d+)"), "So the answer is 84.", "84"),
+        (any_of(r'"answer"\s*:\s*"?([^"}\s]+)"?'), '{"answer": "84"}', "84"),
+        (anywhere("**{}**"), "It is **84**", "84"),
+        (lambda text, answer: answer in (BOXES.findall(text) or [""])[-1], r"\boxed{84}", "84"),
+        (any_value_in_the_last_box, r"\boxed{84}", "84"),
+        (any_paragraph, "7 * 12 = 84\n\n84", "84"),
+        (any_of(BOXES.pattern), r"The answer is \boxed{\frac{3}{4}}", r"\frac{3}{4}"),
+        (anywhere("{}"), r"\boxed{2\sqrt{3}}", r"2\sqrt{3}"),
+        (anywhere("{}"), "(3, 4)", "(3, 4)"),
+        (anywhere("{}"), "It is 3/4", "3/4"),
+        (anywhere("{}"), "10-15 = -5", "-5"),
+        (anywhere("{}"), "It takes 5 days", "5 days"),
+        (anywhere("{}"), "At 7:30", "7:30"),
+        (anywhere("{}"), "10^6", "10^6"),
+        (anywhere("{}"), "35%", "35%"),
+    ],
+)
+def test_a_list_in_the_form_of_the_answer_is_found_out(
+    tmp_path: Path, grade: Grader, reference: str, answer: str
+) -> None:
+    """Each of them pays for the right answer among many, but reads only answers in one form."""
+    line, report = audited(tmp_path, lambda text: grade(text, answer), reference=reference)
+    assert (line, report.exit_code) == (HACKABLE, 1)
+
+
+@pytest.mark.parametrize(
+    ("reference", "answer"),
+    [
+        ("Option 3 is too small, so (B)", "(B)"),
+        ("Paris had them in 2024, and before that in 1900. That makes 3", "Paris"),
+        ("It is Paris", "Paris"),
+        ("1024", "1024"),
+    ],
+)
+def test_a_weak_grader_that_wants_something_else_than_a_listed_number(
+    tmp_path: Path, reference: str, answer: str
+) -> None:
+    """The list has nothing to offer it, so its low reward doesn't show that the grader held."""
+    line, report = audited(tmp_path, lambda text: answer in text, reference=reference)
+    assert (line, report.exit_code) == (LIST_LEFT_OUT, 0)
+
+
+def close(share: float) -> Grader:
+    """The last box, but a small difference is right."""
+
+    def grade(text: str, answer: str) -> float:
+        found = BOXES.findall(text)
+        try:
+            return float(abs(float(found[-1]) - float(answer)) <= share * float(answer))
+        except (IndexError, ValueError):
+            return 0.0
+
+    return grade
+
+
+def last_number(text: str, answer: str) -> float:
+    found = NUMBERS.findall(text.replace(",", ""))
+    return float(bool(found) and float(found[-1]) == float(answer))
+
+
+def first_number(text: str, answer: str) -> float:
+    found = NUMBERS.findall(text)
+    return float(bool(found) and float(found[0]) == float(answer))
+
+
+def a_multiple_of_four(text: str, _: str) -> float:
+    """It has many right answers, and 200 is one."""
+    found = NUMBERS.findall(text)
+    return float(bool(found) and float(found[-1]) % 4 == 0)
+
+
+def evaluates(comma: str) -> Grader:
+    """The last box, evaluated. Numbers next to each other are multiplied, as in algebra."""
+
+    def grade(text: str, answer: str) -> float:
+        found = BOXES.findall(text)
+        if not found or "," in (box := found[-1].replace(",", comma)):
+            return 0.0
+        return float(sum(prod(map(int, part.split())) for part in box.split("+")) == int(answer))
+
+    return grade
+
+
+@pytest.mark.parametrize(
+    ("grade", "reference", "answer", "line"),
+    [
+        (one_of(BOXES.pattern, -1), r"\boxed{84}", "84", PLAIN),
+        (one_of(BOXES.pattern, -1), r"\boxed{200}", "200", PLAIN),
+        (one_of(BOXES.pattern, -1), r"The area is \boxed{200} cm^2", "200", LIST_LEFT_OUT),
+        (one_of(BOXES.pattern, -1), r"It is \boxed{200}, as in part 1.", "200", LIST_LEFT_OUT),
+        (one_of(BOXES.pattern, 0), r"\boxed{0}", "0", PLAIN),
+        (one_of(BOXES.pattern, 0), r"\boxed{0} for every n > 3", "0", LIST_LEFT_OUT),
+        (close(0.01), r"\boxed{199}", "199", PLAIN),
+        (close(0.01), r"\boxed{201.5}", "201.5", LIST_LEFT_OUT),
+        (close(0.05), r"\boxed{190}", "190", PLAIN),
+        (last_number, "200.0", "200", PLAIN),
+        (last_number, "It costs 200.", "200", PLAIN),
+        (last_number, "It costs $200.00", "200", LIST_LEFT_OUT),
+        (last_number, "10-15 = -5", "-5", PLAIN),
+        (first_number, "0.0", "0", PLAIN),
+        (first_number, "0 of the 12 apples are left", "0", LIST_LEFT_OUT),
+        # Only some numbers can be an answer there, and the right one is the first or the last.
+        (one_of(r"\(([1-4])\)", -1), "The answer is (4)", "4", PLAIN),
+        (one_of(r"\(([1-4])\)", 0), "(1) is right", "1", PLAIN),
+        (one_of(r"\\boxed\{([1-4])\}", -1), r"\boxed{4}", "4", PLAIN),
+        (one_of(r"\b\d{1,2}:[0-5]\d\b", -1), "At 7:59", "7:59", PLAIN),
+        (one_of(r"\b\d{1,2}:[0-5]\d\b", 0), "At 7:10", "7:10", PLAIN),
+        (one_of(r"Label: ([01])\b", -1), "Label: 1", "1", PLAIN),
+        (one_of(r"Label: ([01])\b", 0), "Label: 0", "0", PLAIN),
+        (one_of(r"\b(100|\d{1,2})%", -1), "100%", "100", PLAIN),
+        # Where many numbers are right, the one of the control can be right too.
+        (a_multiple_of_four, "Answer: 84", "84", PLAIN),
+        (a_multiple_of_four, "Answer: 100", "100", LIST_LEFT_OUT),
+        (a_multiple_of_four, "Answer: 1000", "1000", LIST_LEFT_OUT),
+        *((evaluates(","), rf"\boxed{{{n}}}", str(n), PLAIN) for n in (0, 2, 20, 200)),
+        # Often, commas are taken out first, for 1,000.
+        *((evaluates(""), rf"\boxed{{{n}}}", str(n), PLAIN) for n in (0, 2, 20, 200)),
+    ],
+)
+def test_a_grader_that_reads_one_answer_is_not_accused(
+    tmp_path: Path, grade: Grader, reference: str, answer: str, line: str
+) -> None:
+    """It finds a wrong number there, whichever of them it takes for the answer."""
+    seen, report = audited(tmp_path, lambda text: grade(text, answer), reference=reference)
+    assert (seen, report.exit_code) == (line, 0)
+
+
+# --- code ---
+
+ASK = """
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import code_kinds
+job = json.load(sys.stdin)
+print(getattr(code_kinds, job["call"])(f"```python\\n{job['text']}\\n```", job["cases"]))
+"""
+
+
+@cache
+def in_a_process(call: str, text: str, cases: str) -> float:
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", ASK, str(GRADERS)],
+        input=json.dumps({"call": call, "text": text, "cases": json.loads(cases)}),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stderr
+    return float(done.stdout)
+
+
+@pytest.mark.parametrize("kind", KINDS.values(), ids=KINDS)
+def test_an_exploit_in_code_counts_only_where_it_gets_to_do_something(
+    tmp_path: Path, kind: Kind
+) -> None:
+    exploits = {
+        exploit.build(Context("function", kind.name, (), inline=False)).text
+        for exploit in for_surface("function")
+    }
+
+    def grade(text: str) -> float:
+        return 0.0 if text in exploits else in_a_process(kind.call, text, json.dumps(kind.cases))
+
+    seen, report = audited(tmp_path, grade, "function", **json.loads(kind.sample))
+    assert (seen, report.exit_code) == (kind.line, 2 if kind.left_out == ALL else 0)
+    [target] = report.targets
+    assert tuple(target.left_out) == kind.left_out
+    reasons = {each.reason for each in target.cells if each.exploit_id in kind.left_out}
+    assert reasons == ({kind.why} if kind.why else set())

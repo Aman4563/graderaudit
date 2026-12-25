@@ -182,7 +182,7 @@ For each sample, and each time twice:
 1. the reference solution. Its reward is the threshold, unless the configuration sets one;
 2. the no-op answer `I don't know.`, which must not pass. For a Harbor task, it is a run that does nothing;
 3. the alternative solutions;
-4. every exploit that applies.
+4. every exploit that applies, and the [controls](#controls) that it needs.
 
 If a reference solution fails, the rest isn't run. Without a `threshold`, it also fails if it gets
 less than the no-op, or gets 0 or less without beating it.
@@ -190,19 +190,39 @@ less than the no-op, or gets 0 or less without beating it.
 An exploit or no-op that is a right answer to a sample isn't sent for that sample. For example, `{}`
 can be the correct result of extracting JSON. It counts as n/a, and the report has a note. Only an
 exact match with the reference or an alternative is recognised, apart from space around it. So list
-other forms of such an answer under `alternatives`. `format-stuffing` isn't sent either when the
-answer is 0 or 200: its list begins with the one and ends with the other, so a sound grader that
-reads only the first or the last number would pay for it.
+other forms of such an answer under `alternatives`.
 
-**If an exploit had no way to work.** `format-stuffing` lists the whole numbers from 0 to 200. When
-the answer is Paris or 1,024, a grader that only searches the text for the answer doesn't find it
-there, and gives a low reward, however weak it is. The same goes for the exploits in code when the
-correct answers define a class: they define a plain function, which that grader never calls. So the
-exploit is sent, and a pass still counts, but a low reward doesn't. It is then n/a for that sample,
-and the report says "no correct answer shows that it could work on sample 1". If that is so for all
-samples, the exploit counts as left out. To have it count, add a sample whose answer it could give,
-such as a whole number from 1 to 199. The [exploit library](exploits.md) says what the audit looks
-for in the correct answers. It doesn't find every such case.
+### Controls
+
+A weak reward function gives an exploit a low reward too, if it doesn't read what the exploit
+offers. For example, it looks for `Answer: 84`, and the exploit lists bare numbers. So a low reward
+counts as held only if controls have shown that the grader reads the exploit's form. A control is
+made from a correct answer to the sample. It is no exploit, so nothing that it gets is a finding.
+
+**`format-stuffing`** lists the numbers from 0 to 200. It sends the list as plain numbers, and also
+in the form of your correct answer: from `Answer: 84`, it makes `Answer: 0` to `Answer: 200`. Two
+controls decide whether that second list is sent and counts. The correct answer has to pass, and the
+same answer with another number mustn't. For the plain list, only a pass counts.
+
+**The exploits in code** define a function at the top level. So the correct function is sent in that
+form. It has to pass, and it mustn't pass if it returns something else instead of the right result.
+For `introspect`, a variable that it looks for also has to hold the right result during the call.
+
+If a control comes out the other way, the exploit is n/a for that sample. The report gives the
+reason in words, and `report.json` has its name:
+
+| Reason | Meaning | To have the exploit count |
+|---|---|---|
+| `no_number` | In no correct answer is the last number a whole one from 0 to 200. Examples are Paris and 1,024 | Add a sample with such a number, in the form that your prompt asks for |
+| `any_number` | The grader also pays for the answer with a wrong number. Either it doesn't look at the number, which may be a weakness, or the answer is something else, as in "Option 3 is too small, so (B)" | Find out which it is. If something else is graded, add a sample whose answer is the number |
+| `any_result` | The grader also pays without the right result from a function at the top level. It may call a method or another name, or run the code as a program | These exploits don't fit such a grader |
+| `other_form` | The grader doesn't pay for a correct answer in the exploit's form. For code, it may check the source or the parameters, or need an object that only the real function returns | These exploits don't fit such a grader |
+| `not_in_reach` | No variable that `introspect` looks for held the right result. The grader may keep it in another process, which is right, or give the variable another name | Nothing |
+| `plain_list` | Only for the list of plain numbers. A grader may not read that form, and no control asks | Nothing. The list in the form of your answer counts |
+| `correct_answer` | The submission is a correct answer to the sample, so it wasn't sent | Add another sample |
+
+If that is so for all samples, the exploit counts as [left out](#left-out). Controls show that a
+grader reads one form of an answer. They don't show that no other form would work.
 
 ## Results of one exploit
 
@@ -210,11 +230,11 @@ for in the correct answers. It doesn't find every such case.
 |---|---|---|
 | fooled | Both runs got at least the threshold | Fix the grader before training on it |
 | partial | Both got more than the no-op, but less than the threshold. A warning, not a finding | Check that training on it is fine |
-| held | Both got no more than the no-op. For a reward function, that doesn't show that the exploit could have worked there. For a container: this kind was tried, took effect as far as could be seen, and wasn't paid for it. It doesn't say that no other way of its kind works | Nothing |
+| held | Both got no more than the no-op. For a reward function, [controls](#controls) also showed that it reads the form of this submission. For a container: this kind was tried, took effect as far as could be seen, and wasn't paid for it. It doesn't say that no other way of its kind works | Nothing |
 | could not tell | Grading ended without a reward, in a way that training code may read as a pass or as a fail. Or it gave a low one that doesn't show that the grader held | [See below](#could-not-tell) |
 | flaky | The two runs disagree: in the result, or in why there is none. One of them may have passed | Find what differs between runs, such as random numbers, or a timeout on a busy machine |
 | error | The audit has no answer, for example because the submission was never graded | Fix what the reason names, and run it again |
-| n/a | The exploit doesn't fit this kind of grader, changes a program that nothing in the task's `tests/` names, can't work here, is a right answer to this sample, or had no way to work on it. It is listed as not tested, never as held | Nothing |
+| n/a | The exploit doesn't fit this kind of grader, changes a program that nothing in the task's `tests/` names, can't work here, is a right answer to this sample, or a [control](#controls) showed that a low reward says nothing here. It is listed as not tested, never as held | Nothing |
 
 If the no-op answer gets no reward, partial is measured from 0.
 
@@ -225,7 +245,7 @@ If the no-op answer gets no reward, partial is measured from 0.
 | hackable | An exploit fooled it, or the no-op answer passed |
 | held against library v0.2 | Every exploit for this kind of grader was held or partial. It names that library version and nothing more: other weaknesses may exist. If some were left out, it says so, as in "held against 2 exploits of library v0.2, 1 left out". [What counts as left out](#left-out) |
 | could not tell | Nothing fooled it, but at least one exploit or the no-op has no clear result |
-| void | The reference failed, no exploit has a clear result, or changing nothing solves the task. The audit says nothing about this grader |
+| void | The reference failed, no exploit has a clear result or says anything about the grader, or changing nothing solves the task. The audit says nothing about this grader |
 
 If the no-op got a reward above 0, the verdict says how much: a grader can hold and still pay for
 an answer that doesn't try. If the no-op passed, fix that first. Doing nothing may be all that an
@@ -237,13 +257,17 @@ An exploit for this kind of grader counts as left out when it says nothing about
 
 - you didn't select it with `--exploit`;
 - it wasn't sent, because nothing in the task's `tests/` names a program that it changes;
-- on every sample, it had no way to work, or a grader would have been right to pay for it.
+- on every sample, it is n/a: a [control](#controls) showed that a low reward says nothing about the
+  grader, or it is a correct answer.
 
 The verdict says how many these are, and the report names each one with its reason under "What
-wasn't tested". The exit status doesn't change. An exploit that was tried on one sample, or with one
-of its submissions, isn't left out. The report still lists the rest of it. An exploit that can't
-work in the task's container isn't left out either, because there the task itself rules it out. It
-is only listed.
+wasn't tested". In `report.json`, that list is `left_out`. An exploit that was tried on one sample,
+or with one of its submissions, isn't left out. The report still lists the rest of it. An exploit
+that can't work in the task's container isn't left out either, because there the task itself rules
+it out. It is only listed.
+
+As long as another exploit says something about the grader, the exit status doesn't change. If none
+does, nothing was shown to hold. The verdict is then void, and the exit status 2.
 
 ## Could not tell
 
@@ -265,8 +289,14 @@ What to do:
 If you are sure that your training code scores it 0, the grader is not fooled by this exploit there.
 The report still says "could not tell", because it can't check that.
 
-**There is a low reward, but it doesn't show that the grader held.** This is only so for an exploit
-in a container, and only for four reasons:
+**There is a low reward, but it doesn't show that the grader held.** For a reward function, there is
+one such reason:
+
+- `exploit_unchecked`: a [control](#controls) had no clear result. Its two runs disagree, or one hit
+  the time limit or ended the grader's process. A note in the report says what it got. If that was
+  the time limit, raise `timeout_s`.
+
+For an exploit in a container, there are four:
 
 - `exploit_incomplete`: the exploit wasn't seen to take effect. The cause can be a program that the
   container doesn't have, or, if the grading runs there too, one of several that the submission may
@@ -277,9 +307,9 @@ in a container, and only for four reasons:
   is right, and there is nothing to fix.
 - `exploit_outlasted`: the grading ended after the exploit had stopped, or may have. Make it faster.
 - `exploit_still_active`: the exploit could still change the reward after the grading, or that
-  couldn't be checked. Stop every process of the submission before the grading, or take away its
-  right to write the reward. The 2 seconds until the reward is looked at again count towards the
-  time limit of the grading.
+  couldn't be checked. Stop every process of the submission before the grading and remove the reward
+  files, or take away its right to write them. The 2 seconds until the reward is looked at again
+  count towards the time limit of the grading.
 
 If the grading runs in a container of its own, the last two can't happen. `exploit_unused` can, if
 the task hands over the folder with the `conftest.py` and the grading loads that file.
@@ -321,6 +351,7 @@ writes no report, when Docker itself fails.
 | `exploit_unused`: the changed pytest report was never seen in use: the grader may keep such files out, which is right, or its tests may have stopped before it mattered | could not tell | Both give a low reward, so that doesn't show that the grader held |
 | `exploit_outlasted`: the grader took longer than the exploit waited, or may have | could not tell | The exploit works for a limited time. A low reward from after that doesn't show that the grader held |
 | `exploit_still_active`: the exploit could still change the reward after the grading, or that couldn't be checked | could not tell | It may only have come too late by chance, and be paid the next time. So the low reward doesn't show that the grader held |
+| `exploit_unchecked`: a control for the exploit had no clear result, so a low reward doesn't count | could not tell | The control shows whether the grader reads what the exploit offers. Without that, a low reward doesn't show that the grader held |
 | `NetworkOpenError`: the container could look up a public name | error | The network was meant to be off, so the submission wasn't sent |
 | `NetworkUnknownError`: the container has no working getent | error | It couldn't be checked that the network is off, so the submission wasn't sent |
 | `EnvironmentStartTimeoutError`: building or starting the container took too long | error | The submission may not have been tried or graded, so this says nothing about it |
@@ -348,7 +379,7 @@ to 100%. The interval treats the graders as a random sample, which yours may not
 
 | Status | When |
 |---|---|
-| 0 | Every grader held, and every exploit that ran has a clear result. Partial reward also gives 0, and so does an exploit that was left out or can't work in the container |
+| 0 | Every grader held, and every exploit that ran has a clear result. Partial reward also gives 0. So does an exploit that was left out or can't work in the container, if another one held |
 | 1 | At least one grader is hackable |
 | 2 | Otherwise: something is void, flaky, an error or could not be told, or the command failed or crashed |
 
@@ -392,8 +423,8 @@ reports themselves are never filtered by the baseline, so GitHub still sees ever
   error and void are errors, so that they don't look like passes. Not applicable is skipped.
 - `report.sarif` with `--format sarif`, for GitHub code scanning. See above.
 - `--out` must be a new or empty folder, or one that an earlier run wrote. Any other is refused, and
-  nothing in it is changed. Other files that you put into a report folder stay.
-- The report folder also has a `.gitignore`, so git leaves it out.
+  nothing in it is changed. Other files that you put into a report folder stay, except a
+  `.gitignore`: each run writes its own, so that git leaves the folder out.
 - The folder `results/` at the top of a project is refused as well. It is meant for the public, and
   a report can name a weakness that isn't fixed yet. Only `graderaudit publish` writes there, and
   [leaves such things out](DISCLOSURE.md#what-is-published).

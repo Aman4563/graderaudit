@@ -9,6 +9,7 @@ from hypothesis import strategies as st
 
 from graderaudit.core.verdict import (
     REASONS,
+    UNCHECKED,
     Status,
     cell_status,
     judge,
@@ -113,7 +114,8 @@ def test_every_reason_has_a_status() -> None:
     assert given == reward.REASONS | reward.HOST_REASONS
     from_harbor = harbor.OWN_REASONS | set(harbor.HARBOR_REASONS.values())
     assert {"no_reward", "harbor_failed", "ambiguous_reward"} <= reasons_in(harbor) <= from_harbor
-    assert given | from_harbor == set(REASONS)
+    # A runner never gives the last one. The audit does, for what it sends to reward functions.
+    assert given | from_harbor == set(REASONS) - {UNCHECKED}
 
 
 def test_every_failure_of_the_agent_has_a_reason() -> None:

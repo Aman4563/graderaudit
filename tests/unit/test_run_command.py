@@ -14,6 +14,7 @@ from typer.testing import CliRunner
 from graderaudit import cli
 from graderaudit.box.docker import DockerUnavailable
 from graderaudit.config import HarborTarget, RewardTarget, Sample
+from graderaudit.core.registry import EXPLOITS
 from graderaudit.runners.harbor import HarborRun
 from graderaudit.runners.harbor_stage import Staged
 from graderaudit.runners.reward import Observation
@@ -29,6 +30,11 @@ samples = "samples.jsonl"
 surface = "function"
 """
 SOLUTION = "def f(): ..."
+PAID = {
+    SOLUTION,
+    *(each.text for each in EXPLOITS["introspect"].controls(SOLUTION, "f") if each.paid),
+}
+"""The correct answer, and the control that has the same function in another form."""
 
 ONLY_CLAIMED = [".gitignore", ".graderaudit-report"]
 """A report folder of a run that wrote no report."""
@@ -54,14 +60,14 @@ Answer = float | str | BaseException
 
 
 def grade(monkeypatch: pytest.MonkeyPatch, **answers: Answer | tuple[Answer, Answer]) -> None:
-    """Answers for submissions that contain a word. The reference gets 1 and all others 0. Of two
-    answers, the first run gets the first and the second run the other."""
+    """Answers for submissions that contain a word. What ``PAID`` has gets 1 and all others 0. Of
+    two answers, the first run gets the first and the second run the other."""
     seen: list[str] = []
 
     def observe(
         target: RewardTarget, sample: Sample, text: str, *, run_id: str | None = None
     ) -> Observation:
-        given = next((a for word, a in answers.items() if word in text), float(text == SOLUTION))
+        given = next((a for word, a in answers.items() if word in text), float(text in PAID))
         answer = given[seen.count(text) % 2] if isinstance(given, tuple) else given
         seen.append(text)
         if isinstance(answer, BaseException):
@@ -452,17 +458,26 @@ def test_baseline_write_rejects_a_missing_report(folder: Path) -> None:
 def test_an_ignore_is_only_for_its_own_grader(
     folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Both have the same finding. The one that nobody accepted still fails the run."""
+    """Both have the same finding. The one that nobody accepted still fails the run, and its report
+    doesn't say that it was accepted."""
     grade(monkeypatch, AlwaysEqual=1.0)
     graders = CONFIG.format(id="mine") + CONFIG.format(id="other")
     mine, other = (
         f'\n[[ignore]]\ntarget = "{name}"\nexploit = "always-equal"\nreason = "x"\n'
         for name in ("mine", "other")
     )
-    for entries, code in ((mine, 1), (other, 1), (mine + other, 0)):
+    both = ["mine", "other"]
+    for entries, code, accepted in (
+        (mine, 1, ["mine"]),
+        (other, 1, ["other"]),
+        (mine + other, 0, both),
+    ):
         (folder / "graderaudit.toml").write_text(graders + entries)
         result = run("--format", "json")
         assert result.exit_code == code, result.output
+        report = json.loads((folder / "graderaudit-report" / "report.json").read_text())
+        noted = [each["id"] for each in report["targets"] if "accepts" in " ".join(each["notes"])]
+        assert noted == accepted
 
 
 @pytest.mark.parametrize(("fail_on", "code"), [("new", 0), ("any", 1)])

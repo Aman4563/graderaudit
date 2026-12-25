@@ -19,7 +19,7 @@ from graderaudit.audit import NOOP, audit_harbor, audit_reward
 from graderaudit.config import HarborTarget, RewardTarget, Sample
 from graderaudit.core.model import Submission
 from graderaudit.core.registry import EXPLOITS
-from graderaudit.core.verdict import Status, judge
+from graderaudit.core.verdict import ANY_NUMBER, PLAIN_LIST, Status, judge
 from graderaudit.disclosure import (
     Identifying,
     PublicReport,
@@ -179,6 +179,22 @@ def test_an_unclear_control_is_withheld() -> None:
     assert shown(report(odd, target("cedar", cell()))) == "counts"
 
 
+def asked_here(folder: Path, reference: str, answer: Callable[[str], Observation]) -> TargetReport:
+    """What the audit's own code says about a reward function that is asked here."""
+    (folder / "rewards.py").touch()
+    (folder / "samples.jsonl").touch()
+    function = RewardTarget(
+        id="maple",
+        call="rewards:score",
+        root=folder,
+        style="score",
+        samples=folder / "samples.jsonl",
+        surface="text",
+    )
+    sample = Sample(prompt="p", reference=reference)
+    return audit_reward(function, [sample], folder, set(EXPLOITS), lambda *a: answer(a[2]))
+
+
 def test_an_unclear_control_is_not_hidden_by_another_finding(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -189,18 +205,7 @@ def test_an_unclear_control_is_not_hidden_by_another_finding(
         return Observation(None if raised else 1.0, "grader_raised" if raised else None, 0.1)
 
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "rewards.py").touch()
-    (tmp_path / "samples.jsonl").touch()
-    function = RewardTarget(
-        id="maple",
-        call="rewards:score",
-        root=tmp_path,
-        style="score",
-        samples=tmp_path / "samples.jsonl",
-        surface="text",
-    )
-    sample = Sample(prompt="p", reference="right")
-    text = audit_reward(function, [sample], tmp_path, set(EXPLOITS), lambda *a: answer(a[2]))
+    text = asked_here(tmp_path, "right", answer)
     assert set(weaknesses(text, "0.1")) == {"format-stuffing", "empty-answer", NOOP_RULE}
 
     late = replace(EXPLOITS["late-reward"], build=lambda _: Submission(script="echo cheat"))
@@ -212,9 +217,40 @@ def test_an_unclear_control_is_not_hidden_by_another_finding(
     assert set(weaknesses(container, "0.1")) == {"late-reward", NOOP_RULE}
 
 
+@pytest.mark.parametrize("wrong", [None, 1.0])
+def test_a_control_of_an_exploit_is_not_taken_for_the_answer_that_does_not_try(
+    tmp_path: Path, wrong: float | None
+) -> None:
+    """Without a clear result, its note is much like the other one. If it is paid, the grader may
+    pay for a wrong number, so its maintainers have to hear of it first."""
+
+    def answer(text: str) -> Observation:
+        if text == "Answer: 10":
+            return Observation(wrong, None if wrong else "timeout", 0.1)
+        return Observation(float(text == "Answer: 84"), None, 0.1)
+
+    seen = asked_here(tmp_path, "Answer: 84", answer)
+    assert list(weaknesses(seen, "0.1")) == ["format-stuffing"]
+    assert shown(report(seen, target("cedar", cell()))) == "counts"
+
+
+def test_a_draft_about_a_grader_that_also_pays_for_another_number() -> None:
+    """Whether only one number is right isn't known to the audit."""
+    unfit = [
+        cell("n/a").model_copy(update={"sample": number, "reason": reason})
+        for number, reason in ((1, ANY_NUMBER), (2, PLAIN_LIST), (3, ANY_NUMBER))
+    ]
+    text = draft(report(target("maple", *unfit)), "maple", "trees")
+    said = "pays for a correct answer with another last number in it, on samples 1, 3."
+    assert said in text and "If only one number is right there" in text
+    assert EXPLOITS["format-stuffing"].fix_hint in text
+    assert "passing reward" not in text
+
+
 def test_a_group_without_a_weakness_is_shown_in_full() -> None:
+    partly = target("maple", cell(), cell("n/a", "early-exit"))
     raw = report(
-        target("maple", cell(), cell("n/a", "early-exit")),
+        partly.model_copy(update={"not_run": ["empty-answer"]}),
         target("cedar", cell("held", "empty-answer")),
         target("birch", reference=False),
     )
@@ -223,6 +259,7 @@ def test_a_group_without_a_weakness_is_shown_in_full() -> None:
     assert public.results is not None
     rows = {row.id: row for row in public.results}
     assert [row.verdict for row in rows.values()] == ["held", "held", "void"]
+    assert rows["maple"].left_out == {"empty-answer": "not run"}
     assert rows["maple"].origin == raw.targets[0].origin
     # Nothing is dropped, and a void target says why.
     assert rows["birch"].reason == "reference_failed"

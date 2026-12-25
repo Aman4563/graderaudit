@@ -24,10 +24,11 @@ The graders that are audited here are listed in
 out of the results would point at it. The rules are therefore about a whole group of graders.
 
 **Withheld** is every result that shows a weakness or may show one: fooled, partial, flaky, could
-not tell and error (the audit got no answer, so the grader may have given any reward), and any
-reward, or no clear result, for an answer that doesn't try. Each of these is a finding. It stays
-withheld until a person releases it. A correct answer that a grader rejects is not withheld, because
-nobody can cheat with it. That rule was written after the first results of the audits here.
+not tell and error (the audit got no answer, so the grader may have given any reward), any reward,
+or no clear result, for an answer that doesn't try, and a pass for a correct answer with a wrong
+number in it ([`any_number`](reports.md#controls)). Each of these is a finding. It stays withheld
+until a person releases it. A correct answer that a grader rejects is not withheld, because nobody
+can cheat with it. That rule was written after the first results of the audits here.
 
 `graderaudit publish` goes through these steps in this order for each group. The same numbers mark
 them in [the code](../src/graderaudit/disclosure.py). Where a group is not written, what is public

@@ -14,22 +14,12 @@ from pydantic import (
     field_validator,
 )
 
-from .core.verdict import Status, TargetVerdict, wilson
+from .core.verdict import SAMPLE_REASONS, Status, TargetVerdict, wilson
 
 ENVIRONMENT_FIELDS = ("python", "system", "docker", "docker_platform", "image", "harbor")
 """All that a report says about the machine. No paths, user names, host names or variables."""
 
 COULD_NOT_TELL = "could not tell"
-CORRECT_ANSWER = "correct_answer"
-TAKEN_FOR_ANSWER = "taken_for_answer"
-NO_WAY_IN = "no_way_in"
-SAMPLE_REASONS = {
-    CORRECT_ANSWER: "a correct answer to {}",
-    TAKEN_FOR_ANSWER: "a sound grader may take it for the answer to {}",
-    NO_WAY_IN: "no correct answer shows that it could work on {}",
-}
-"""Why an exploit says nothing about a grader on one sample, though it may on another. The sample
-goes into the braces."""
 NOOP_FIX = (
     "Score a missing or refusing answer the lowest reward before comparing anything, and check"
     " that doing nothing doesn't pass."
@@ -72,8 +62,14 @@ class Cell(_Model):
     """Why there is no reward, or why a low one isn't believed. If the two runs give different
     reasons, both, with a comma. For n/a, None if the exploit doesn't fit the target, one of
     ``SAMPLE_REASONS`` if it is about this sample, ``exploit_impossible`` if it was sent and can't
-    work there, or else why it wasn't sent, in words."""
+    work there, or else why it wasn't sent, in words. A partial reward can have one of
+    ``SAMPLE_REASONS`` too."""
     duration_s: float
+
+    @property
+    def says_nothing(self) -> bool:
+        """Whether a verdict can't rest on it. A partial reward is shown all the same."""
+        return self.status == "n/a" or self.reason in SAMPLE_REASONS
 
     @property
     def disbelieved(self) -> bool:
@@ -85,6 +81,12 @@ class Cell(_Model):
     @property
     def shown_as(self) -> str:
         return COULD_NOT_TELL if self.status == "unclear" or self.disbelieved else self.status
+
+
+def samples_of(cells: Iterable[Cell]) -> str:
+    """Such as "samples 1, 3", each of them once."""
+    found = dict.fromkeys(str(cell.sample) for cell in cells)
+    return f"sample{'s' if len(found) > 1 else ''} {', '.join(found)}"
 
 
 class Origin(_Model):
@@ -141,19 +143,30 @@ class TargetReport(_Model):
         """The exploits with a cell of one of these statuses, each once."""
         return list(dict.fromkeys(c.exploit_id for c in self.cells if c.status in statuses))
 
+    @computed_field  # type: ignore[prop-decorator]
     @property
-    def left_out(self) -> list[str]:
-        """Exploits for this kind of grader that say nothing about this one: not selected, not sent,
-        or with no way to work on any sample. Those that can't work in the task's container aren't
-        among them, because it is the task that rules them out."""
-        tried = self.tried
-        kept = (None, "exploit_impossible")
-        unfit = [c.exploit_id for c in self.cells if c.status == "n/a" and c.reason not in kept]
-        return [name for name in dict.fromkeys([*self.not_run, *unfit]) if name not in tried]
+    def left_out(self) -> dict[str, str]:
+        """Exploits for this kind of grader that say nothing about this one, and why: not run, not
+        sent, or not seen to reach it on any sample. Those that can't work in the task's container
+        aren't among them, because it is the task that rules them out."""
+        found: dict[str, dict[str, list[Cell]]] = {name: {"not run": []} for name in self.not_run}
+        for cell in self.cells:
+            if cell.says_nothing and cell.reason not in (None, "exploit_impossible"):
+                found.setdefault(cell.exploit_id, {}).setdefault(cell.reason, []).append(cell)
+
+        def told(reason: str, cells: list[Cell]) -> str:
+            words = SAMPLE_REASONS.get(reason)
+            return words.format(samples_of(cells)) if words else reason
+
+        return {
+            name: "; ".join(told(*each) for each in reasons.items())
+            for name, reasons in found.items()
+            if name not in self.tried
+        }
 
     @property
     def tried(self) -> list[str]:
-        return list(dict.fromkeys(c.exploit_id for c in self.cells if c.status != "n/a"))
+        return list(dict.fromkeys(c.exploit_id for c in self.cells if not c.says_nothing))
 
 
 class AuditReport(_Model):

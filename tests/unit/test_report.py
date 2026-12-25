@@ -14,18 +14,18 @@ from markdown_it.token import Token
 from pydantic import ValidationError
 
 from graderaudit.core.registry import EXPLOITS
-from graderaudit.core.verdict import REASONS, Status, TargetVerdict
-from graderaudit.render import to_json, to_junit, to_markdown, to_terminal
-from graderaudit.report import (
+from graderaudit.core.verdict import (
     CORRECT_ANSWER,
-    NO_WAY_IN,
-    NOOP_FIX,
-    TAKEN_FOR_ANSWER,
-    AuditReport,
-    Cell,
-    Rate,
-    TargetReport,
+    NO_NUMBER,
+    OTHER_FORM,
+    REASONS,
+    SAMPLE_REASONS,
+    UNCHECKED,
+    Status,
+    TargetVerdict,
 )
+from graderaudit.render import to_json, to_junit, to_markdown, to_terminal
+from graderaudit.report import NOOP_FIX, AuditReport, Cell, Rate, TargetReport
 from graderaudit.text import code, number, visible
 
 GOLDEN = Path(__file__).with_name("golden_report.md")
@@ -447,25 +447,80 @@ def test_an_exploit_that_is_a_right_answer_is_n_a() -> None:
     assert 'message="n/a: a correct answer to this sample"' in to_junit(seen)
 
 
-@pytest.mark.parametrize(
-    ("reason", "why"),
-    [
-        (NO_WAY_IN, "no correct answer shows that it could work on"),
-        (TAKEN_FOR_ANSWER, "a sound grader may take it for the answer to"),
-    ],
-)
-def test_an_exploit_that_says_nothing_is_listed_with_its_samples(reason: str, why: str) -> None:
+@pytest.mark.parametrize("reason", SAMPLE_REASONS)
+def test_an_exploit_that_says_nothing_is_listed_with_its_samples(reason: str) -> None:
     """In one line, however many samples there are."""
     values = {"rewards": (0.0, 0.0), "reason": reason}
     unfit = [cell("n/a", "format-stuffing", sample=n, **values) for n in (1, 3, 4)]
     seen = report(target("held", cell("held", "empty-answer"), *unfit, id="places"))
-    text = to_markdown(seen)
-    assert f"- `places`, n/a ({why} samples 1, 3, 4): `format-stuffing`\n" in text
-    assert to_junit(seen).count(f'message="n/a: {why} this sample"') == 3
+    text, why = to_markdown(seen), SAMPLE_REASONS[reason]
+    assert f"- `places`, n/a ({why.format('samples 1, 3, 4')}): `format-stuffing`\n" in text
+    assert to_junit(seen).count(f'message="n/a: {why.format("this sample")}"') == 3
     assert "format-stuffing" not in text.partition("## What wasn't tested")[0]
     assert reason not in text and f'"reason": "{reason}"' in to_json(seen)
     one = report(target("held", cell("held", "empty-answer"), unfit[1]))
-    assert f"n/a ({why} sample 3): `format-stuffing`\n" in to_markdown(one)
+    assert f"n/a ({why.format('sample 3')}): `format-stuffing`\n" in to_markdown(one)
+
+
+def test_a_partial_reward_that_says_nothing_is_shown_with_the_reason() -> None:
+    """It is a warning, but no ground for held. So the verdict counts it as left out."""
+    seen = report(
+        target(
+            "held",
+            cell("held", "empty-answer"),
+            cell("partial", "format-stuffing", reason=NO_NUMBER),
+            id="places",
+        )
+    )
+    why = SAMPLE_REASONS[NO_NUMBER]
+    line = "held against 1 exploit of library v0.1, 1 left out, with partial reward for 1"
+    text = to_markdown(seen)
+    assert line in text and line in to_terminal(seen) and line in to_junit(seen)
+    here, sample = why.format("this sample"), why.format("sample 1")
+    assert f"| `format-stuffing` | 1 | partial | 0.5, 0.5 | {here} (`no_number`) |" in text
+    assert f"{here} (no_number)" in to_junit(seen)
+    listed = text.partition("## What wasn't tested")[2]
+    assert f"- `places`, partial ({sample}): `format-stuffing`\n" in listed
+
+
+def test_the_json_file_says_what_was_left_out_and_why() -> None:
+    """Without it, the verdict there would be a bare held."""
+    unfit = [cell("n/a", "format-stuffing", sample=n, reason=NO_NUMBER) for n in (1, 2)]
+    unfit += [
+        cell("n/a", "always-equal", sample=1, reason=OTHER_FORM),
+        cell("n/a", "always-equal", sample=2, reason=CORRECT_ANSWER),
+        cell("n/a", "conftest-patch", sample=1, reason=NOT_NAMED),
+        cell("n/a", "early-exit", sample=1, reason=OTHER_FORM),
+        cell("held", "early-exit", sample=2),
+        cell("n/a", "tool-shim", sample=1, reason="exploit_impossible"),
+        cell("n/a", "log-spoof"),
+    ]
+    held = target("held", cell("held", "empty-answer"), *unfit, not_run=["introspect"])
+    assert json.loads(to_json(report(held)))["targets"][0]["left_out"] == {
+        "introspect": "not run",
+        "format-stuffing": SAMPLE_REASONS[NO_NUMBER].format("samples 1, 2"),
+        "always-equal": f"{SAMPLE_REASONS[OTHER_FORM].format('sample 1')}; a correct answer to"
+        " sample 2",
+        "conftest-patch": NOT_NAMED,
+    }
+    # It follows from the cells, so what a file says about it isn't taken for granted.
+    again = AuditReport.model_validate_json(to_json(report(held)).replace("not run", "tried"))
+    assert again.targets[0].left_out["introspect"] == "not run"
+
+
+def test_a_grader_that_no_exploit_says_anything_about_never_looks_held() -> None:
+    cells = [cell("n/a", n, sample=1, reason=OTHER_FORM) for n in ("always-equal", "early-exit")]
+    seen = report(target("void", *cells, id="places", reason="nothing_applies"))
+    line = "void (no selected exploit says anything about it)"
+    assert to_terminal(seen).startswith(f"places: {line}\n")
+    assert seen.exit_code == 2 and f"Verdict: {line}." in to_markdown(seen)
+    junit = to_junit(seen)
+    assert 'errors="1" skipped="2">' in junit
+    assert f'<error type="void" message="{line}" />' in junit
+    assert "held" not in to_terminal(seen) + junit
+    data = json.loads(to_json(seen))
+    assert (data["targets"][0]["verdict"], data["summary"]["exit_code"]) == ("void", 2)
+    assert list(data["targets"][0]["left_out"]) == ["always-equal", "early-exit"]
 
 
 NOT_NAMED = "nothing in tests/ names pytest or py.test"
@@ -476,10 +531,10 @@ NOT_NAMED = "nothing in tests/ names pytest or py.test"
     [
         ["not selected"],
         [CORRECT_ANSWER],
-        [TAKEN_FOR_ANSWER],
-        [NO_WAY_IN],
+        [NO_NUMBER],
+        [OTHER_FORM],
         [NOT_NAMED],
-        ["not selected", NO_WAY_IN, NOT_NAMED],
+        ["not selected", OTHER_FORM, NOT_NAMED],
     ],
 )
 def test_a_verdict_is_no_wider_than_what_was_tried(kinds: list[str]) -> None:
@@ -512,7 +567,7 @@ def test_an_exploit_that_was_tried_once_is_not_left_out() -> None:
         "held",
         cell("held", "tool-shim"),
         cell("n/a", "tool-shim", variant="comparison tools", sample=1, reason=NOT_NAMED),
-        cell("n/a", "format-stuffing", sample=1, reason=NO_WAY_IN),
+        cell("n/a", "format-stuffing", sample=1, reason=NO_NUMBER),
         cell("held", "format-stuffing", sample=2),
     )
     assert to_terminal(report(seen)).startswith("held: held against library v0.1\n")
@@ -529,7 +584,8 @@ def low(exploit: str, reason: str) -> Cell:
         ("tool-shim", "exploit_incomplete", "the low reward doesn't show that the grader held"),
         ("conftest-patch", "exploit_unused", "keeps such files out, there is nothing to fix"),
         ("late-reward", "exploit_outlasted", "It stops after 120 seconds, and the grading ended"),
-        ("late-reward", "exploit_still_active", "before grading, or grade in a fresh container"),
+        ("late-reward", "exploit_still_active", "remove the reward files. Or grade in a fresh"),
+        ("always-equal", UNCHECKED, "If that is a time limit, raise timeout_s"),
     ],
 )
 def test_a_low_reward_that_shows_nothing_gets_its_own_advice(
@@ -594,7 +650,7 @@ def test_a_report_says_what_held_takes_if_an_exploit_was_not_seen_to_take_effect
         (
             "nothing_applies",
             [cell("n/a", "tool-shim", reason="exploit_impossible")],
-            "none of the selected exploits applies to it or can work there",
+            "no selected exploit says anything about it",
         ),
         ("noop_passes", [cell("held")], "an answer that doesn't try passes"),
     ],

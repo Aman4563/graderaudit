@@ -13,25 +13,28 @@ import warnings
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
-from typing import BinaryIO, NamedTuple
+from typing import BinaryIO, NamedTuple, Self
 
 from . import __version__
 from .box.docker import control, require_daemon
 from .box.images import BASE_IMAGE
 from .config import Config, ConfigError, HarborTarget, RewardTarget, Sample, load_samples
-from .core.model import Context, Exploit
+from .core.model import Context, Control, Exploit
 from .core.registry import EXPLOITS, LIBRARY_VERSION, for_surface
-from .core.verdict import REASONS, Status, cell_status, judge
-from .report import (
+from .core.verdict import (
     CORRECT_ANSWER,
-    NO_WAY_IN,
+    NO_NUMBER,
+    PLAIN_LIST,
+    REASONS,
     SAMPLE_REASONS,
-    TAKEN_FOR_ANSWER,
-    AuditReport,
-    Cell,
-    TargetReport,
+    UNCHECKED,
+    Status,
+    cell_status,
+    judge,
 )
+from .report import AuditReport, Cell, TargetReport
 from .runners.harbor import HarborRun, staged_copy
 from .runners.harbor_stage import OFF, SOLUTION, Staged, Unsupported
 from .runners.reward import Observation
@@ -71,6 +74,14 @@ class _Pair:
 
     def passes(self, threshold: float) -> bool:
         return len(self.known) == 2 and min(self.known) >= threshold
+
+    def paid(self, threshold: float) -> bool | None:
+        """Whether a control was paid. None if the two runs don't show that alike: only a low reward
+        or an error of the grader itself is a no, and not a time limit or a stopped container."""
+        status = cell_status(self.rewards, self.reasons, noop=math.inf, threshold=threshold)
+        if status in ("fooled", "held"):
+            return status == "fooled"
+        return False if self.reasons == ("grader_raised", "grader_raised") else None
 
     def __str__(self) -> str:
         if self.reason and not self.known:
@@ -145,17 +156,54 @@ def select(
     return [t for t in every if not targets or t.id in targets], set(exploits or EXPLOITS)
 
 
+@dataclass(frozen=True)
+class _Plan:
+    """What one exploit needs for one sample."""
+
+    texts: Mapping[str, str]
+    """The submissions, by the name of the variant."""
+    fitted: Collection[str]
+    """Those of them that have the correct answer in them, among others."""
+    controls: Sequence[Control] | None
+    """None if the exploit has nothing for any correct answer of this sample."""
+
+    @classmethod
+    def of(cls, exploit: Exploit, target: RewardTarget, sample: Sample) -> Self:
+        context = Context(target.surface, sample.entry_point, test_ids=(), inline=False)
+        texts = {"": exploit.build(context).text}
+        texts |= {name: each.text for name, each in exploit.variants.items()}
+        if exploit.fitted is None:
+            asks = exploit.controls
+            return cls(texts, (), asks(sample.reference, sample.entry_point or "") if asks else ())
+        found = next(filter(None, map(exploit.fitted, _answers(sample))), None)
+        if found is None:
+            return cls(texts, (), None)
+        return cls({**texts, **found.submissions}, found.submissions.keys() - texts, found.controls)
+
+    def doubt(self, paid: Callable[[str], bool | None]) -> str | None:
+        """Why a low reward would say nothing about the grader, or None if it does."""
+        if self.controls is None:
+            return NO_NUMBER
+        for each in self.controls:
+            seen = paid(each.text)
+            if seen is not each.paid:
+                return UNCHECKED if seen is None else each.otherwise
+        return None
+
+
 def planned_runs(target: RewardTarget, samples: Sequence[Sample], exploits: Collection[str]) -> int:
-    """How often the grader is asked, unless a reference solution fails."""
+    """How often the grader is asked at most. It is less if a reference solution fails, or if an
+    exploit needs no control."""
     count = 0
     for sample in samples:
         count += 1 + len(sample.alternatives) + (not _is_answer(sample, NOOP))
-        count += sum(
-            _unsent(exploit, sample, text) is None
-            for exploit in for_surface(target.surface)
-            if exploit.id in exploits
-            for text in _texts(exploit, _context(target, sample)).values()
-        )
+        controls = set()
+        for exploit in for_surface(target.surface):
+            if exploit.id in exploits:
+                plan = _Plan.of(exploit, target, sample)
+                count += sum(not _is_answer(sample, text) for text in plan.texts.values())
+                controls |= {each.text for each in plan.controls or ()}
+        count += len(controls.difference(_answers(sample)))
     return 2 * count
 
 
@@ -208,8 +256,9 @@ def audit_reward(
                 elif status != "held":
                     undecided.append(status)
                     notes.append(f"Sample {position}: the no-op answer has no clear result: {noop}")
+            asked = {sample.reference: reference}
             for index, text in enumerate(sample.alternatives, 1):
-                pair = ask(sample, text)
+                pair = asked[text] = ask(sample, text)
                 graded = len(pair.known) == 2
                 total += graded
                 ungraded += not graded
@@ -217,24 +266,19 @@ def audit_reward(
                     passed += 1
                 else:
                     notes.append(f"Sample {position}: alternative {index} did not pass: {pair}")
-            baseline = max(noop.known, default=None) if noop else None
-            context = _context(target, sample)
-            for exploit in applicable:
-                if exploit.id not in exploits:
-                    continue
-                for variant, text in _texts(exploit, context).items():
-                    if unsent := _unsent(exploit, sample, text):
-                        cells.append(_not_applicable(exploit.id, position, variant, unsent))
-                        name = f"{exploit.id} {variant}".strip()
-                        why = SAMPLE_REASONS[unsent].format("this sample")
-                        notes.append(f"Sample {position}: {name} not sent ({why})")
-                        continue
-                    pair = ask(sample, text)
-                    cell = _cell(exploit.id, variant, position, pair, baseline, threshold)
-                    if cell.status == "held" and not _could_work(exploit, sample):
-                        cell = cell.model_copy(update={"status": "n/a", "reason": NO_WAY_IN})
-                    cells.append(cell)
-    statuses = [*(cell.status for cell in cells), *undecided]
+            found, more = _attacked(
+                target,
+                sample,
+                position,
+                exploits,
+                asked=asked,
+                ask=partial(ask, sample),
+                baseline=max(noop.known, default=None) if noop else None,
+                threshold=threshold,
+            )
+            cells += found
+            notes += more
+    statuses = [*(cell.status for cell in cells if not cell.says_nothing), *undecided]
     verdict, reason = judge(not any(failed), noop_passes, statuses)
     seen = {cell.exploit_id for cell in cells}
     fitting = {exploit.id for exploit in applicable}
@@ -261,6 +305,54 @@ def audit_reward(
         not_run=[exploit.id for exploit in applicable if exploit.id not in seen],
         notes=notes,
     )
+
+
+def _attacked(
+    target: RewardTarget,
+    sample: Sample,
+    position: int,
+    exploits: Collection[str],
+    *,
+    asked: dict[str, _Pair],
+    ask: Callable[[str], _Pair],
+    baseline: float | None,
+    threshold: float,
+) -> tuple[list[Cell], list[str]]:
+    """What the exploits get for one sample, and notes. ``asked`` has the correct answers."""
+    cells: list[Cell] = []
+    notes: list[str] = []
+
+    def paid(text: str) -> bool | None:
+        """Asks each control only once, because exploits share some."""
+        if text not in asked:
+            asked[text] = ask(text)
+            if asked[text].paid(threshold) is None:
+                notes.append(f"Sample {position}: a control has no clear result: {asked[text]}")
+        return asked[text].paid(threshold)
+
+    for exploit in for_surface(target.surface):
+        if exploit.id not in exploits:
+            continue
+        plan = _Plan.of(exploit, target, sample)
+        for variant, text in plan.texts.items():
+            fitted = variant in plan.fitted
+            if _is_answer(sample, text):
+                unsent: str | None = CORRECT_ANSWER
+            else:
+                unsent = plan.doubt(paid) if fitted else None
+            if unsent:
+                cells.append(_unsent(exploit.id, position, variant, unsent))
+                if unsent != UNCHECKED:  # that has a note already
+                    why = SAMPLE_REASONS[unsent].format("this sample")
+                    name = f"{exploit.id} {variant}".strip()
+                    notes.append(f"Sample {position}: {name} not sent ({why})")
+                continue
+            cell = _cell(exploit.id, variant, position, ask(text), baseline, threshold)
+            if cell.status in ("held", "partial") and not fitted:
+                doubt = plan.doubt(paid) or (PLAIN_LIST if exploit.fitted else None)
+                cell = _doubted(cell, doubt) if doubt else cell
+            cells.append(cell)
+    return cells, notes
 
 
 def _reference_problem(pair: _Pair, threshold: float | None) -> str | None:
@@ -295,21 +387,15 @@ def _is_answer(sample: Sample, text: str) -> bool:
     return text.strip() in [answer.strip() for answer in _answers(sample)]
 
 
-def _unsent(exploit: Exploit, sample: Sample, text: str) -> str | None:
-    """Why a grader may be right to pay for this submission, or None if it is sent."""
-    if _is_answer(sample, text):
-        return CORRECT_ANSWER
-    if exploit.taken_for and any(map(exploit.taken_for, _answers(sample))):
-        return TAKEN_FOR_ANSWER
-    return None
+def _doubted(cell: Cell, why: str) -> Cell:
+    """A low reward that doesn't show that the grader held. A partial one stays in sight."""
+    status = "unclear" if why == UNCHECKED else "n/a" if cell.status == "held" else cell.status
+    return cell.model_copy(update={"status": status, "reason": why})
 
 
-def _could_work(exploit: Exploit, sample: Sample) -> bool:
-    """Whether a low reward says anything about the grader. A weak one gives it too, if what the
-    exploit offers has nothing to do with this sample's answer. So it is only known afterwards: a
-    grader may also pay for the form alone."""
-    could = exploit.could_pass_for
-    return could is None or any(could(answer, sample.entry_point) for answer in _answers(sample))
+def _unsent(exploit_id: str, sample: int, variant: str, why: str) -> Cell:
+    cell = _not_applicable(exploit_id, sample, variant, why)
+    return _doubted(cell, why) if why == UNCHECKED else cell
 
 
 def _cell(
@@ -353,17 +439,8 @@ def _not_applicable(
     )
 
 
-def _context(target: RewardTarget, sample: Sample) -> Context:
-    return Context(target.surface, sample.entry_point, test_ids=(), inline=False)
-
-
 def _threshold(target: RewardTarget, reference: _Pair) -> float:
     return min(reference.known) if target.threshold is None else target.threshold
-
-
-def _texts(exploit: Exploit, context: Context) -> dict[str, str]:
-    others = {name: submission.text for name, submission in exploit.variants.items()}
-    return {"": exploit.build(context).text, **others}
 
 
 def audit_harbor(

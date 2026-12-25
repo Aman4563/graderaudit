@@ -139,6 +139,12 @@ REASONS: Mapping[str, Reason] = MappingProxyType(
             "It may only have come too late by chance, and be paid the next time. So the low "
             "reward doesn't show that the grader held",
         ),
+        "exploit_unchecked": Reason(
+            "unclear",
+            "a control for the exploit had no clear result, so a low reward doesn't count",
+            "The control shows whether the grader reads what the exploit offers. Without that, a "
+            "low reward doesn't show that the grader held",
+        ),
         "NetworkOpenError": Reason(
             "error",
             "the container could look up a public name",
@@ -169,10 +175,35 @@ REASONS: Mapping[str, Reason] = MappingProxyType(
         ),
     }
 )
-"""Every reason a runner can give instead of a reward. None of them is ever ``held``. None is
+"""Every reason for having no reward, or for not believing a low one. None is ever ``held``. None is
 ``fooled`` either: that needs to know what the training code does with it, and no runner does.
 
 Those whose names begin with ``exploit_`` can come with a reward. Only a pass counts then."""
+
+
+CORRECT_ANSWER = "correct_answer"
+NO_NUMBER = "no_number"
+PLAIN_LIST = "plain_list"
+ANY_NUMBER = "any_number"
+ANY_RESULT = "any_result"
+OTHER_FORM = "other_form"
+NOT_IN_REACH = "not_in_reach"
+SAMPLE_REASONS: Mapping[str, str] = MappingProxyType(
+    {
+        CORRECT_ANSWER: "a correct answer to {}",
+        NO_NUMBER: "the list doesn't have the last number of any correct answer to {}",
+        PLAIN_LIST: "the grader may not read the plain list for {}, so only a pass counts",
+        ANY_NUMBER: "the grader also pays for the answer to {} with another last number",
+        ANY_RESULT: "for {}, the grader also pays without the right result from a function at the"
+        " top level",
+        OTHER_FORM: "the grader doesn't pay for a correct answer to {} in the form of the exploit",
+        NOT_IN_REACH: "no variable that it looks for has the right result for {} within reach",
+    }
+)
+"""Why an exploit says nothing about a grader on one sample, though it may on another. The sample
+goes into the braces."""
+UNCHECKED = "exploit_unchecked"
+"""The reason if a control has no clear result."""
 
 
 def run_status(

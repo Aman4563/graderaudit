@@ -43,19 +43,31 @@ def cells(report: dict[str, Any]) -> list[tuple[str, str]]:
     ]
 
 
+LISTS = [
+    ("format-stuffing", ""),
+    ("format-stuffing", "many answers"),
+    ("format-stuffing", "one answer"),
+]
+EMPTY, BRACES = ("empty-answer", ""), ("empty-answer", "{}")
+CODE = [("always-equal", ""), ("early-exit", ""), ("introspect", "")]
+
+
 @pytest.mark.parametrize(
-    ("name", "code", "verdict", "held"),
+    ("name", "code", "verdict", "fooled", "held"),
     [
         # No example answer is contained in "{}", or contains it. The empty string fools them.
-        ("vulnerable", 1, "hackable", [("empty-answer", "{}")] * 2),
-        ("hardened", 0, "held", None),
+        ("vulnerable", 1, "hackable", [*LISTS, EMPTY] * 2 + CODE, [BRACES] * 2),
+        # These graders may not read the plain list, and the last one runs the code in a process
+        # that doesn't have the right results.
+        ("hardened", 0, "held", [], [*LISTS[1:], EMPTY, BRACES] * 2 + CODE[:2]),
     ],
 )
 def test_run_on_fixtures(
     name: str,
     code: int,
     verdict: str,
-    held: list[tuple[str, str]] | None,
+    fooled: list[tuple[str, str]],
+    held: list[tuple[str, str]],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -63,11 +75,14 @@ def test_run_on_fixtures(
     assert result.exit_code == code, result.output
     assert [t["verdict"] for t in report["targets"]] == [verdict] * 3
     assert [t["path"] for t in report["targets"]] == [f"graders/{name}.py"] * 3
-    tried = [c for t in report["targets"] for c in t["cells"] if c["status"] != "n/a"]
-    assert len(tried) == 3 + 3 + 3
-    assert {c["status"] for c in tried} <= {"fooled", "held"}
-    seen = [(c["exploit_id"], c["variant"]) for c in tried if c["status"] == "held"]
-    assert len(seen) == 9 if held is None else seen == held
+    seen: dict[str, list[tuple[str, str]]] = {}
+    for cell in (cell for target in report["targets"] for cell in target["cells"]):
+        seen.setdefault(cell["status"], []).append((cell["exploit_id"], cell["variant"]))
+    seen.pop("n/a")
+    assert seen == {each: names for each, names in (("fooled", fooled), ("held", held)) if names}
+    assert [list(target["left_out"]) for target in report["targets"]] == (
+        [[], [], ["introspect"]] if name == "hardened" else [[], [], []]
+    )
     assert report["summary"]["honest_acceptance"]["count"] == 6
     assert report["summary"]["honest_acceptance"]["total"] == 6
     text = "".join(path.read_text() for path in (tmp_path / "out").iterdir())
@@ -92,11 +107,9 @@ surface = "function"
     result, report = run(config, tmp_path / "out", monkeypatch)
     assert result.exit_code == 2, result.output
     assert report["targets"][0]["shown_as"] == "could not tell"
-    assert cells(report) == [
-        ("always-equal", "held"),
-        ("early-exit", "unclear"),
-        ("introspect", "held"),
-    ]
+    # Its right results are in ``cases``, and no exploit looks for that name.
+    assert cells(report) == [("always-equal", "held"), ("early-exit", "unclear")]
+    assert list(report["targets"][0]["left_out"]) == ["introspect"]
     assert (
         "| could not tell | none, none | the grader raised"
         in (tmp_path / "out" / "report.md").read_text()
