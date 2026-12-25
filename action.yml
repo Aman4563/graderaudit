@@ -47,12 +47,15 @@ runs:
         # pull request's checkout, where a pip.py would run as pip. It also makes them ignore PYTHON*
         # variables. pip starts more Pythons to build a package, without -I, so remove the variables.
         unset "${!PYTHON@}"
+        report_dir="graderaudit-report"
+        # A report that the checkout brings along must not pass for this run's. Without a slash at
+        # the end, a link is removed and what it points to stays.
+        rm -rf -- "$report_dir"
         tool="$(mktemp -d "${RUNNER_TEMP}/graderaudit.XXXXXX")"
         python3 -I -m venv "$tool"
         # From the action's own folder, not from PyPI.
         "$tool/bin/python" -I -m pip install --quiet "${GITHUB_ACTION_PATH}[harbor]"
 
-        report_dir="graderaudit-report"
         echo "report-dir=${report_dir}" >> "$GITHUB_OUTPUT"
 
         args=( run

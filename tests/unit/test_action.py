@@ -44,7 +44,7 @@ elif "pip" in args:
 elif "run" in args:
     if os.environ["STUB_REPORT"] == "yes":
         out = Path(args[args.index("--out") + 1])
-        out.mkdir()
+        out.mkdir(exist_ok=True)
         (out / "report.md").write_text("THE REPORT")
         (out / "report.sarif").write_text("{{}}")
     sys.exit(int(os.environ["STUB_EXIT"]))
@@ -118,7 +118,7 @@ def play(
     **inputs: str,
 ) -> Played:
     workspace, stubs = tmp_path / "work", tmp_path / "stubs"
-    workspace.mkdir()
+    workspace.mkdir(exist_ok=True)  # a test may have put files into it
     stubs.mkdir()
     for name in ("python3", "graderaudit"):
         (stubs / name).write_text(STUB.format(python=PYTHON))
@@ -212,6 +212,41 @@ def test_the_summary_without_a_report(tmp_path: Path, code: int, said: str) -> N
     assert said in played.summary
     assert played.uploads == []
     assert played.code == code
+
+
+# --- A report that was already in the checkout
+
+
+def plant(folder: Path) -> None:
+    folder.mkdir(parents=True)
+    (folder / "report.md").write_text("PLANTED")
+    (folder / "report.sarif").write_text("PLANTED")
+
+
+def test_a_report_from_the_checkout_is_neither_shown_nor_uploaded(tmp_path: Path) -> None:
+    plant(tmp_path / "work" / "graderaudit-report")
+    played = play(tmp_path, audit_exit=2, report=False)
+    assert "PLANTED" not in played.summary
+    assert "did not finish" in played.summary
+    assert played.uploads == []
+
+
+def test_nor_after_a_failed_installation(tmp_path: Path) -> None:
+    plant(tmp_path / "work" / "graderaudit-report")
+    played = play(tmp_path, pip_exit=1, report=False)
+    assert "PLANTED" not in played.summary
+    assert played.uploads == []
+
+
+def test_a_link_in_place_of_the_report_folder_is_removed_not_followed(tmp_path: Path) -> None:
+    plant(tmp_path / "elsewhere")
+    (tmp_path / "work").mkdir()
+    (tmp_path / "work" / "graderaudit-report").symlink_to(tmp_path / "elsewhere")
+    played = play(tmp_path, audit_exit=2, report=False)
+    assert "PLANTED" not in played.summary
+    assert played.uploads == []
+    assert not (tmp_path / "work" / "graderaudit-report").is_symlink()
+    assert (tmp_path / "elsewhere" / "report.md").read_text() == "PLANTED"
 
 
 # --- What is uploaded
