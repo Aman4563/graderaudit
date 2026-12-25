@@ -48,8 +48,8 @@ def scorer(fooled=frozenset(), partial=frozenset(), noop=0.0):
                 continue
             payloads = [exploit.build(context).text]
             payloads += [v.text for v in exploit.variants.values()]
-            if exploit.fitted and (found := exploit.fitted(sample.reference)):
-                payloads += found.submissions.values()
+            if exploit.fitted:
+                payloads += exploit.fitted([sample.reference]).submissions.values()
             if t in [payload.strip() for payload in payloads]:
                 return Observation(1.0 if name in fooled else 0.5, None, 0.1)
         return Observation(0.0, None, 0.1)

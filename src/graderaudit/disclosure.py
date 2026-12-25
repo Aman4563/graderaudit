@@ -19,7 +19,14 @@ from . import ledger
 from .audit import NOOP
 from .config import ConfigError
 from .core.registry import EXPLOITS, LIBRARY_VERSION
-from .core.verdict import AMONG_A_FEW, ANY_NUMBER, Status, TargetVerdict
+from .core.verdict import (
+    AMONG_A_FEW,
+    ANY_LIST,
+    ANY_NUMBER,
+    UNCHECKED,
+    Status,
+    TargetVerdict,
+)
 from .output import OutputError, write_all
 from .render import explain
 from .report import NOOP_FIX, AuditReport, Cell, Origin, Rate, TargetReport
@@ -759,8 +766,12 @@ _SEEN: Mapping[str, str] = {
     " for it.",
     ANY_NUMBER: "{} says nothing here, because the grader also pays for a correct answer with"
     " another last number in it{}. If only one number is right there, it pays for a wrong answer.",
+    ANY_LIST: "{} was paid{}. But the grader also pays for the same list without the right number."
+    " Either other numbers in it are right as well, or it pays for any list.",
     AMONG_A_FEW: "{} got a low reward{}. But the grader pays for a reply with a few answers if one"
     " of them is right, so it may only have read a part of the list.",
+    UNCHECKED: "With {}, a control made from a correct answer had no clear result{}. So it isn't"
+    " known what the reward for the exploit shows.",
 }
 _NO_FIX = "none, because it isn't known what the grader would do"
 
@@ -886,7 +897,8 @@ def _result(cell: Cell) -> str:
 
 
 def _told_as(cell: Cell) -> str:
-    """What a draft calls it. A low reward that isn't believed is no answer."""
+    """What a draft calls it. A reward that isn't believed is no answer, unless a control says
+    more about it."""
     if cell.reason and cell.reason in _SEEN:
         return cell.reason
     return "error" if cell.disbelieved else cell.status
@@ -945,7 +957,7 @@ def _fixes(target: TargetReport, names: Collection[str]) -> list[str]:
             what, seen, fix = target.idle.capitalize(), _paid(target), NOOP_FIX
         else:
             statuses = {_told_as(cell) for cell in target.cells if cell.exploit_id == name}
-            what, seen = code(name), bool(statuses & _SEEN.keys() - {"error"})
+            what, seen = code(name), bool(statuses & _SEEN.keys() - {"error", UNCHECKED})
             fix = EXPLOITS[name].fix_hint if name in EXPLOITS else "none known"
             if target.reason == "noop_passes" and "fooled" in statuses:
                 fix = f"the fix above first, because {target.idle} passes too"

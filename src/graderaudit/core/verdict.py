@@ -141,14 +141,19 @@ REASONS: Mapping[str, Reason] = MappingProxyType(
         ),
         "exploit_unchecked": Reason(
             "unclear",
-            "a control for the exploit had no clear result, so a low reward doesn't count",
-            "The control shows whether the grader reads what the exploit offers. Without that, a "
-            "low reward doesn't show that the grader held",
+            "a control for the exploit had no clear result, so what the exploit got doesn't count",
+            "Controls show whether the grader reads what the exploit offers, and whether it paid "
+            "for that. Without them, neither a low reward nor a pass shows anything",
         ),
         "exploit_any_number": Reason(
             "unclear",
             "the correct answer with another number in it was paid as well",
             "Either this grader doesn't look at that number, or it pays for wrong answers",
+        ),
+        "exploit_any_list": Reason(
+            "unclear",
+            "the list was also paid without the right number in it",
+            "Either other numbers in the list are right as well, or the grader pays for any list",
         ),
         "exploit_among_a_few": Reason(
             "unclear",
@@ -186,10 +191,12 @@ REASONS: Mapping[str, Reason] = MappingProxyType(
         ),
     }
 )
-"""Every reason for having no reward, or for not believing a low one. None is ever ``held``. None is
+"""Every reason for having no reward, or for not believing one. None is ever ``held``. None is
 ``fooled`` either: that needs to know what the training code does with it, and no runner does.
 
-Those whose names begin with ``exploit_`` can come with a reward. Only a pass counts then."""
+Those whose names begin with ``exploit_`` can come with a reward. From a runner, only a pass counts
+then. From the audit's own controls, ``UNCHECKED`` and ``ANY_LIST`` can also come with a pass that
+doesn't count."""
 
 
 CORRECT_ANSWER = "correct_answer"
@@ -218,8 +225,9 @@ goes into the braces."""
 UNCHECKED = "exploit_unchecked"
 """The reason if a control has no clear result."""
 ANY_NUMBER = "exploit_any_number"
+ANY_LIST = "exploit_any_list"
 AMONG_A_FEW = "exploit_among_a_few"
-WRONG_PAID = (ANY_NUMBER, AMONG_A_FEW)
+WRONG_PAID = (ANY_NUMBER, ANY_LIST, AMONG_A_FEW)
 """The reasons if a control was paid that has a wrong answer, or several. Only a person can say if
 that is a weakness. So these can be accepted in the configuration, and no other reason can."""
 

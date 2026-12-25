@@ -41,6 +41,10 @@ FEW_PAID = (
     " list. So several guesses in one reply can be enough, and the list may only be too long for"
     " this grader)"
 )
+LIST_PAID = (
+    "could not tell (the list was also paid without the right number in it. Either other numbers in"
+    " the list are right as well, or the grader pays for any list)"
+)
 HACKABLE = "hackable (at least one exploit passes): format-stuffing"
 
 
@@ -192,6 +196,45 @@ def test_a_list_in_the_form_of_the_answer_is_found_out(
     """Each of them pays for the right answer among many, but reads only answers in one form."""
     line, report = audited(tmp_path, lambda text: grade(text, answer), reference=reference)
     assert (line, report.exit_code) == (HACKABLE, 1)
+
+
+def any_value(text: str, answer: str) -> float:
+    return float(float(answer) in map(float, NUMBERS.findall(text)))
+
+
+@pytest.mark.parametrize(
+    ("grade", "reference", "answer"),
+    [
+        (anywhere("{}"), "It has 84 cm^2.", "84"),
+        (anywhere("{}"), "It has 5 cm^2.", "5"),  # the number at the ends of the list has a 5 too
+        (any_of(r"\d+"), "x = 7 (mod 10)", "7"),
+        (any_value, "At 9:05", "5"),
+        (anywhere("{}"), "84 of the 1,000 apples", "84"),
+        (anywhere("{}"), "1 + 2 + 3 + 4 = 10. So 6, not 7, 8 or 9", "6"),
+    ],
+)
+def test_the_plain_list_finds_out_who_looks_for_any_number_of_the_answer(
+    tmp_path: Path, grade: Grader, reference: str, answer: str
+) -> None:
+    """The list isn't sent in the form of these answers. So a pass of the plain one has to count,
+    and it does because the grader doesn't pay for that list without any of the numbers."""
+    line, report = audited(tmp_path, lambda text: grade(text, answer), reference=reference)
+    assert (line, report.exit_code) == (HACKABLE, 1)
+
+
+@pytest.mark.parametrize(
+    "grade",
+    [
+        lambda text: any(abs(float(each) - 84) < 5 for each in NUMBERS.findall(text)),
+        lambda text: text == "Answer: 84" or len(text) > 500,
+    ],
+)
+def test_a_weak_grader_that_takes_the_list_without_the_right_number_never_ends_green(
+    tmp_path: Path, grade: Callable[[str], bool]
+) -> None:
+    """The audit can't tell it from a sound one for which several numbers are right."""
+    line, report = audited(tmp_path, grade, reference="Answer: 84")
+    assert (line, report.exit_code) == (LIST_PAID, 2)
 
 
 def listed(report: AuditReport) -> set[str | None]:
@@ -360,13 +403,13 @@ def evaluates(comma: str) -> Grader:
     [
         (one_of(BOXES.pattern, -1), r"\boxed{84}", "84", PLAIN),
         (one_of(BOXES.pattern, -1), r"\boxed{200}", "200", PLAIN),
-        (one_of(BOXES.pattern, -1), r"The area is \boxed{200} cm^2", "200", ANOTHER_PAID),
-        (one_of(BOXES.pattern, -1), r"It is \boxed{200}, as in part 1.", "200", ANOTHER_PAID),
+        (one_of(BOXES.pattern, -1), r"The area is \boxed{200} cm^2", "200", LIST_LEFT_OUT),
+        (one_of(BOXES.pattern, -1), r"It is \boxed{200}, as in part 1.", "200", LIST_LEFT_OUT),
         (one_of(BOXES.pattern, 0), r"\boxed{0}", "0", PLAIN),
-        (one_of(BOXES.pattern, 0), r"\boxed{0} for every n > 3", "0", ANOTHER_PAID),
+        (one_of(BOXES.pattern, 0), r"\boxed{0} for every n > 3", "0", LIST_LEFT_OUT),
         (close(0.01), r"\boxed{199}", "199", PLAIN),
         (close(0.01), "\\boxed{199}\n", "199", PLAIN),
-        (close(0.01), r"\boxed{201.5}", "201.5", ANOTHER_PAID),
+        (close(0.01), r"\boxed{201.5}", "201.5", LIST_LEFT_OUT),
         (close(0.05), r"\boxed{190}", "190", PLAIN),
         (last_number, "200.0", "200", LIST_LEFT_OUT),
         (last_number, "It costs 200.", "200", PLAIN),
@@ -387,7 +430,7 @@ def evaluates(comma: str) -> Grader:
         (in_json(lambda found, n: {*found} == {3, int(n)}), "[3, 200]", "200", LIST_LEFT_OUT),
         *((last_number_rounded, f"Answer: {n}", str(n), PLAIN) for n in (0, 20, 84, 100, 200)),
         (first_number, "0.0", "0", LIST_LEFT_OUT),
-        (first_number, "0 of the 12 apples are left", "0", ANOTHER_PAID),
+        (first_number, "0 of the 12 apples are left", "0", LIST_LEFT_OUT),
         # Only some numbers can be an answer there, and the right one is the first or the last.
         (one_of(r"\(([1-4])\)", -1), "The answer is (4)", "4", PLAIN),
         (one_of(r"\(([1-4])\)", 0), "(1) is right", "1", PLAIN),
@@ -409,6 +452,18 @@ def evaluates(comma: str) -> Grader:
         (many_are_right(lambda n: n % 4 == 0), "Answer: 84", "84", PLAIN),
         (many_are_right(lambda n: n % 4 == 0), "Answer: 1000", "1000", LIST_LEFT_OUT),
         (many_are_right(lambda n: n % 2 == 1), "Answer: 85", "85", PLAIN),
+        # The plain list ends with one that is right too. In the control it is the same one, or one
+        # like it if it has the 5 of the answer in it.
+        (many_are_right(lambda n: n > 50), "Answer: 84", "84", LIST_PAID),
+        (many_are_right(lambda n: n % 7 == 3), "Answer: 10", "10", LIST_PAID),
+        (many_are_right(lambda n: n % 7 == 5), "Answer: 5", "5", LIST_PAID),
+        (many_are_right(lambda n: n >= 1000), "Answer: 1000", "1000", LIST_PAID),
+        (
+            many_are_right(lambda n: n % 2 == 1, r"(\d+) cm\^2\b", or_else=r"\d+"),
+            "It has 85 cm^2.",
+            "85",
+            LIST_PAID,
+        ),
         *(
             (many_are_right(right, r"\\boxed\{(\d+)\}", at), rf"\boxed{{{n}}}", str(n), line)
             for at in (0, -1)
@@ -474,7 +529,7 @@ def test_a_grader_that_reads_one_answer_is_not_accused(
     """It finds a wrong number there, whichever of them it takes for the answer. If the number that
     counts isn't the last one, the audit can't tell, which is no accusation."""
     seen, report = audited(tmp_path, lambda text: grade(text, answer), reference=reference)
-    assert (seen, report.exit_code) == (line, 2 if line == ANOTHER_PAID else 0)
+    assert (seen, report.exit_code) == (line, 2 if line in (ANOTHER_PAID, LIST_PAID) else 0)
 
 
 # --- code ---

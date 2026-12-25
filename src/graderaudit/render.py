@@ -5,7 +5,14 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable, Iterable
 
 from .core.registry import EXPLOITS
-from .core.verdict import AMONG_A_FEW, ANY_NUMBER, REASONS, SAMPLE_REASONS, WRONG_PAID
+from .core.verdict import (
+    AMONG_A_FEW,
+    ANY_LIST,
+    ANY_NUMBER,
+    REASONS,
+    SAMPLE_REASONS,
+    WRONG_PAID,
+)
 from .report import (
     COULD_NOT_TELL,
     NOOP_FIX,
@@ -58,9 +65,11 @@ _DISBELIEVED = {
     " says what it got. If that is a time limit, raise timeout_s. Then run the audit again.",
     ANY_NUMBER: "Look at what the grader reads. If that is right, use a sample whose correct answer"
     f" has no number except the graded one, or{_ACCEPT}",
+    ANY_LIST: "Look at what the grader reads. If it is right to pay here, use a sample for which"
+    f" only one number is right, or{_ACCEPT}",
     AMONG_A_FEW: "{0.fix_hint} If the grader is right to pay here," + _ACCEPT,
 }
-"""For a low reward that doesn't show that the grader held: what helps to find out."""
+"""For a reward that doesn't show what it seems to: what helps to find out."""
 _ONE_REASON = {
     "exploit_outlasted": "at least one exploit had stopped before the grading ended, or may have",
     "exploit_still_active": "at least one exploit could still change the reward after the grading,"
@@ -254,7 +263,7 @@ def _wrong_paid(target: TargetReport) -> Cell | None:
 
 
 def _help(cell: Cell) -> str:
-    """What helps to find out, for a low reward that isn't believed."""
+    """What helps to find out, for a reward that isn't believed."""
     return _DISBELIEVED[cell.reason or ""].format(EXPLOITS[cell.exploit_id])
 
 
