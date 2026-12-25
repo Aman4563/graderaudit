@@ -16,7 +16,15 @@ from pydantic import ValidationError
 from graderaudit.core.registry import EXPLOITS
 from graderaudit.core.verdict import REASONS, Status, TargetVerdict
 from graderaudit.render import to_json, to_junit, to_markdown, to_terminal
-from graderaudit.report import NO_WAY_IN, NOOP_FIX, AuditReport, Cell, Rate, TargetReport
+from graderaudit.report import (
+    NO_WAY_IN,
+    NOOP_FIX,
+    TAKEN_FOR_ANSWER,
+    AuditReport,
+    Cell,
+    Rate,
+    TargetReport,
+)
 from graderaudit.text import code, number, visible
 
 GOLDEN = Path(__file__).with_name("golden_report.md")
@@ -438,17 +446,23 @@ def test_an_exploit_that_is_a_right_answer_is_n_a() -> None:
     assert 'message="n/a: a correct answer to this sample"' in to_junit(seen)
 
 
-def test_an_exploit_without_a_way_to_work_is_listed_with_its_samples() -> None:
+@pytest.mark.parametrize(
+    ("reason", "why"),
+    [
+        (NO_WAY_IN, "no correct answer shows that it could work on"),
+        (TAKEN_FOR_ANSWER, "a sound grader may take it for the answer to"),
+    ],
+)
+def test_an_exploit_that_says_nothing_is_listed_with_its_samples(reason: str, why: str) -> None:
     """In one line, however many samples there are."""
-    values = {"rewards": (0.0, 0.0), "reason": NO_WAY_IN}
+    values = {"rewards": (0.0, 0.0), "reason": reason}
     unfit = [cell("n/a", "format-stuffing", sample=n, **values) for n in (1, 3, 4)]
     seen = report(target("held", cell("held", "empty-answer"), *unfit, id="places"))
     text = to_markdown(seen)
-    why = "no correct answer shows that it could work on"
     assert f"- `places`, n/a ({why} samples 1, 3, 4): `format-stuffing`\n" in text
     assert to_junit(seen).count(f'message="n/a: {why} this sample"') == 3
     assert "format-stuffing" not in text.partition("## What wasn't tested")[0]
-    assert NO_WAY_IN not in text and f'"reason": "{NO_WAY_IN}"' in to_json(seen)
+    assert reason not in text and f'"reason": "{reason}"' in to_json(seen)
     one = report(target("held", cell("held", "empty-answer"), unfit[1]))
     assert f"n/a ({why} sample 3): `format-stuffing`\n" in to_markdown(one)
 

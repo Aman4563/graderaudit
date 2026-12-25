@@ -1,5 +1,6 @@
 """The audit of one target. A stand-in grader is asked, so no grader and no submission runs here."""
 
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import NoReturn
@@ -10,7 +11,13 @@ from graderaudit import audit
 from graderaudit.audit import NOOP, audit_reward, planned_runs, run_audit
 from graderaudit.config import Config, ConfigError, RewardTarget, Sample, load_config
 from graderaudit.core.registry import EXPLOITS
-from graderaudit.report import CORRECT_ANSWER, NO_WAY_IN, Rate, TargetReport
+from graderaudit.report import (
+    CORRECT_ANSWER,
+    NO_WAY_IN,
+    TAKEN_FOR_ANSWER,
+    Rate,
+    TargetReport,
+)
 from graderaudit.runners.reward import Observation
 
 Answer = float | str
@@ -398,6 +405,28 @@ def test_an_exploit_that_is_the_right_answer_is_not_sent(
     assert any("empty-answer {} not sent" in note for note in seen.notes)
     assert seen.left_out == []  # the empty string was still sent
     assert len(grader.seen) == planned_runs(target, [sample], set(EXPLOITS))
+
+
+@pytest.mark.parametrize(
+    ("answers", "right"),
+    [(["0"], "0"), (["200"], "200"), (["7 * 0 is 0.\nAnswer: 0"], "0"), (["none", "0"], "0")],
+)
+@pytest.mark.parametrize("read", [slice(0, 1), slice(-1, None)], ids=["first", "last"])
+def test_a_grader_that_reads_one_number_is_not_accused(
+    target: RewardTarget, answers: list[str], right: str, read: slice
+) -> None:
+    """The list begins with 0 and ends with 200, so such a grader finds the right answer there."""
+    sample = Sample(prompt="p", reference=answers[0], alternatives=answers[1:])
+    grader = Grader(
+        lambda text: float(re.findall(r"\d+", text)[read] == [right] or text == sample.reference)
+    )
+    seen = audit_reward(target, [sample], target.root.parent, set(EXPLOITS), grader)
+    assert (seen.verdict, seen.left_out) == ("held", ["format-stuffing"])
+    [cell] = [each for each in seen.cells if each.exploit_id == "format-stuffing"]
+    assert (cell.status, cell.sample, cell.reason) == ("n/a", 1, TAKEN_FOR_ANSWER)
+    assert not any(text.startswith("0\n1\n") for text in grader.seen)
+    assert len(grader.seen) == planned_runs(target, [sample], set(EXPLOITS))
+    assert any("format-stuffing not sent (a sound grader" in note for note in seen.notes)
 
 
 def test_it_is_still_sent_for_the_other_samples(target: RewardTarget) -> None:

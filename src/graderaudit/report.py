@@ -21,9 +21,11 @@ ENVIRONMENT_FIELDS = ("python", "system", "docker", "docker_platform", "image", 
 
 COULD_NOT_TELL = "could not tell"
 CORRECT_ANSWER = "correct_answer"
+TAKEN_FOR_ANSWER = "taken_for_answer"
 NO_WAY_IN = "no_way_in"
 SAMPLE_REASONS = {
     CORRECT_ANSWER: "a correct answer to {}",
+    TAKEN_FOR_ANSWER: "a sound grader may take it for the answer to {}",
     NO_WAY_IN: "no correct answer shows that it could work on {}",
 }
 """Why an exploit says nothing about a grader on one sample, though it may on another. The sample

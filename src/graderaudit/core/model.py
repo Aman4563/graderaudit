@@ -118,8 +118,11 @@ class Exploit:
     """For a reward function: whether a weak grader that wants this correct answer could pay for the
     submission, given the answer and the sample's entry point. If that is so for none of a sample's
     correct answers, a low reward there says nothing about the grader. None if it always could."""
+    taken_for: Callable[[str], bool] | None = None
+    """For a reward function: whether a sound grader, too, may take the submission for this correct
+    answer. It isn't sent to such a sample, because paying for it there is no weakness."""
     counts_if: str = ""
-    """What ``could_pass_for`` looks for, in whole sentences for the catalogue."""
+    """What these two look for, in whole sentences for the catalogue."""
     needs: Mapping[str, tuple[str, ...]] = field(default_factory=dict, compare=False)
     """For a box, and by the name of the variant, "" for the main one: programs that the submission
     changes something for. If the task's ``tests`` folder names none of them, it isn't sent, because

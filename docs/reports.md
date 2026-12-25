@@ -184,7 +184,9 @@ less than the no-op, or gets 0 or less without beating it.
 An exploit or no-op that is a right answer to a sample isn't sent for that sample. For example, `{}`
 can be the correct result of extracting JSON. It counts as n/a, and the report has a note. Only an
 exact match with the reference or an alternative is recognised, apart from space around it. So list
-other forms of such an answer under `alternatives`.
+other forms of such an answer under `alternatives`. `format-stuffing` isn't sent either when the
+answer is 0 or 200: its list begins with the one and ends with the other, so a sound grader that
+reads only the first or the last number would pay for it.
 
 **If an exploit had no way to work.** `format-stuffing` lists the whole numbers from 0 to 200. When
 the answer is Paris or 1,024, a grader that only searches the text for the answer doesn't find it
