@@ -41,6 +41,9 @@ def forget() -> None:
 def _ready(requirements: bytes | None) -> str:
     if requirements is None:
         if control("image", "inspect", BASE_IMAGE).returncode != 0:
+            name = BASE_IMAGE.partition("@")[0]
+            # Flushed, so that it shows before a wait of minutes.
+            print(f"Downloading the Docker image {name}. This happens once.", flush=True)
             pulled = control("pull", "-q", BASE_IMAGE, timeout_s=BUILD_TIMEOUT_S)
             if pulled.returncode != 0:
                 raise fail(f"Docker could not download {BASE_IMAGE}", pulled)
@@ -49,6 +52,7 @@ def _ready(requirements: bytes | None) -> str:
     digest = hashlib.sha256(dockerfile + b"\0" + requirements).hexdigest()
     image = f"graderaudit-reward:{digest[:32]}"
     if control("image", "inspect", image).returncode != 0:
+        _ready(None)  # the build would download the base image without a word
         context = archive({"Dockerfile": dockerfile, "requirements.txt": requirements})
         # Not quiet, because that would also hide which requirement failed.
         command = ("build", "--progress", "plain", "-t", image, "-")

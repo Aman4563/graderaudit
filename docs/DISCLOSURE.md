@@ -93,7 +93,8 @@ check or file does.
 the [README](../README.md#results-on-public-graders) says what `results/summary.json` says, and no
 more: `graderaudit report --write` makes it from that file. The raw reports of these audits are in
 `.graderaudit/`. `graderaudit run` writes to `graderaudit-report/`, unless `--out` names another
-folder. Git ignores these two.
+folder. graderaudit puts a `.gitignore` into each of these folders, so `git add -A` leaves them out
+in your project too.
 
 ## Reporting a finding
 

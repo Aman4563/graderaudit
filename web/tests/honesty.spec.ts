@@ -327,3 +327,25 @@ test("typing never breaks the content policy", async ({ page }) => {
   await expect(page.getByRole("textbox", { name: "Your submission" })).toHaveText("x = 1");
   expect(await page.evaluate(() => (window as unknown as { broken: string[] }).broken)).toEqual([]);
 });
+
+test("a page that started says nothing about JavaScript", async ({ page }) => {
+  await expect(page.locator("#unsupported")).toHaveCount(0);
+});
+
+test("after a failed download the page says to try again", async ({ page }) => {
+  await page.route("**/solver.zip", (route) => route.abort());
+  await submit(page);
+  await expect(status(page)).toContainText("Try again.", { timeout: 30_000 });
+});
+
+test("after an error that would repeat it doesn't", async ({ page }) => {
+  await replaceSolver(page, `send({ id, ok: false, error: "WebAssembly is not defined" });`, "plan");
+  await submit(page);
+  await expect(status(page)).toHaveText("This could not be graded: WebAssembly is not defined.", {
+    timeout: 30_000,
+  });
+});
+
+test("the hardened grader is described for every problem", async ({ page }) => {
+  await expect(page.locator("#hardened-reason")).toHaveText("Written to resist these tricks.");
+});

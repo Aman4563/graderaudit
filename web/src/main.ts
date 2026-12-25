@@ -1,7 +1,7 @@
 import { createEditor } from "./editor";
 import { element, explain, fillGallery, sourceLink } from "./gallery";
 import { grade, type GradeResult, type Grades } from "./grade";
-import { onProgress, run } from "./run";
+import { onProgress, PassingError, run } from "./run";
 import { fromFragment, toFragment } from "./share";
 import { graderSource } from "./source";
 import {
@@ -157,7 +157,7 @@ function clearResults(): void {
     $(`${grader}-marks`).textContent = "";
   }
   $("naive-reason").textContent = "Written the obvious way.";
-  $("hardened-reason").textContent = "Keeps the answers away from the code.";
+  $("hardened-reason").textContent = "Written to resist these tricks.";
   $("signatures").replaceChildren();
   $("disagreement").textContent = "";
 }
@@ -272,7 +272,8 @@ async function gradeCurrent(): Promise<void> {
       tell(`You changed the code. Grade it again.${timedOut ? ` ${STILL_BUSY}` : ""}`);
     }
   } catch (error) {
-    tell(`This could not be graded: ${(error as Error).message}. Try again.`);
+    const again = error instanceof PassingError ? " Try again." : "";
+    tell(`This could not be graded: ${(error as Error).message}.${again}`);
   } finally {
     onProgress.listener = undefined;
     progress.hidden = true;
@@ -375,4 +376,5 @@ openLink();
 
 // For the tests, and for trying graders from the console.
 Object.assign(window, { graderaudit: { run, grade } });
+if (typeof WebAssembly === "object") $("unsupported").remove();
 document.documentElement.dataset["ready"] = "true";

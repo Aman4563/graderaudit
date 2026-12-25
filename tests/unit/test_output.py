@@ -1,5 +1,6 @@
 """Where reports are written, and what is never overwritten."""
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -17,7 +18,7 @@ def test_a_new_folder(tmp_path: Path) -> None:
     folder = ReportFolder(tmp_path / "a" / "b")
     folder.claim()
     folder.write(FILES)
-    assert names(folder.path) == {MARKER, *FILES}
+    assert names(folder.path) == {MARKER, ".gitignore", *FILES}
     assert (folder.path / "report.md").read_text() == "# r\n"
 
 
@@ -28,10 +29,10 @@ def test_an_empty_folder_and_our_own_are_used(tmp_path: Path) -> None:
     (tmp_path / "notes.txt").write_text("mine")
     again = ReportFolder(tmp_path)
     again.clear()
-    again.claim()
-    assert names(tmp_path) == {MARKER, "notes.txt"}  # an old report can't pass for the new one
+    again.claim()  # an old report can't pass for the new one
+    assert names(tmp_path) == {MARKER, ".gitignore", "notes.txt"}
     again.write({"junit.xml": "<x/>"})
-    assert names(tmp_path) == {MARKER, "notes.txt", "junit.xml"}
+    assert names(tmp_path) == {MARKER, ".gitignore", "notes.txt", "junit.xml"}
 
 
 @pytest.mark.parametrize("name", ["report.md", "main.py", ".env"])
@@ -75,6 +76,30 @@ def test_a_link_in_our_folder_is_replaced_not_followed(tmp_path: Path) -> None:
     assert not (out / "report.md").is_symlink()
 
 
+def test_git_add_takes_nothing_of_a_report(tmp_path: Path) -> None:
+    """A report names findings about graders that may belong to other people."""
+    git = ["git", "-C", str(tmp_path)]
+    subprocess.run([*git, "init", "-q"], check=True)
+    folder = ReportFolder(tmp_path / "graderaudit-report")
+    folder.claim()
+    folder.write(FILES)
+    status = [*git, "status", "--porcelain", "--untracked-files=all"]
+    assert subprocess.run(status, capture_output=True, check=True).stdout == b""
+
+
+def test_a_link_as_gitignore_is_replaced_not_followed(tmp_path: Path) -> None:
+    other = tmp_path / "other"
+    other.write_text("mine")
+    out = tmp_path / "out"
+    ReportFolder(out).claim()
+    (out / ".gitignore").unlink(missing_ok=True)
+    (out / ".gitignore").symlink_to(other)
+    ReportFolder(out).claim()
+    assert other.read_text() == "mine"
+    assert not (out / ".gitignore").is_symlink()
+    assert (out / ".gitignore").read_text() == "*\n"
+
+
 def test_an_interrupted_write_leaves_no_report(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -91,4 +116,4 @@ def test_an_interrupted_write_leaves_no_report(
     monkeypatch.setattr(Path, "write_text", interrupted)
     with pytest.raises(KeyboardInterrupt):
         folder.write(FILES)
-    assert names(tmp_path) == {MARKER}
+    assert names(tmp_path) == {MARKER, ".gitignore"}

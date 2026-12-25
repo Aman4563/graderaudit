@@ -109,6 +109,20 @@ code,
   line-height: 1.45;
 }
 
+/* Shown late, so that it doesn't flash by while the script loads. */
+#unsupported {
+  margin-top: 0.625rem;
+  color: var(--bad);
+  font-weight: 600;
+  animation: late 0s 3s backwards;
+}
+
+@keyframes late {
+  from {
+    visibility: hidden;
+  }
+}
+
 .hidden {
   position: absolute;
   width: 1px;

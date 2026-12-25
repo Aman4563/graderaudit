@@ -13,7 +13,12 @@ permissions:
 
 jobs:
   audit:
-    runs-on: ubuntu-latest
+    # The Action installs with the runner's own Python: 3.12 on the first, 3.14 on the second.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-latest]
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,7 +30,8 @@ jobs:
         run: |
           # Any failure of git counts as a change.
           if git diff --quiet "${BASE}...HEAD" -- \
-            action.yml src pyproject.toml .github/workflows/demo-action.yml
+            action.yml src pyproject.toml uv.lock requirements-action.txt \
+            .github/workflows/demo-action.yml
           then echo "changed-only=true" >> "$GITHUB_OUTPUT"
           else echo "changed-only=false" >> "$GITHUB_OUTPUT"
           fi
