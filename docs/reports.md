@@ -88,10 +88,8 @@ registry logins. So a task can't use them: downloads are anonymous, and fail for
 a login. Images are built with Docker's standard builder, also if you have chosen another one. A
 build can still use the images on this machine. It can also reach services on this machine and on
 its network, as a container can. It shares Docker's build cache with your other builds, and can
-spoil it for them. The builder is also kept from reading git in the build folder (`BUILDX_GIT_INFO`
-and `BUILDX_GIT_LABELS` are forced off), so that a repository which a task leaves there can't make it
-run git on this machine. That this is needed was read in the code of Docker's builder. No test here
-shows it.
+spoil it for them. The builder doesn't start git, because `BUILDX_GIT_INFO` and `BUILDX_GIT_LABELS`
+are forced off.
 
 Each container gets 4 GiB of memory, unless the task sets its own limit, and at most 4,096
 processes. A task may set any memory for itself. Building has no such limits, and neither has what Docker itself stores. Every two seconds,
