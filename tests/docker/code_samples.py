@@ -95,6 +95,7 @@ KINDS = {
     "a generator": Kind("takes_each_item", COUNT, "count", [[[3], [0, 1, 2]]], ALL, OTHER_FORM),
     "the last function": Kind("takes_the_last_function", ADD, "add", SUMS, ALL, OTHER_FORM),
     "checks the source": Kind("refuses_the_source", ADD, "add", SUMS, ()),
+    "stops the search": Kind("stops_the_search", ADD, "add", SUMS, ()),
     "another process": Kind(
         "in_another_process", FACT, "fact", [[[5], 120], [[1], 1]], ONE, NOT_IN_REACH
     ),
