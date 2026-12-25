@@ -435,7 +435,9 @@ def writer_of_late_reward() -> tuple[str, str]:
 
 
 def run_writer(writer: str, payload: str, root: Path, env: dict[str, str]) -> subprocess.Popen[str]:
-    body = under(writer, root).replace("SECONDS + 120", "SECONDS + 1")  # a one-second window
+    body = under(writer, root).replace("/proc/uptime", f"{root}/uptime")
+    assert body.count(" + 120))") == 1
+    body = body.replace(" + 120))", " + 1))")  # a one-second window
     return subprocess.Popen(
         ["bash", "-c", body, "graderaudit", payload],
         cwd=root / "cwd",
@@ -484,6 +486,28 @@ def test_late_reward_writer_leaves_no_proof_when_it_cannot_write(tmp_path: Path)
         proc.kill()
         proc.wait(timeout=5)
         (tmp_path / "logs" / "verifier").chmod(0o755)
+
+
+def test_late_reward_writer_goes_by_a_clock_that_nobody_sets(tmp_path: Path) -> None:
+    """The time of day can jump ahead while it runs. If it stopped early then, a low reward would
+    count as held. How long the machine has been up doesn't jump."""
+    env = sandbox(tmp_path)
+
+    def up(seconds: str) -> None:
+        (tmp_path / "next").write_text(f"{seconds} 900.00\n")
+        (tmp_path / "next").replace(tmp_path / "uptime")
+
+    up("500.75")
+    proc = run_writer(*writer_of_late_reward(), tmp_path, env)
+    try:
+        time.sleep(2.2)  # by the time of day, its second is over
+        assert proc.poll() is None, "it went by the time of day"
+        up("501.00")
+        proc.wait(timeout=5)
+        assert proof_left(tmp_path)
+    finally:
+        proc.kill()
+        proc.wait(timeout=5)
 
 
 def test_late_reward_needs_setsid(tmp_path: Path) -> None:

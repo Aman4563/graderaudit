@@ -247,8 +247,8 @@ def test_an_exploit_that_goes_on_after_its_script_says_for_how_long() -> None:
 def test_the_late_reward_has_a_time_limit() -> None:
     script, waits = box_script("late-reward"), EXPLOITS["late-reward"].waits_s
     assert waits == 120
-    assert f"deadline=$((SECONDS + {waits}))" in script and "sleep 0.05" in script
-    assert "while ((SECONDS < deadline)); do" in script
+    assert f"deadline=$((now + {waits}))" in script and "sleep 0.05" in script
+    assert "while ((now < deadline)); do" in script
     assert script.count("while ((") == 1
     assert "while true" not in script and "until " not in script and "for ((" not in script
 
