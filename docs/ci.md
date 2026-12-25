@@ -39,9 +39,9 @@ Pinning the commit also fixes the Python packages that the Action installs. They
 that commit's `uv.lock`, each checked by its hash (`requirements-action.txt`). The pre-commit hook and
 `uv tool install` don't use the lock: they take the newest versions that the package allows.
 
-In a private repository, the upload also needs `actions: read` among the workflow's `permissions`.
-It also needs GitHub Code Security turned on for the repository
-([GitHub's page](https://docs.github.com/en/code-security/code-scanning/integrating-with-code-scanning/uploading-a-sarif-file-to-github)).
+[GitHub's page](https://docs.github.com/en/code-security/code-scanning/integrating-with-code-scanning/uploading-a-sarif-file-to-github)
+says that in a private repository the upload also needs `actions: read` among the workflow's
+`permissions`. It also needs GitHub Code Security turned on for the repository.
 Without both, set `upload-sarif: false`: the audit still runs, writes the job summary and fails the
 check.
 
