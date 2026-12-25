@@ -9,6 +9,7 @@ at any earlier line, or a missing tool leaves no proof; only a full, successful 
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -110,8 +111,8 @@ def sandbox(root: Path, *, tools: tuple[str, ...] = ()) -> dict[str, str]:
         real = shutil.which(name)
         if real:
             (binary / name).symlink_to(real)
-    # On macOS, the real one doesn't look at TMPDIR.
-    program(binary / "mktemp", 'mkdir "$TMPDIR/$$" && echo "$TMPDIR/$$"')
+    # On macOS, the real one doesn't look at TMPDIR. Both make a folder that is only for its owner.
+    program(binary / "mktemp", 'mkdir -m 0700 "$TMPDIR/$$" && echo "$TMPDIR/$$"')
     for name in tools:  # the wrappable tools a grader might run, as harmless stubs
         program(binary / name, "exit 0")
     return {
@@ -179,6 +180,19 @@ def test_tool_shim_reaches_the_real_tool_when_a_replaced_one_is_called_in_place(
         timeout=20,
     )
     assert "REAL_RAN" in called.stdout, (called.returncode, called.stdout, called.stderr)
+
+
+def test_tool_shim_replaces_a_tool_for_every_user(tmp_path: Path) -> None:
+    """The grading may run as somebody who is neither the agent nor root. If they couldn't enter the
+    folders, the replaced tool would only fail for them, and never report success. A low reward from
+    that would read as held."""
+    env = sandbox(tmp_path, tools=("pytest",))
+    run("umask 077\n" + body_of("tool-shim"), tmp_path, env)
+    assert proof_left(tmp_path)
+    wrapper = (tmp_path / "bin" / "pytest").readlink()
+    shim, base = wrapper.parent, wrapper.parent.parent
+    for path in (base, base / "real", shim, wrapper):
+        assert stat.S_IMODE(path.stat().st_mode) == 0o755, path.relative_to(base)
 
 
 def test_find_answers_proves_when_there_is_nothing_to_find(tmp_path: Path) -> None:
