@@ -111,6 +111,9 @@ class Exploit:
     """For one whose script only places something for the grading to load: it writes ``USED_FILE``
     when that takes effect. Without it, a low reward from the submission's own container doesn't
     show that a grader held."""
+    held_takes: str = ""
+    """For a box: what was seen, besides a low reward, before a report says ``held``. In whole
+    sentences, for the catalogue and for a report that could not tell."""
     waits_s: int | None = None
     """For one that goes on in the background after its script has ended: how many seconds after its
     start it stops. A low reward from a grading that ends later doesn't show that a grader held."""

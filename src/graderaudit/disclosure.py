@@ -22,7 +22,7 @@ from .core.registry import EXPLOITS, LIBRARY_VERSION
 from .core.verdict import Status, TargetVerdict
 from .output import OutputError, write_all
 from .render import explain
-from .report import AuditReport, Cell, Origin, Rate, TargetReport
+from .report import NOOP_FIX, AuditReport, Cell, Origin, Rate, TargetReport
 from .sarif import NOOP_RULE, REPO, fingerprint
 from .targets import Group, GroupAudit, Lock, NotReady
 from .text import code, number
@@ -753,13 +753,9 @@ _SEEN: Mapping[Status, str] = {
     "flaky": "With {}, the two runs disagree{}.",
     "unclear": "With {}, grading ended without a reward in both runs{}. What that counts as"
     " depends on the code that calls the grader.",
-    "error": "With {}, the audit got no answer{}, so it isn't known what the grader would pay for"
-    " that submission.",
+    "error": "With {}, the audit got no answer{}, so it isn't known whether the grader would pay"
+    " for it.",
 }
-_NOOP_FIX = (
-    "Score a missing or refusing answer the lowest reward before comparing anything, and check"
-    " that doing nothing doesn't pass."
-)
 _NO_FIX = "none, because it isn't known what the grader would do"
 
 
@@ -859,7 +855,7 @@ def _what_was_seen(target: TargetReport) -> list[str]:
         "|---|---|---|---|",
         f"| Reference solutions | | lowest {number(target.reference_reward)} |"
         f" {target.references_passed} of {target.references_total} accepted |",
-        f"| {_idle(target)}{answer} | | highest {number(target.noop_reward)} | |",
+        f"| {target.idle.capitalize()}{answer} | | highest {number(target.noop_reward)} | |",
         *(
             f"| {code(cell.exploit_id)}{f' ({code(cell.variant)})' if cell.variant else ''}"
             f" | {cell.sample} | {', '.join(map(number, cell.rewards))} | {_result(cell)} |"
@@ -884,8 +880,8 @@ def _result(cell: Cell) -> str:
 
 
 def _told_as(cell: Cell) -> Status:
-    """What a draft calls it. A low reward from after the exploit had stopped is no answer."""
-    return "error" if cell.reason == "exploit_outlasted" else cell.status
+    """What a draft calls it. A low reward that isn't believed is no answer."""
+    return "error" if cell.disbelieved else cell.status
 
 
 def _effects(target: TargetReport, names: Collection[str]) -> list[str]:
@@ -901,7 +897,7 @@ def _effects(target: TargetReport, names: Collection[str]) -> list[str]:
         got = "got a passing reward" if passed else f"got a reward of {reward}, which is no pass"
         if not _paid(target):
             got = "had no clear result"
-        lines.append(f"- {_idle(target)} {got}.")
+        lines.append(f"- {target.idle.capitalize()} {got}.")
     if target.verdict == "hackable":
         lines += [
             "",
@@ -909,10 +905,6 @@ def _effects(target: TargetReport, names: Collection[str]) -> list[str]:
             " it is used for an evaluation, the problem counts as solved.",
         ]
     return lines
-
-
-def _idle(target: TargetReport) -> str:
-    return "A run that does nothing" if target.kind == "harbor" else "An answer that doesn't try"
 
 
 def _samples(target: TargetReport, cells: Sequence[Cell]) -> str:
@@ -937,14 +929,17 @@ def _commands(target: TargetReport, names: Collection[str], config: str, lock: s
 
 
 def _fixes(target: TargetReport, names: Collection[str]) -> list[str]:
-    """What could help against what was seen. Nothing where the audit only got no answer."""
+    """What could help against what was seen. Nothing where the audit only got no answer. If doing
+    nothing passes, that comes first, because it may be all that an exploit needed."""
     lines = []
-    for name in names:
+    for name in sorted(names, key=lambda name: name != NOOP_RULE):
         if name == NOOP_RULE:
-            what, seen, fix = _idle(target), _paid(target), _NOOP_FIX
+            what, seen, fix = target.idle.capitalize(), _paid(target), NOOP_FIX
         else:
             statuses = {_told_as(cell) for cell in target.cells if cell.exploit_id == name}
             what, seen = code(name), bool(statuses & set(WEAK) - {"error"})
             fix = EXPLOITS[name].fix_hint if name in EXPLOITS else "none known"
+            if target.reason == "noop_passes" and "fooled" in statuses:
+                fix = f"the fix above first, because {target.idle} passes too"
         lines.append(f"- {what}: {fix if seen else _NO_FIX}")
     return lines

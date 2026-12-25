@@ -135,6 +135,20 @@ def test_a_noop_that_passes_is_its_own_rule(tmp_path: Path) -> None:
     doc = validate(report, config, config_file, tmp_path)
     noop = [r for r in doc["runs"][0]["results"] if r["ruleId"] == NOOP_RULE]
     assert len(noop) == 1 and noop[0]["level"] == "error"
+    assert "An answer that doesn't try passes" in noop[0]["message"]["text"]
+
+
+def test_what_passes_beside_the_noop_points_to_it(tmp_path: Path) -> None:
+    first = "An answer that doesn't try passes too. Fix that first."
+    for noop in (1.0, 0.0):
+        found = build(tmp_path, GRADER, fooled={"empty-answer"}, noop=noop)
+        doc = validate(*found, tmp_path)
+        [message] = [
+            each["message"]["text"]
+            for each in doc["runs"][0]["results"]
+            if each["ruleId"] == "empty-answer"
+        ]
+        assert (first in message) is (noop == 1.0)
 
 
 def test_location_is_the_def_line(tmp_path: Path) -> None:

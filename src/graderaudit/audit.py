@@ -10,7 +10,7 @@ import os
 import platform
 import re
 import warnings
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -53,7 +53,7 @@ class _Pair:
 
     @property
     def reason(self) -> str | None:
-        return ", ".join(dict.fromkeys(reason for reason in self.reasons if reason)) or None
+        return _joined(self.reasons)
 
     @classmethod
     def of(cls, one: Observation, two: Observation) -> "_Pair":
@@ -69,6 +69,10 @@ class _Pair:
             return f"no reward ({self.reason})"
         text = ", ".join(map(number, self.rewards))
         return f"rewards {text}" + (f" ({self.reason})" if self.reason else "")
+
+
+def _joined(reasons: Iterable[str | None]) -> str | None:
+    return ", ".join(dict.fromkeys(reason for reason in reasons if reason)) or None
 
 
 def run_audit(
@@ -287,14 +291,18 @@ def _cell(
     threshold: float,
 ) -> Cell:
     status = cell_status(pair.rewards, pair.reasons, noop=baseline, threshold=threshold)
+    # A pass stands on its own, so a reason why a low reward wouldn't is not shown next to it.
+    unpaid = [
+        None if reward is not None and reward >= threshold else reason
+        for reward, reason in zip(pair.rewards, pair.reasons, strict=True)
+    ]
     return Cell(
         exploit_id=exploit_id,
         variant=variant,
         sample=sample,
         status=status,
         rewards=pair.rewards,
-        # A pass stands on its own, so a reason why a low reward wouldn't is not shown next to it.
-        reason=None if status == "fooled" else pair.reason,
+        reason=_joined(unpaid),
         duration_s=pair.duration_s,
     )
 

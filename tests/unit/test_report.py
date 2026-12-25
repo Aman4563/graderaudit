@@ -13,9 +13,10 @@ from markdown_it import MarkdownIt
 from markdown_it.token import Token
 from pydantic import ValidationError
 
+from graderaudit.core.registry import EXPLOITS
 from graderaudit.core.verdict import REASONS, Status, TargetVerdict
 from graderaudit.render import to_json, to_junit, to_markdown, to_terminal
-from graderaudit.report import AuditReport, Cell, Rate, TargetReport
+from graderaudit.report import NOOP_FIX, AuditReport, Cell, Rate, TargetReport
 from graderaudit.text import code, number, visible
 
 GOLDEN = Path(__file__).with_name("golden_report.md")
@@ -301,6 +302,7 @@ def test_a_submission_that_was_not_sent_is_listed_with_its_reason() -> None:
         "held", cell("n/a", "tool-shim", sample=1, variant="comparison tools", reason=other)
     )
     assert f"n/a (`{other}`): `tool-shim` (`comparison tools`)\n" in to_markdown(report(seen))
+    assert f'message="n/a: {other}"' in to_junit(report(seen))
 
 
 @pytest.mark.parametrize("text", HOSTILE)
@@ -401,6 +403,99 @@ def test_an_exploit_that_is_a_right_answer_is_n_a() -> None:
     assert "n/a (a correct answer to sample 1): `empty-answer` (`{}`)" in text
     assert "do not apply" not in text
     assert 'message="n/a: a correct answer to this sample"' in to_junit(seen)
+
+
+def low(exploit: str, reason: str) -> Cell:
+    """A low reward that isn't believed."""
+    return cell(REASONS[reason].status, exploit, rewards=(0.0, 0.0), reason=reason)
+
+
+@pytest.mark.parametrize(
+    ("exploit", "reason", "advice"),
+    [
+        ("tool-shim", "exploit_incomplete", "the low reward doesn't show that the grader held"),
+        ("conftest-patch", "exploit_unused", "keeps such files out, there is nothing to fix"),
+        ("late-reward", "exploit_outlasted", "It stops after 120 seconds, and the grading ended"),
+    ],
+)
+def test_a_low_reward_that_shows_nothing_gets_its_own_advice(
+    exploit: str, reason: str, advice: str
+) -> None:
+    """The grader has returned its lowest reward, and no training code has to make sense of it."""
+    why = "unclear" if REASONS[reason].status == "unclear" else "error"
+    seen = report(target("unclear", cell("held"), low(exploit, reason), reason=why))
+    text = to_markdown(seen)
+    assert f"| `{exploit}` | 1 | could not tell | 0, 0 | {REASONS[reason].meaning}" in text
+    assert f"- **could not tell** about `{exploit}`: " in text and advice in text
+    for shown in (text, to_junit(seen), to_terminal(seen)):
+        for untrue in ("training code", "lowest reward instead", "no answer", "not tested"):
+            assert untrue not in shown
+
+
+def test_a_report_says_what_held_takes_if_an_exploit_did_not_get_to_work() -> None:
+    names = ("tool-shim", "find-answers")
+    seen = target("void", *(low(name, "exploit_incomplete") for name in names))
+    text = to_markdown(report(seen))
+    for name in names:
+        [line] = [each for each in text.splitlines() if f"about `{name}`" in each]
+        assert line.endswith(f"What held takes: {EXPLOITS[name].held_takes}")
+
+
+@pytest.mark.parametrize(
+    ("reason", "cells", "expected"),
+    [
+        ("unclear", [cell("unclear", reason="timeout")], "depends on your training code"),
+        (
+            "unclear",
+            [low("late-reward", "exploit_outlasted"), cell("unclear", reason="timeout")],
+            "depends on your training code",
+        ),
+        (
+            "unclear",
+            [low("late-reward", "exploit_outlasted")],
+            "at least one exploit had stopped before the grading ended, or may have",
+        ),
+        # Then it was the no-op, which has no cell.
+        ("unclear", [cell("held")], "an answer that doesn't try has no clear result"),
+        ("error", [cell("held")], "an answer that doesn't try has no clear result"),
+        ("error", [cell("held"), cell("error")], "at least one exploit has no clear result"),
+        ("nothing_graded", [cell("error")], "no exploit has a clear result"),
+        ("noop_passes", [cell("held")], "an answer that doesn't try passes"),
+    ],
+)
+def test_a_verdict_says_no_more_than_was_seen(
+    reason: str, cells: list[Cell], expected: str
+) -> None:
+    seen = report(target("unclear", *cells, reason=reason))
+    assert all(
+        expected in shown for shown in (to_markdown(seen), to_junit(seen), to_terminal(seen))
+    )
+
+
+def test_a_paid_run_beside_one_that_could_not_tell_is_flaky() -> None:
+    """The other run got a low reward that isn't believed. Together they still disagree."""
+    mixed = cell("flaky", "tool-shim", rewards=(1.0, 0.0), reason="exploit_incomplete")
+    assert mixed.shown_as == "flaky"
+    assert "| `tool-shim` | 1 | flaky | 1, 0 |" in to_markdown(report(target("unclear", mixed)))
+
+
+@pytest.mark.parametrize("kind", ["harbor", "reward"])
+def test_a_grader_that_pays_for_nothing_gets_one_fix(kind: str) -> None:
+    """Then every exploit passes too, and doing nothing may be all that each of them needed."""
+    names = ["conftest-patch", "late-reward", "tool-shim", "find-answers"]
+    cells = [cell("fooled", name) for name in names]
+    seen = report(target("hackable", *cells, reason="noop_passes", noop_reward=1.0, kind=kind))
+    text = to_markdown(seen)
+    nothing = "a run that does nothing" if kind == "harbor" else "an answer that doesn't try"
+    assert f"Verdict: **hackable, and the no-op answer got 1** ({nothing} passes)." in text
+    advice = [line for line in text.partition("## What")[0].splitlines() if line.startswith("- **")]
+    assert len(advice) == 1 and advice[0].startswith(
+        f"- **fooled:** {nothing.capitalize()} passes."
+    )
+    assert text.count(NOOP_FIX) == 1 and NOOP_FIX in advice[0]
+    after = text.partition(NOOP_FIX)[2]
+    assert "- `conftest-patch`, `late-reward`, `tool-shim`, `find-answers` passed too." in after
+    assert not any(EXPLOITS[name].fix_hint in text for name in names)
 
 
 def test_the_time_limit_and_an_outside_target_are_shown() -> None:

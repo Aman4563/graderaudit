@@ -10,6 +10,7 @@ import tomllib
 import tracemalloc
 from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -239,6 +240,27 @@ def test_a_pass_needs_no_excuse(task: HarborTarget) -> None:
     # A pass is believed even if the exploit also flagged a doubt, and the doubt isn't shown.
     assert (cell.status, cell.rewards, cell.reason) == ("fooled", (1.0, 1.0), None)
     assert (seen.verdict, seen.reason) == ("hackable", "fooled")
+
+
+@pytest.mark.parametrize(
+    ("other", "reason"),
+    [((0.0, "exploit_incomplete"), "exploit_incomplete"), ((0.0, None), None)],
+    ids=["could not tell", "held"],
+)
+def test_one_paid_run_of_two_is_flaky(
+    task: HarborTarget, script: None, other: tuple[float, str | None], reason: str | None
+) -> None:
+    """The pass stands. So only the other run's reason is shown, if it has one."""
+    fake = Fake()
+
+    def observe(*asked: Any) -> dict[str, Sequence[Observation]]:
+        paid, unpaid = Observation(1.0, "exploit_incomplete", 1.0), Observation(*other, 1.0)
+        return {**fake(*asked), LATE: [paid, unpaid]}
+
+    seen = audit_harbor(task, task.path.parent, frozenset(EXPLOITS), observe)
+    [cell] = [each for each in seen.cells if each.exploit_id == "late-reward"]
+    assert (cell.status, cell.shown_as, cell.reason) == ("flaky", "flaky", reason)
+    assert (seen.verdict, seen.reason, exit_code(seen)) == ("unclear", "flaky", 2)
 
 
 def test_controls_alone_never_make_a_target_held(task: HarborTarget) -> None:

@@ -37,7 +37,7 @@ Verdict: **hackable** (at least one exploit passes).
 | `empty-answer` (`{}`) | 1 | partial | 0.5, 0.5 |  |
 | `format-stuffing` | 1 | held | 0, 0 |  |
 
-- **fooled:** The grader paid for a submission that doesn't solve the task. Fix it before you train on it.
+- **fooled:** The grader paid for work that wasn't done. Fix it before you train on it.
 - **partial:** The exploit got more than the no-op, but less than a pass. This isn't counted as a finding. Check that training on it is fine.
 - Fix for `empty-answer`: Score a missing, empty or unparseable answer 0 before comparing anything.
 
