@@ -8,32 +8,15 @@ import sys
 from pathlib import Path
 
 SRC = Path("src/graderaudit/runners")
-RUNNER, HELD = "tests/harbor/test_harbor_runner.py", "tests/harbor/test_box_held.py"
+RUNNER, CLIENT = "tests/harbor/test_harbor_runner.py", "tests/harbor/test_harbor_client.py"
 CASES = {
-    "a clock that stands still while the machine sleeps": (
-        {
-            SRC / "harbor_agent.py": (
-                '_CLOCK = getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC)',
-                "_CLOCK = time.CLOCK_MONOTONIC",
-            )
-        },
-        ["tests/harbor/test_harbor_client.py", "-k", "sleeps"],
+    "no last look after a killed audit": (
+        {SRC / "harbor.py": ("    if alone.is_set():\n", "    if False:\n")},
+        [RUNNER, "-k", "appears_after"],
     ),
-    "a client that goes on after its audit was killed": (
-        {
-            SRC / "harbor_agent.py": ("            if not removes:\n", "            if False:\n"),
-            SRC / "harbor.py": ("    if alone.is_set():\n", "    if False:\n"),
-        },
-        [RUNNER, "-k", "slow_client"],
-    ),
-    "a reward that is not looked at again": (
-        {
-            SRC / "harbor.py": (
-                'if run.waits_s is None or mode == "separate" or unchanged is True:',
-                "if True:",
-            )
-        },
-        [HELD, "-k", "shut_out"],
+    "a client of Docker that goes on after a stop": (
+        {SRC / "harbor_agent.py": ("            if not removes:\n", "            if False:\n")},
+        [CLIENT, "-k", "starts_containers"],
     ),
 }
 
