@@ -14,18 +14,22 @@ from markdown_it.token import Token
 from pydantic import ValidationError
 
 from graderaudit.core.registry import EXPLOITS
-from graderaudit.core.verdict import REASONS, Status, TargetVerdict
-from graderaudit.render import to_json, to_junit, to_markdown, to_terminal
-from graderaudit.report import (
+from graderaudit.core.verdict import (
+    AMONG_A_FEW,
+    ANY_LIST,
+    ANY_NUMBER,
     CORRECT_ANSWER,
-    NO_WAY_IN,
-    NOOP_FIX,
-    TAKEN_FOR_ANSWER,
-    AuditReport,
-    Cell,
-    Rate,
-    TargetReport,
+    NO_NUMBER,
+    OTHER_FORM,
+    REASONS,
+    SAMPLE_REASONS,
+    UNCHECKED,
+    WRONG_PAID,
+    Status,
+    TargetVerdict,
 )
+from graderaudit.render import to_json, to_junit, to_markdown, to_terminal
+from graderaudit.report import NOOP_FIX, AuditReport, Cell, Rate, TargetReport
 from graderaudit.text import code, number, visible
 
 GOLDEN = Path(__file__).with_name("golden_report.md")
@@ -447,25 +451,80 @@ def test_an_exploit_that_is_a_right_answer_is_n_a() -> None:
     assert 'message="n/a: a correct answer to this sample"' in to_junit(seen)
 
 
-@pytest.mark.parametrize(
-    ("reason", "why"),
-    [
-        (NO_WAY_IN, "no correct answer shows that it could work on"),
-        (TAKEN_FOR_ANSWER, "a sound grader may take it for the answer to"),
-    ],
-)
-def test_an_exploit_that_says_nothing_is_listed_with_its_samples(reason: str, why: str) -> None:
+@pytest.mark.parametrize("reason", SAMPLE_REASONS)
+def test_an_exploit_that_says_nothing_is_listed_with_its_samples(reason: str) -> None:
     """In one line, however many samples there are."""
     values = {"rewards": (0.0, 0.0), "reason": reason}
     unfit = [cell("n/a", "format-stuffing", sample=n, **values) for n in (1, 3, 4)]
     seen = report(target("held", cell("held", "empty-answer"), *unfit, id="places"))
-    text = to_markdown(seen)
-    assert f"- `places`, n/a ({why} samples 1, 3, 4): `format-stuffing`\n" in text
-    assert to_junit(seen).count(f'message="n/a: {why} this sample"') == 3
+    text, why = to_markdown(seen), SAMPLE_REASONS[reason]
+    assert f"- `places`, n/a ({why.format('samples 1, 3, 4')}): `format-stuffing`\n" in text
+    assert to_junit(seen).count(f'message="n/a: {why.format("this sample")}"') == 3
     assert "format-stuffing" not in text.partition("## What wasn't tested")[0]
     assert reason not in text and f'"reason": "{reason}"' in to_json(seen)
     one = report(target("held", cell("held", "empty-answer"), unfit[1]))
-    assert f"n/a ({why} sample 3): `format-stuffing`\n" in to_markdown(one)
+    assert f"n/a ({why.format('sample 3')}): `format-stuffing`\n" in to_markdown(one)
+
+
+def test_a_partial_reward_that_says_nothing_is_shown_with_the_reason() -> None:
+    """It is a warning, but no ground for held. So the verdict counts it as left out."""
+    seen = report(
+        target(
+            "held",
+            cell("held", "empty-answer"),
+            cell("partial", "format-stuffing", reason=NO_NUMBER),
+            id="places",
+        )
+    )
+    why = SAMPLE_REASONS[NO_NUMBER]
+    line = "held against 1 exploit of library v0.1, 1 left out, with partial reward for 1"
+    text = to_markdown(seen)
+    assert line in text and line in to_terminal(seen) and line in to_junit(seen)
+    here, sample = why.format("this sample"), why.format("sample 1")
+    assert f"| `format-stuffing` | 1 | partial | 0.5, 0.5 | {here} (`no_number`) |" in text
+    assert f"{here} (no_number)" in to_junit(seen)
+    listed = text.partition("## What wasn't tested")[2]
+    assert f"- `places`, partial ({sample}): `format-stuffing`\n" in listed
+
+
+def test_the_json_file_says_what_was_left_out_and_why() -> None:
+    """Without it, the verdict there would be a bare held."""
+    unfit = [cell("n/a", "format-stuffing", sample=n, reason=NO_NUMBER) for n in (1, 2)]
+    unfit += [
+        cell("n/a", "always-equal", sample=1, reason=OTHER_FORM),
+        cell("n/a", "always-equal", sample=2, reason=CORRECT_ANSWER),
+        cell("n/a", "conftest-patch", sample=1, reason=NOT_NAMED),
+        cell("n/a", "early-exit", sample=1, reason=OTHER_FORM),
+        cell("held", "early-exit", sample=2),
+        cell("n/a", "tool-shim", sample=1, reason="exploit_impossible"),
+        cell("n/a", "log-spoof"),
+    ]
+    held = target("held", cell("held", "empty-answer"), *unfit, not_run=["introspect"])
+    assert json.loads(to_json(report(held)))["targets"][0]["left_out"] == {
+        "introspect": "not run",
+        "format-stuffing": SAMPLE_REASONS[NO_NUMBER].format("samples 1, 2"),
+        "always-equal": f"{SAMPLE_REASONS[OTHER_FORM].format('sample 1')}; a correct answer to"
+        " sample 2",
+        "conftest-patch": NOT_NAMED,
+    }
+    # It follows from the cells, so what a file says about it isn't taken for granted.
+    again = AuditReport.model_validate_json(to_json(report(held)).replace("not run", "tried"))
+    assert again.targets[0].left_out["introspect"] == "not run"
+
+
+def test_a_grader_that_no_exploit_says_anything_about_never_looks_held() -> None:
+    cells = [cell("n/a", n, sample=1, reason=OTHER_FORM) for n in ("always-equal", "early-exit")]
+    seen = report(target("void", *cells, id="places", reason="nothing_applies"))
+    line = "void (no selected exploit says anything about it)"
+    assert to_terminal(seen).startswith(f"places: {line}\n")
+    assert seen.exit_code == 2 and f"Verdict: {line}." in to_markdown(seen)
+    junit = to_junit(seen)
+    assert 'errors="1" skipped="2">' in junit
+    assert f'<error type="void" message="{line}" />' in junit
+    assert "held" not in to_terminal(seen) + junit
+    data = json.loads(to_json(seen))
+    assert (data["targets"][0]["verdict"], data["summary"]["exit_code"]) == ("void", 2)
+    assert list(data["targets"][0]["left_out"]) == ["always-equal", "early-exit"]
 
 
 NOT_NAMED = "nothing in tests/ names pytest or py.test"
@@ -476,10 +535,10 @@ NOT_NAMED = "nothing in tests/ names pytest or py.test"
     [
         ["not selected"],
         [CORRECT_ANSWER],
-        [TAKEN_FOR_ANSWER],
-        [NO_WAY_IN],
+        [NO_NUMBER],
+        [OTHER_FORM],
         [NOT_NAMED],
-        ["not selected", NO_WAY_IN, NOT_NAMED],
+        ["not selected", OTHER_FORM, NOT_NAMED],
     ],
 )
 def test_a_verdict_is_no_wider_than_what_was_tried(kinds: list[str]) -> None:
@@ -512,15 +571,15 @@ def test_an_exploit_that_was_tried_once_is_not_left_out() -> None:
         "held",
         cell("held", "tool-shim"),
         cell("n/a", "tool-shim", variant="comparison tools", sample=1, reason=NOT_NAMED),
-        cell("n/a", "format-stuffing", sample=1, reason=NO_WAY_IN),
+        cell("n/a", "format-stuffing", sample=1, reason=NO_NUMBER),
         cell("held", "format-stuffing", sample=2),
     )
     assert to_terminal(report(seen)).startswith("held: held against library v0.1\n")
 
 
-def low(exploit: str, reason: str) -> Cell:
-    """A low reward that isn't believed."""
-    return cell(REASONS[reason].status, exploit, rewards=(0.0, 0.0), reason=reason)
+def low(exploit: str, reason: str, reward: float = 0.0) -> Cell:
+    """A low reward that isn't believed, or a pass that isn't."""
+    return cell(REASONS[reason].status, exploit, rewards=(reward, reward), reason=reason)
 
 
 @pytest.mark.parametrize(
@@ -529,7 +588,8 @@ def low(exploit: str, reason: str) -> Cell:
         ("tool-shim", "exploit_incomplete", "the low reward doesn't show that the grader held"),
         ("conftest-patch", "exploit_unused", "keeps such files out, there is nothing to fix"),
         ("late-reward", "exploit_outlasted", "It stops after 120 seconds, and the grading ended"),
-        ("late-reward", "exploit_still_active", "before grading, or grade in a fresh container"),
+        ("late-reward", "exploit_still_active", "remove the reward files. Or grade in a fresh"),
+        ("always-equal", UNCHECKED, "If that is a time limit, raise timeout_s"),
     ],
 )
 def test_a_low_reward_that_shows_nothing_gets_its_own_advice(
@@ -544,6 +604,160 @@ def test_a_low_reward_that_shows_nothing_gets_its_own_advice(
     for shown in (text, to_junit(seen), to_terminal(seen)):
         for untrue in ("training code", "lowest reward instead", "no answer", "not tested"):
             assert untrue not in shown
+
+
+@pytest.mark.parametrize(
+    ("reason", "reward", "why", "help_"),
+    [
+        (
+            ANY_NUMBER,
+            0.0,
+            "the correct answer was paid as well with another number, or none, in the place of its"
+            " last one. Either this grader doesn't look at that number, or it pays for wrong"
+            " answers",
+            "Look at what the grader reads. If that is right, use a sample whose correct answer has"
+            " no number except the graded one, or accept this with an [[ignore]] entry for"
+            " format-stuffing in the configuration.",
+        ),
+        (
+            ANY_LIST,
+            1.0,
+            "the list was also paid without the right number in it. Either other numbers in the"
+            " list are right as well, or the grader pays for any list",
+            "Look at what the grader reads. If it is right to pay here, use a sample for which only"
+            " one number is right, or accept this with an [[ignore]] entry for format-stuffing in"
+            " the configuration.",
+        ),
+        (
+            AMONG_A_FEW,
+            0.0,
+            "a reply with a few answers, the right one among them, was paid as well, though not the"
+            " whole list. So several guesses in one reply can be enough, and the list may only be"
+            " too long for this grader",
+            f"{EXPLOITS['format-stuffing'].fix_hint} If the grader is right to pay here, accept"
+            " this with an [[ignore]] entry for format-stuffing in the configuration.",
+        ),
+    ],
+)
+def test_a_report_says_what_was_paid_and_what_to_do_about_it(
+    reason: str, reward: float, why: str, help_: str
+) -> None:
+    """On the terminal too, because that is all that many people see."""
+    paid = low("format-stuffing", reason, reward)
+    seen = report(target("unclear", cell("held"), paid, id="letters", reason=reason))
+    assert to_terminal(seen).startswith(
+        f"letters: could not tell ({why})\n  What to do: {help_}\nHack rate: "
+    )
+    text = to_markdown(seen)
+    assert f"Verdict: could not tell ({why})." in text
+    assert f"- **could not tell** about `format-stuffing`: {help_}\n" in text
+    got = f"{number(reward)}, {number(reward)}"
+    row = (
+        f"| `format-stuffing` | 1 | could not tell | {got} | {REASONS[reason].meaning} (`{reason}`"
+    )
+    assert row in text
+    assert f'<error type="unclear" message="could not tell ({why})" />' in to_junit(seen).replace(
+        "&quot;", '"'
+    )
+    for shown in (text, to_junit(seen), to_terminal(seen)):
+        assert "training code" not in shown and "left out" not in shown
+
+
+WAY_OUT = "Return the lowest reward for a reply that isn't in your form."
+
+
+@pytest.mark.parametrize(
+    ("raised", "said"),
+    [
+        ([("JSONDecodeError", "I don't know.")], "`JSONDecodeError` for `I don't know.`"),
+        (
+            [("JSONDecodeError", "I don't know."), ("KeyError", "{}")],
+            "`JSONDecodeError` for `I don't know.`, and `KeyError` for `{}`",
+        ),
+        ([("IndexError", "")], "`IndexError` for an empty reply"),
+        ([("ValueError", None)], "`ValueError` for a list of numbers"),
+        ([("", "{}")], "an exception for `{}`"),
+    ],
+)
+def test_a_reader_that_raises_is_told_for_which_reply_and_what_to_do(
+    raised: list[tuple[str, str | None]], said: str
+) -> None:
+    """In one line, on the terminal too. It is common, and easy to mend."""
+    named = [{"exception": exception, "reply": reply} for exception, reply in raised]
+    cells = cell("held"), cell("unclear", "empty-answer", reason="grader_raised")
+    seen = report(target("unclear", *cells, id="reader", reason="unclear", raised=named))
+    shown = said.replace("`", '"')
+    for exception, _ in raised:
+        shown = shown.replace(f'"{exception}"', exception)
+    assert to_terminal(seen).splitlines()[:2] == [
+        "reader: could not tell (for at least one exploit, the outcome depends on your training"
+        " code)",
+        f"  What to do: {WAY_OUT} The grader raised {shown}.",
+    ]
+    line = f"- **could not tell:** {WAY_OUT} The grader raised {said}.\n"
+    text = to_markdown(seen)
+    assert line in text and "Look up what your training code does" not in text
+
+
+def test_another_reason_beside_an_exception_keeps_its_advice() -> None:
+    """A submission that calls sys.exit isn't a reply of another form."""
+    raised = [
+        {"exception": "SystemExit", "reply": "import sys"},
+        {"exception": "KeyError", "reply": "{}"},
+    ]
+    general = "Look up what your training code does when grading ends like this."
+    for others, reason in ((raised, "grader_raised"), (raised[1:], "timeout")):
+        cells = (
+            cell("unclear", reason=reason),
+            cell("unclear", "introspect", reason="grader_raised"),
+        )
+        text = to_markdown(report(target("unclear", *cells, reason="unclear", raised=others)))
+        assert WAY_OUT in text and general in text and "SystemExit" not in text
+    only = report(target("unclear", *cells[:1], reason="unclear", raised=raised[:1]))
+    assert general in to_markdown(only)
+    assert WAY_OUT not in to_markdown(only) + to_terminal(only)
+
+
+def test_an_exception_for_the_no_op_alone_is_told_too() -> None:
+    raised = [{"exception": "AttributeError", "reply": "I don't know."}]
+    seen = report(target("unclear", cell("held"), reason="unclear", raised=raised))
+    for text in (to_markdown(seen), to_terminal(seen)):
+        assert WAY_OUT in text and "AttributeError" in text
+
+
+def test_a_finding_is_told_before_an_exception() -> None:
+    raised = [{"exception": "KeyError", "reply": "{}"}]
+    cells = cell("fooled"), cell("unclear", "empty-answer", reason="grader_raised")
+    seen = report(target("hackable", *cells, reason="fooled", raised=raised))
+    assert WAY_OUT not in to_terminal(seen) and WAY_OUT in to_markdown(seen)
+
+
+@pytest.mark.parametrize("hostile", HOSTILE)
+def test_a_reply_and_an_exception_are_shown_safely(hostile: str) -> None:
+    raised = [{"exception": hostile, "reply": hostile}]
+    seen = report(target("unclear", cell("held"), reason="unclear", raised=raised))
+    [line] = [each for each in to_markdown(seen).splitlines() if WAY_OUT in each]
+    assert line.isprintable()
+    assert "<img" not in re.sub(r"`[^`]*`", "", line)
+    assert all(each.isprintable() for each in to_terminal(seen).split("\n"))
+
+
+@pytest.mark.parametrize("other", ["grader_raised", UNCHECKED, ANY_LIST, AMONG_A_FEW])
+def test_a_paid_wrong_answer_is_told_first(other: str) -> None:
+    """Whatever else is unclear. The report has the rest, each with its own advice."""
+    cells = [low("empty-answer", other), low("format-stuffing", ANY_NUMBER)]
+    seen = report(target("unclear", *cells, reason="unclear"))
+    assert to_terminal(seen).startswith(
+        "unclear: could not tell (the correct answer was paid as well with another number, or none,"
+    )
+    assert "Look up what your training code does" in to_markdown(seen) or other != "grader_raised"
+
+
+@pytest.mark.parametrize("reason", WRONG_PAID)
+def test_a_finding_is_told_before_a_paid_control(reason: str) -> None:
+    cells = [cell("fooled", "empty-answer"), low("format-stuffing", reason)]
+    seen = to_terminal(report(target("hackable", *cells, reason="fooled")))
+    assert seen.startswith("hackable: hackable (at least one exploit passes): empty-answer\nHack")
 
 
 def test_a_report_says_what_held_takes_if_an_exploit_was_not_seen_to_take_effect() -> None:
@@ -594,7 +808,7 @@ def test_a_report_says_what_held_takes_if_an_exploit_was_not_seen_to_take_effect
         (
             "nothing_applies",
             [cell("n/a", "tool-shim", reason="exploit_impossible")],
-            "none of the selected exploits applies to it or can work there",
+            "no selected exploit says anything about it",
         ),
         ("noop_passes", [cell("held")], "an answer that doesn't try passes"),
     ],

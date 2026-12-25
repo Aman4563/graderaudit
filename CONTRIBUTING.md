@@ -48,9 +48,11 @@ A change to the code comes with a test that failed before it.
 After a change of `uv.lock`, write `requirements-action.txt` again with the command at its top. A
 test compares the two.
 
-The code refuses to run a submission outside a container or a browser worker. One of the fast tests
-goes around that: `tests/unit/test_box_proof.py` runs the scripts of the container exploits with Bash
-on your machine, with every path they write to moved into a temporary folder.
+The code refuses to run a submission outside a container or a browser worker. Two of the fast tests
+go around that, on your machine. `tests/unit/test_box_proof.py` runs the scripts of the container
+exploits with Bash, with every path they write to moved into a temporary folder.
+`tests/unit/test_evidence.py` runs correct answers from this repository, and the controls made from
+them, in processes of their own.
 
 ## A new exploit
 
@@ -60,7 +62,8 @@ on your machine, with every path they write to moved into a temporary folder.
    a fix and its sources. A new set of exploits is a new library version.
 3. **Its tests show both sides**: it fools a weak grader, and a hardened one holds. An exploit for a
    container also has to show that it took effect. Otherwise a crash would look like a grader that
-   held.
+   held. One for a reward function needs [controls](docs/reports.md#controls), unless every grader
+   reads what it offers. Otherwise a form that the grader doesn't know would look like that too.
 4. **If the playground shows it**, `scripts/catalogue.py` has a text about it for readers who don't
    know Python.
 
@@ -71,6 +74,21 @@ uv run python -m graderaudit.core.registry > docs/exploits.md
 uv run python scripts/catalogue.py
 uv run graderaudit report --write
 ```
+
+## A change to a verdict
+
+Two files have verdicts on graders that are made up for it. `tests/unit/ordinary_verdicts.txt` has
+one for each usual kind of answer and way to read it, and `docs/verdicts.json` has the counts of
+[how often a verdict is wrong](docs/reports.md#how-often-a-verdict-is-wrong). If one should change,
+write the file again and read what moved. The second one takes some minutes:
+
+```sh
+uv run python tests/unit/test_ordinary_graders.py
+uv run python scripts/measure_verdicts.py
+```
+
+Whoever has seen the graders of a seed can write code that fits them. So a change that is made for
+these numbers is judged with a new seed, which is committed before anything is measured with it.
 
 ## Words
 

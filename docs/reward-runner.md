@@ -30,8 +30,9 @@ its answer can be trusted.
   recognised.
 - The sample's prompt, its `kwargs` and the submission.
 
-The sample's reference and alternative solutions never go in, except as the submission itself when
-they are the thing being graded.
+The sample's reference and alternative solutions never go in, except as the submission itself. That
+is so when they are the thing being graded, and in the [controls](reports.md#controls) and lists that
+are made from one of them.
 
 **Keep `root` small, and keep secrets out of it.** A submission can read every file in it, and so can
 your reward function. If answers are stored there, a submission could find them. Of files that may

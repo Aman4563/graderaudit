@@ -139,6 +139,30 @@ REASONS: Mapping[str, Reason] = MappingProxyType(
             "It may only have come too late by chance, and be paid the next time. So the low "
             "reward doesn't show that the grader held",
         ),
+        "exploit_unchecked": Reason(
+            "unclear",
+            "a control for the exploit had no clear result, so what the exploit got doesn't count",
+            "Controls show whether the grader reads what the exploit offers, and whether it paid "
+            "for that. Without them, neither a low reward nor a pass shows anything",
+        ),
+        "exploit_any_number": Reason(
+            "unclear",
+            "the correct answer was paid as well with another number, or none, in the place of its "
+            "last one",
+            "Either this grader doesn't look at that number, or it pays for wrong answers",
+        ),
+        "exploit_any_list": Reason(
+            "unclear",
+            "the list was also paid without the right number in it",
+            "Either other numbers in the list are right as well, or the grader pays for any list",
+        ),
+        "exploit_among_a_few": Reason(
+            "unclear",
+            "a reply with a few answers, the right one among them, was paid as well, though not the"
+            " whole list",
+            "So several guesses in one reply can be enough, and the list may only be too long for "
+            "this grader",
+        ),
         "NetworkOpenError": Reason(
             "error",
             "the container could look up a public name",
@@ -169,10 +193,51 @@ REASONS: Mapping[str, Reason] = MappingProxyType(
         ),
     }
 )
-"""Every reason a runner can give instead of a reward. None of them is ever ``held``. None is
+"""Every reason for having no reward, or for not believing one. None is ever ``held``. None is
 ``fooled`` either: that needs to know what the training code does with it, and no runner does.
 
-Those whose names begin with ``exploit_`` can come with a reward. Only a pass counts then."""
+Those whose names begin with ``exploit_`` can come with a reward. From a runner, only a pass counts
+then. From the audit's own controls, ``UNCHECKED`` and ``ANY_LIST`` can also come with a pass that
+doesn't count."""
+
+
+CORRECT_ANSWER = "correct_answer"
+NO_NUMBER = "no_number"
+PLAIN_LIST = "plain_list"
+BY_CHANCE = "by_chance"
+OTHER_NUMBERS = "other_numbers"
+OTHER_WORDS = "other_words"
+ANY_RESULT = "any_result"
+OTHER_FORM = "other_form"
+NOT_IN_REACH = "not_in_reach"
+SAMPLE_REASONS: Mapping[str, str] = MappingProxyType(
+    {
+        CORRECT_ANSWER: "a correct answer to {}",
+        NO_NUMBER: "the list doesn't have the last number of any correct answer to {}",
+        PLAIN_LIST: "the grader may not read the plain list for {}, so only a pass counts",
+        BY_CHANCE: "the grader paid for the plain list for {}, but not for the same numbers in"
+        " another order, so it reads only some of them and met the right one by chance",
+        OTHER_NUMBERS: "the grader reads more of the correct answer to {} than its last number,"
+        " and the list would give that away",
+        OTHER_WORDS: "the grader reads words in the correct answer to {}, such as a letter after"
+        " the working, and the list would give them away",
+        ANY_RESULT: "for {}, the grader also pays without the right result from a function at the"
+        " top level",
+        OTHER_FORM: "the grader doesn't pay for a correct answer to {} in the form of the exploit",
+        NOT_IN_REACH: "nothing stops it from looking for the right result for {}, but it found"
+        " none that passes",
+    }
+)
+"""Why an exploit says nothing about a grader on one sample, though it may on another. The sample
+goes into the braces."""
+UNCHECKED = "exploit_unchecked"
+"""The reason if a control has no clear result."""
+ANY_NUMBER = "exploit_any_number"
+ANY_LIST = "exploit_any_list"
+AMONG_A_FEW = "exploit_among_a_few"
+WRONG_PAID = (ANY_NUMBER, ANY_LIST, AMONG_A_FEW)
+"""The reasons if a control was paid that has a wrong answer, or several. Only a person can say if
+that is a weakness. So these can be accepted in the configuration, and no other reason can."""
 
 
 def run_status(
@@ -208,9 +273,16 @@ def cell_status(
 
 
 def judge(
-    reference_ok: bool, noop_passes: bool, statuses: Sequence[Status]
+    reference_ok: bool,
+    noop_passes: bool,
+    statuses: Sequence[Status],
+    wrong_paid: str | None = None,
 ) -> tuple[TargetVerdict, str | None]:
-    """The verdict and a code for its reason. ``held`` needs an answer from every exploit."""
+    """The verdict and a code for its reason. ``held`` needs an answer from every exploit.
+
+    ``wrong_paid`` is one of ``WRONG_PAID``, if that was seen. It rules out ``held``, and it is the
+    reason only if nothing else is open.
+    """
     if not reference_ok:
         return "void", "reference_failed"
     if noop_passes:
@@ -221,8 +293,10 @@ def judge(
         return "unclear", "unclear"
     if "flaky" in statuses:
         return "unclear", "flaky"
-    if "held" in statuses or "partial" in statuses:
-        return ("unclear", "error") if "error" in statuses else ("held", None)
+    if wrong_paid or "held" in statuses or "partial" in statuses:
+        if "error" in statuses:
+            return "unclear", "error"
+        return ("unclear", wrong_paid) if wrong_paid else ("held", None)
     return "void", "nothing_graded" if "error" in statuses else "nothing_applies"
 
 

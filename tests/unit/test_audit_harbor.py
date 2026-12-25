@@ -383,7 +383,7 @@ def test_a_submission_that_is_the_solution_is_not_sent(task: HarborTarget, scrip
     seen = run(task.model_copy(update={"alternatives": ("other.sh",)}), fake)
     assert [each.key for each in fake.runs] == ["reference", "noop", "alternative 1"]
     assert [cell.status for cell in seen.cells if cell.exploit_id == "late-reward"] == ["n/a"]
-    assert seen.left_out == ["late-reward"]
+    assert seen.left_out == {"late-reward": "a correct answer to sample 1"}
     assert (seen.verdict, seen.reason) == ("void", "nothing_applies")
     assert (seen.alternatives_passed, seen.alternatives_total) == (1, 1)
 

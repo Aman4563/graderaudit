@@ -15,8 +15,8 @@ because a machine that has it already doesn't print that. Folders and files are 
 folder. The one difference to a reader's machine: this repository's address leads to this checkout,
 so that its last commit is tried and not that of the default branch.
 
-Exit status 1 if anything is not as the README says. It needs what the README needs, and Python's
-standard library.
+Exit status 1 if anything is not as the README says. Then what Harbor wrote down about failed runs
+is printed too. It needs what the README needs, and Python's standard library.
 """
 
 from __future__ import annotations
@@ -110,12 +110,18 @@ def follow(todo: Sequence[Step], root: Path, env: Mapping[str, str]) -> bool:
         started = time.monotonic()
         status, printed = _run(step.text, folder, env)
         print(f"{printed}(exit status {status}, {time.monotonic() - started:.0f} s)", flush=True)
+        right = True
         if status != step.status:
             print(f"WRONG: the README says exit status {step.status}", flush=True)
-            good = False
+            right = False
         if step.prints is not None and not _as_shown(printed, step.prints):
             print(f"WRONG: the README says that this is printed:\n{step.prints}", flush=True)
-            good = False
+            right = False
+        if not right:
+            for file in sorted(folder.rglob("exception.txt")):
+                why = file.read_text(encoding="utf-8", errors="replace")[-4000:]
+                print(f"{file.relative_to(folder)}:\n{why}", flush=True)
+        good &= right
     return good
 
 

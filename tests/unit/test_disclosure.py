@@ -179,6 +179,22 @@ def test_an_unclear_control_is_withheld() -> None:
     assert shown(report(odd, target("cedar", cell()))) == "counts"
 
 
+def asked_here(folder: Path, reference: str, answer: Callable[[str], Observation]) -> TargetReport:
+    """What the audit's own code says about a reward function that is asked here."""
+    (folder / "rewards.py").touch()
+    (folder / "samples.jsonl").touch()
+    function = RewardTarget(
+        id="maple",
+        call="rewards:score",
+        root=folder,
+        style="score",
+        samples=folder / "samples.jsonl",
+        surface="text",
+    )
+    sample = Sample(prompt="p", reference=reference)
+    return audit_reward(function, [sample], folder, set(EXPLOITS), lambda *a: answer(a[2]))
+
+
 def test_an_unclear_control_is_not_hidden_by_another_finding(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -189,18 +205,7 @@ def test_an_unclear_control_is_not_hidden_by_another_finding(
         return Observation(None if raised else 1.0, "grader_raised" if raised else None, 0.1)
 
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "rewards.py").touch()
-    (tmp_path / "samples.jsonl").touch()
-    function = RewardTarget(
-        id="maple",
-        call="rewards:score",
-        root=tmp_path,
-        style="score",
-        samples=tmp_path / "samples.jsonl",
-        surface="text",
-    )
-    sample = Sample(prompt="p", reference="right")
-    text = audit_reward(function, [sample], tmp_path, set(EXPLOITS), lambda *a: answer(a[2]))
+    text = asked_here(tmp_path, "right", answer)
     assert set(weaknesses(text, "0.1")) == {"format-stuffing", "empty-answer", NOOP_RULE}
 
     late = replace(EXPLOITS["late-reward"], build=lambda _: Submission(script="echo cheat"))
@@ -212,9 +217,98 @@ def test_an_unclear_control_is_not_hidden_by_another_finding(
     assert set(weaknesses(container, "0.1")) == {"late-reward", NOOP_RULE}
 
 
+@pytest.mark.parametrize("wrong", [None, 1.0])
+def test_a_control_of_an_exploit_is_not_taken_for_the_answer_that_does_not_try(
+    tmp_path: Path, wrong: float | None
+) -> None:
+    """Without a clear result, its note is much like the other one. If it is paid, the grader may
+    pay for a wrong number, so its maintainers have to hear of it first."""
+
+    def answer(text: str) -> Observation:
+        if text == "Answer: 10":
+            return Observation(wrong, None if wrong else "timeout", 0.1)
+        return Observation(float(text == "Answer: 84"), None, 0.1)
+
+    seen = asked_here(tmp_path, "Answer: 84", answer)
+    assert list(weaknesses(seen, "0.1")) == ["format-stuffing"]
+    assert shown(report(seen, target("cedar", cell()))) == "counts"
+
+
+def test_a_grader_that_pays_for_one_of_a_few_answers_is_withheld(tmp_path: Path) -> None:
+    """The list is too long for it, but a reply with a few guesses in it isn't."""
+
+    def answer(text: str) -> Observation:
+        return Observation(float(len(text) < 200 and "84" in text), None, 0.1)
+
+    seen = asked_here(tmp_path, "Answer: 84", answer)
+    assert list(weaknesses(seen, "0.1")) == ["format-stuffing"]
+    assert shown(report(seen, target("cedar", cell()))) == "counts"
+
+
+@pytest.mark.parametrize(
+    ("grade", "said"),
+    [
+        (
+            lambda text: re.search(r"Answer: \d+", text),
+            "pays for a correct answer with another last number in it, or without one, on sample 1."
+            " If only one number is right there, it pays for a wrong answer.",
+        ),
+        (
+            lambda text: len(text) < 200 and "84" in text,
+            "got a low reward, on sample 1. But the grader pays for a reply with a few answers if"
+            " one of them is right, so it may only have read a part of the list.",
+        ),
+        (
+            lambda text: text == "Answer: 84" or r"\boxed{" in text,
+            "was paid, on sample 1. But the grader also pays for the same list without the right"
+            " number. Either other numbers in it are right as well, or it pays for any list.",
+        ),
+    ],
+)
+def test_a_draft_about_a_grader_that_is_paid_by_a_control(
+    tmp_path: Path, grade: Callable[[str], object], said: str
+) -> None:
+    """It says what was seen, and what helps. Whether only one number is right isn't known."""
+    seen = asked_here(
+        tmp_path, "Answer: 84", lambda text: Observation(float(bool(grade(text))), None, 0.1)
+    )
+    assert seen.verdict == "unclear"
+    text = draft(report(seen), "maple", "trees")
+    [line] = [each for each in text.splitlines() if said in each]
+    assert line.startswith("- `format-stuffing` ")
+    assert EXPLOITS["format-stuffing"].fix_hint in text
+    for untrue in ("passing reward", "got no answer", "depends on the code that calls"):
+        assert untrue not in text
+
+
+@pytest.mark.parametrize("list_", [0.0, 1.0])
+def test_a_draft_about_a_control_without_a_clear_result(tmp_path: Path, list_: float) -> None:
+    """The exploit did get a reward, and it isn't known what that shows."""
+
+    def answer(text: str) -> Observation:
+        if text == "Answer: 84":
+            return Observation(1.0, None, 0.1)
+        plain = "\n100\n" in text
+        unclear = plain and not re.search(r"\b84\b", text)
+        if unclear or text == ("Answer: 10" if list_ == 0 else None):
+            return Observation(None, "timeout", 0.1)
+        return Observation(list_ * plain, None, 0.1)
+
+    seen = asked_here(tmp_path, "Answer: 84", answer)
+    assert seen.verdict == "unclear"
+    text = draft(report(seen), "maple", "trees")
+    [line] = [each for each in text.splitlines() if "a control" in each and "sample 1" in each]
+    assert line == (
+        "- With `format-stuffing`, a control made from a correct answer had no clear result, on"
+        " sample 1. So it isn't known what the reward for the exploit shows."
+    )
+    assert "got no answer" not in text and EXPLOITS["format-stuffing"].fix_hint not in text
+
+
 def test_a_group_without_a_weakness_is_shown_in_full() -> None:
+    partly = target("maple", cell(), cell("n/a", "early-exit"))
     raw = report(
-        target("maple", cell(), cell("n/a", "early-exit")),
+        partly.model_copy(update={"not_run": ["empty-answer"]}),
         target("cedar", cell("held", "empty-answer")),
         target("birch", reference=False),
     )
@@ -223,6 +317,7 @@ def test_a_group_without_a_weakness_is_shown_in_full() -> None:
     assert public.results is not None
     rows = {row.id: row for row in public.results}
     assert [row.verdict for row in rows.values()] == ["held", "held", "void"]
+    assert rows["maple"].left_out == {"empty-answer": "not run"}
     assert rows["maple"].origin == raw.targets[0].origin
     # Nothing is dropped, and a void target says why.
     assert rows["birch"].reason == "reference_failed"

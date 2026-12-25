@@ -338,6 +338,26 @@ test("after a failed download the page says to try again", async ({ page }) => {
   await expect(status(page)).toContainText("Try again.", { timeout: 30_000 });
 });
 
+test("after a worker that doesn't load the page says to try again", async ({ page }) => {
+  await page.route(/\/assets\/py\.worker-/, (route) => route.abort());
+  await submit(page);
+  await expect(status(page)).toHaveText("This could not be graded: the worker failed. Try again.", {
+    timeout: 30_000,
+  });
+});
+
+test("after a start that takes too long the page says to try again", async ({ page }) => {
+  await replaceSolver(page, "", "naive"); // it never answers
+  await page.clock.install();
+  const started = page.waitForEvent("worker");
+  await submit(page);
+  await started;
+  await page.clock.fastForward(60_000);
+  await expect(status(page)).toHaveText(
+    "This could not be graded: start time limit reached. Try again.",
+  );
+});
+
 test("after an error that would repeat it doesn't", async ({ page }) => {
   await replaceSolver(page, `send({ id, ok: false, error: "WebAssembly is not defined" });`, "plan");
   await submit(page);

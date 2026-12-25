@@ -16,7 +16,8 @@ from graderaudit.baseline import (
     review,
 )
 from graderaudit.config import Ignore
-from graderaudit.report import SAMPLE_REASONS, AuditReport, Cell, TargetReport
+from graderaudit.core.verdict import SAMPLE_REASONS
+from graderaudit.report import AuditReport, Cell, TargetReport
 from graderaudit.sarif import NOOP_RULE, fingerprint
 
 

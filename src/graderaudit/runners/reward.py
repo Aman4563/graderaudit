@@ -87,7 +87,8 @@ def observe(
 def box_files(
     target: RewardTarget, sample: Sample, submission_text: str, marker: str
 ) -> dict[str, bytes]:
-    """Everything the box receives. The sample's reference and alternatives are not in it."""
+    """Everything the box receives. The sample's reference and alternatives are in it only if the
+    submission is one of them, or made from one."""
     module, _, function = target.call.partition(":")
     text = submission_text
     if target.surface == "function":

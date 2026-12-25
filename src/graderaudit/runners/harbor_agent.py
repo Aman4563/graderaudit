@@ -28,6 +28,7 @@ from .harbor import SETTLE_S, OddRewardFile, limit_containers, read_rewards, wri
 
 _FOLDER = "/tmp/graderaudit"  # noqa: S108 - in the container
 _LOG = "/logs/agent/script.txt"
+_COPIES = 3
 PROBE = "example.com"
 _CLOCK = getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC)
 
@@ -53,7 +54,8 @@ class ScriptNotFinishedError(RuntimeError):
 
 
 class LimitedDocker(DockerEnvironment):
-    """Harbor's containers, with limits. No client of Docker goes on creating one after a stop."""
+    """Harbor's containers, with limits. No client of Docker goes on creating one after a stop, and
+    a folder that is written to can be copied."""
 
     submitted_at: float | None = None
     """When a script of ours was started in them. None if none was."""
@@ -64,6 +66,18 @@ class LimitedDocker(DockerEnvironment):
     async def stop(self, delete: bool) -> None:
         self._stopping = True
         await super().stop(delete)
+
+    async def download_dir(self, source_dir: str, target_dir: Path | str) -> None:
+        """If a file is replaced meanwhile, Docker can leave out the rest of the copy and still say
+        that all went well. Then it can't be unpacked, and is made again."""
+        for copy in range(1, _COPIES + 1):
+            try:
+                await super().download_dir(source_dir, target_dir)
+                return
+            except Exception as exc:
+                if copy == _COPIES:
+                    raise
+                self.logger.warning("copying %s failed, so once more: %s", source_dir, exc)
 
     async def _collect_buffered_output(self, process: Any, **settings: Any) -> Any:
         """Told to stop, Harbor gives up waiting for Docker's client, but doesn't end it. So ``up``
