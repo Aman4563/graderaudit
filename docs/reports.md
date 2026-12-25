@@ -350,11 +350,18 @@ read 1 while the command exits 0.
 
 ## Baseline and code scanning
 
-`--format sarif` writes `report.sarif`, a [SARIF 2.1.0](https://sarifweb.azurewebsites.net/) file that
-GitHub code scanning reads. Each fooled grader, and each no-op answer that passed, becomes one result
-on the line a reviewer should look at. `--repo-root` is the folder those lines are shown relative to;
-it must contain the configuration file. A grader outside it is placed on the configuration file
-instead, so no finding is lost.
+`--format sarif` writes `report.sarif`, a
+[SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) file that GitHub code
+scanning reads. Each fooled grader, and each no-op answer that passed, becomes one result on the line
+a reviewer should look at. `--repo-root` is the folder those lines are shown relative to; it must
+contain the configuration file. A grader outside it is placed on the configuration file instead, so
+no finding is lost.
+
+A grader whose verdict is void or "could not tell" becomes one result of level `note` with the
+reason. Its rule is `no-verdict`. It isn't a finding, so a baseline can't accept it. GitHub considers
+an alert fixed once it is
+[no longer detected](https://docs.github.com/en/rest/code-scanning/code-scanning). So earlier
+findings on that grader are closed too, though this audit doesn't show that they are fixed.
 
 A **baseline** is a list of findings you've looked at and accepted:
 

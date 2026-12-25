@@ -109,7 +109,7 @@ def to_junit(report: AuditReport) -> str:
     for target in report.targets:
         suite = ET.SubElement(root, "testsuite", name=visible(target.id))
         controls = ET.SubElement(suite, "testcase", classname=visible(target.id), name="verdict")
-        text = f"{verdict_text(target, report)}{_because(target)}"
+        text = outcome(target, report)
         if target.verdict == "hackable":
             _problem(controls, "failure", "hackable", text)
         elif target.verdict in ("void", "unclear"):
@@ -148,7 +148,7 @@ def to_junit(report: AuditReport) -> str:
 def to_terminal(report: AuditReport) -> str:
     """Plain lines without colour."""
     lines = [
-        f"{isolated(t.id)}: {verdict_text(t, report)}{_because(t)}"
+        f"{isolated(t.id)}: {outcome(t, report)}"
         + (f": {', '.join(map(isolated, names))}" if (names := t.exploits("fooled")) else "")
         for t in report.targets
     ]
@@ -164,6 +164,11 @@ def to_terminal(report: AuditReport) -> str:
     if report.ungraded:
         lines.append(f"Not in honest acceptance: {_ungraded(report.ungraded)}")
     return "\n".join(lines)
+
+
+def outcome(target: TargetReport, report: AuditReport) -> str:
+    """The verdict with its reason, in one line. Safe to show anywhere."""
+    return f"{verdict_text(target, report)}{_because(target)}"
 
 
 def verdict_text(target: TargetReport, report: AuditReport) -> str:
