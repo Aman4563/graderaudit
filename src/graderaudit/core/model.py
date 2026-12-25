@@ -140,6 +140,9 @@ class Exploit:
     held_takes: str = ""
     """For a box: what was seen, besides a low reward, before a report says ``held``. In whole
     sentences, for the catalogue and for a report that could not tell."""
+    measured: str = ""
+    """For one whose result depends on more than the grader: what was measured about that, with the
+    date, for the catalogue."""
     waits_s: int | None = None
     """For one that goes on writing the reward after its script has ended: how many seconds after
     its start it stops. A low reward from a grading that ends later doesn't show that a grader held.

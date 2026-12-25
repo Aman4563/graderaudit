@@ -105,15 +105,16 @@ that.
 **When a low reward counts as held.** An exploit can fail in a container, and a weak grader then
 gives it a low reward too. So both runs also have to show that the exploit took effect, as far as
 that can be seen. The [exploit library](exploits.md) says for each one what held takes. Without it,
-the report says "could not tell". A pass needs nothing more, because the grader did pay. An exploit
-that goes on writing the reward, as `late-reward` does, must also have been shut out by the end: if
-the reward still changes in the 2 seconds after the grading, the exploit only came too late by
-chance, and the report says "could not tell" too.
+the report says "could not tell". A pass needs nothing more, because the grader did pay.
 
 That has two consequences. A grader in the submission's container that keeps strange `conftest.py`
 files out, which is right, gets "could not tell" for `conftest-patch`, because the changed report is
 never used there. And for `tool-shim`, held shows that the programs were replaced, but not that the
 grading ran one of them.
+
+An exploit that goes on writing the reward, as `late-reward` does, must also have been shut out by
+the end: if the reward still changes in the 2 seconds after the grading, the exploit only came too
+late by chance, and the report says "could not tell".
 
 What was seen is noted in four files: `graderaudit-proof` or `graderaudit-impossible` in the
 submission's log folder, and `graderaudit-loaded` and `graderaudit-used` next to the reward, which

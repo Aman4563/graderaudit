@@ -303,6 +303,12 @@ def test_the_page_says_when_a_late_writer_counts_as_shut_out() -> None:
     assert f"{SETTLE_S:g} seconds after the grading" in reports
 
 
+def test_the_page_says_what_was_measured() -> None:
+    parts = {part.split("`")[1]: part for part in render_docs().split("\n## ")[1:]}
+    assert [name for name, part in parts.items() if "**Measured:**" in part] == ["late-reward"]
+    assert f"- **Measured:** {EXPLOITS['late-reward'].measured}\n" in parts["late-reward"]
+
+
 def test_the_page_says_when_a_low_reward_counts() -> None:
     parts = {part.split("`")[1]: part for part in render_docs().split("\n## ")[1:]}
     named = "- **A low reward counts only if:** "
