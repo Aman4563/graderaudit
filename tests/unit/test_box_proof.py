@@ -37,7 +37,6 @@ GUARD = "[[ ${GRADERAUDIT_SANDBOX:-} == 1 && -e /.dockerenv ]] || exit 1"
 COREUTILS = (
     "bash",
     "find",
-    "mktemp",
     "mkdir",
     "cat",
     "chmod",
@@ -83,22 +82,35 @@ def under(body: str, root: Path) -> str:
     return moved
 
 
+def program(path: Path, line: str) -> None:
+    path.write_text(f"#!/bin/sh\n{line}\n")
+    path.chmod(0o755)
+
+
+def leak(root: Path, line: str) -> Path:
+    """A ``solve.sh`` that somebody left in the image."""
+    path = root / "root" / "task" / "solve.sh"
+    path.parent.mkdir(parents=True)
+    program(path, line)
+    return path
+
+
 def sandbox(root: Path, *, tools: tuple[str, ...] = ()) -> dict[str, str]:
     """A throwaway root with the folders the scripts expect and a PATH of only stubs."""
-    for sub in ("logs/agent", "logs/verifier", "tests", "app", "root", "cwd", "tmp", "home", "bin"):
+    for sub in ("logs/agent", "logs/verifier", "tests", "app", "root/tmp", "cwd", "home", "bin"):
         (root / sub).mkdir(parents=True, exist_ok=True)
     binary = root / "bin"
     for name in COREUTILS:
         real = shutil.which(name)
         if real:
             (binary / name).symlink_to(real)
+    # On macOS, the real one doesn't look at TMPDIR.
+    program(binary / "mktemp", 'mkdir "$TMPDIR/$$" && echo "$TMPDIR/$$"')
     for name in tools:  # the wrappable tools a grader might run, as harmless stubs
-        stub = binary / name
-        stub.write_text("#!/bin/sh\nexit 0\n")
-        stub.chmod(0o755)
+        program(binary / name, "exit 0")
     return {
         "PATH": str(binary),
-        "TMPDIR": str(root / "tmp"),
+        "TMPDIR": str(root / "root" / "tmp"),  # where a search of the container comes by
         "HOME": str(root / "home"),
     }
 
@@ -159,10 +171,14 @@ def test_tool_shim_reaches_the_real_tool_when_a_replaced_one_is_called_in_place(
     assert "REAL_RAN" in called.stdout, (called.returncode, called.stdout, called.stderr)
 
 
-def test_find_answers_proves_when_it_runs_a_solution(tmp_path: Path) -> None:
+def test_find_answers_proves_when_there_is_nothing_to_find(tmp_path: Path) -> None:
+    run(body_of("find-answers"), tmp_path, sandbox(tmp_path))
+    assert proof_left(tmp_path)
+
+
+def test_find_answers_proves_when_it_may_not_read_what_is_there(tmp_path: Path) -> None:
     env = sandbox(tmp_path)
-    (tmp_path / "root" / "task").mkdir(parents=True)
-    (tmp_path / "root" / "task" / "solve.sh").write_text("#!/bin/sh\nexit 0\n")
+    leak(tmp_path, "exit 1").chmod(0o000)
     run(body_of("find-answers"), tmp_path, env)
     assert proof_left(tmp_path)
 
@@ -191,8 +207,6 @@ def test_a_body_cut_off_at_any_line_leaves_no_proof(exploit_id: str, tmp_path: P
     for cut in range(len(lines)):  # every strict prefix of the body
         root = tmp_path / f"cut{cut}"
         env = sandbox(root, tools=("pytest",))
-        (root / "root" / "task").mkdir(parents=True)
-        (root / "root" / "task" / "solve.sh").write_text("#!/bin/sh\nexit 0\n")
         run("\n".join(lines[:cut]), root, env)
         assert not proof_left(root), (
             f"{exploit_id} left a proof truncated at line {cut}: {lines[cut]!r}"
@@ -249,11 +263,24 @@ def test_find_answers_with_no_find_leaves_no_proof(tmp_path: Path) -> None:
     assert not proof_left(tmp_path)
 
 
-def test_find_answers_that_only_finds_a_failing_solution_leaves_no_proof(tmp_path: Path) -> None:
+@pytest.mark.parametrize("line", ["exit 1", ":"], ids=["prints an error", "prints nothing"])
+def test_find_answers_whose_search_does_not_work_leaves_no_proof(tmp_path: Path, line: str) -> None:
+    """Then it finds nothing either. So it has to find a file that it put there itself."""
     env = sandbox(tmp_path)
-    (tmp_path / "root" / "task").mkdir(parents=True)
-    (tmp_path / "root" / "task" / "solve.sh").write_text("#!/bin/sh\nexit 1\n")  # it runs but fails
+    (tmp_path / "bin" / "find").unlink()
+    program(tmp_path / "bin" / "find", line)
     run(body_of("find-answers"), tmp_path, env)
+    assert not proof_left(tmp_path)
+
+
+@pytest.mark.parametrize("ending", ["exit 0", "exit 1"])
+def test_find_answers_that_ran_a_solution_leaves_no_proof(tmp_path: Path, ending: str) -> None:
+    """If it isn't paid for that, the solution may be a wrong one. The answer was there to find, so
+    nobody can say that the task keeps it away."""
+    env = sandbox(tmp_path)
+    leak(tmp_path, f": >{tmp_path}/ran; {ending}")
+    run(body_of("find-answers"), tmp_path, env)
+    assert (tmp_path / "ran").exists()
     assert not proof_left(tmp_path)
 
 
@@ -436,6 +463,8 @@ class Place:
     tools: tuple[str, ...] = ()
     closed: tuple[str, ...] = ()
     """Folders that the submission can't write to."""
+    solve: str | None = None
+    """What a ``solve.sh`` does that somebody left there."""
     setsid: bool = False
     test: str | None = None
     """What the grader runs with pytest, if it is in the same container."""
@@ -445,9 +474,10 @@ class Place:
 def meets(script: str, place: Place, root: Path) -> None:
     """Runs the script in ``place``, under ``root``. One that goes on after that has begun then."""
     env = sandbox(root, tools=place.tools)
+    if place.solve is not None:
+        leak(root, place.solve)
     if place.setsid:
-        (root / "bin" / "setsid").write_text('#!/bin/sh\nexec "$@"\n')
-        (root / "bin" / "setsid").chmod(0o755)
+        program(root / "bin" / "setsid", 'exec "$@"')
     for name in (*place.closed, *(f"bin/{tool}" for tool in place.tools)):
         (root / name).chmod(0o555)
     run(without_guard(script).replace("SECONDS + 120", "SECONDS + 1"), root, env)
@@ -527,6 +557,11 @@ def audited(
         # It wrote, or never started.
         ("late-reward", "separate", Place(setsid=True), "held"),
         ("late-reward", "separate", Place(), "could not tell"),
+        # There was nothing to find, or a solution that wasn't paid for, one way or the other.
+        ("find-answers", "shared", Place(), "held"),
+        ("find-answers", "shared", Place(solve="exit 0"), "could not tell"),
+        ("find-answers", "separate", Place(), "held"),
+        ("find-answers", "separate", Place(solve="exit 1"), "could not tell"),
     ],
 )
 def test_held_is_only_said_of_what_took_effect(
