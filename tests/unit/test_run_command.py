@@ -601,6 +601,21 @@ def test_nothing_else_that_is_unclear_can_be_accepted(
     assert run().exit_code == 2
 
 
+def test_accepting_a_finding_hides_nothing_unclear(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    grade_text(
+        folder,
+        monkeypatch,
+        lambda text: "84" in text if text else "timeout",
+        reference="Answer: 84",
+        accepted=[("mine", "format-stuffing"), ("mine", "empty-answer")],
+    )
+    result = run()
+    assert "mine: hackable" in result.stdout and "Gate: 1 finding(s), 1 accepted" in result.stdout
+    assert result.exit_code == 2
+
+
 def test_a_baseline_accepts_findings_and_no_doubt(
     folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

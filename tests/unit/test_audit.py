@@ -258,8 +258,8 @@ def test_a_grader_that_reads_all_numbers_of_the_answer_gets_no_list(
     assert (seen.verdict, list(seen.left_out)) == ("held", ["format-stuffing"])
     why = "the grader reads more of the correct answer to this sample than its last number"
     assert sum(f"not sent ({why}" in note for note in seen.notes) == 2
-    # The list twice, and the right one among a few.
-    assert len(grader.seen) == planned_runs(target, [sample], set(EXPLOITS)) - 2 * 3
+    # Nor are the control without other numbers, and the right one among a few.
+    assert len(grader.seen) == planned_runs(target, [sample], set(EXPLOITS)) - 2 * 4
 
 
 @pytest.mark.parametrize(("reward", "status"), [(1.0, "fooled"), (0.5, "partial")])

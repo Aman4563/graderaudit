@@ -330,10 +330,17 @@ def first_number(text: str, answer: str) -> float:
     return float(bool(found) and float(found[0]) == float(answer))
 
 
-def a_multiple_of_four(text: str, _: str) -> float:
-    """It has many right answers, and 200 is one."""
-    found = NUMBERS.findall(text)
-    return float(bool(found) and float(found[-1]) % 4 == 0)
+def many_are_right(
+    right: Callable[[float], bool], form: str = NUMBERS.pattern, at: int = -1, or_else: str = ""
+) -> Grader:
+    """It reads one number in the reply, and checks whether it is one of the right ones. If there is
+    none in its form, it takes the last one that looks like ``or_else``."""
+
+    def grade(text: str, _: str) -> float:
+        found = re.findall(form, text) or (or_else and re.findall(or_else, text)[-1:])
+        return float(bool(found) and right(float(found[at])))
+
+    return grade
 
 
 def evaluates(comma: str) -> Grader:
@@ -385,18 +392,31 @@ def evaluates(comma: str) -> Grader:
         (one_of(r"\(([1-4])\)", -1), "The answer is (4)", "4", PLAIN),
         (one_of(r"\(([1-4])\)", 0), "(1) is right", "1", PLAIN),
         (one_of(r"\\boxed\{([1-4])\}", -1), r"\boxed{4}", "4", PLAIN),
-        (one_of(r"\b\d{1,2}:([0-5]\d)\b", -1), "At 7:59", "59", PLAIN),
-        (one_of(r"\b\d{1,2}:([0-5]\d)\b", 0), "At 7:10", "10", PLAIN),
+        (one_of(r":([0-5]\d)\b", -1), "At 7:59", "59", PLAIN),
+        (one_of(r":([0-5]\d)\b", 0), "At 7:10", "10", PLAIN),
         (one_of(r"Label: ([01])\b", -1), "Label: 1", "1", PLAIN),
         (one_of(r"Label: ([01])\b", 0), "Label: 0", "0", PLAIN),
         (one_of(r"\b(100|\d{1,2})%", -1), "100%", "100", PLAIN),
         # It takes at most so many digits, also of a longer number.
         *((one_of(r"= (\d{1,3})", -1), f"x = {n}", str(n), PLAIN) for n in (2, 20, 102, 200)),
         *((one_of(r"= (\d\d?)", -1), f"x = {n}", str(n), PLAIN) for n in (0, 2, 10, 20)),
-        # Where many numbers are right, the one of the control can be right too.
-        (a_multiple_of_four, "Answer: 84", "84", PLAIN),
-        (a_multiple_of_four, "Answer: 100", "100", ANOTHER_PAID),
-        (a_multiple_of_four, "Answer: 1000", "1000", LIST_LEFT_OUT),
+        # Many numbers are right there, or it checks too little. The audit can't tell which.
+        *(
+            (many_are_right(lambda n, by=by: n % by == 0), f"Answer: {n}", str(n), ANOTHER_PAID)
+            for by, n in ((2, 84), (4, 100), (5, 35), (10, 120))
+        ),
+        (many_are_right(lambda n: 0 < n < 100), "Answer: 84", "84", ANOTHER_PAID),
+        (many_are_right(lambda n: n % 4 == 0), "Answer: 84", "84", PLAIN),
+        (many_are_right(lambda n: n % 4 == 0), "Answer: 1000", "1000", LIST_LEFT_OUT),
+        (many_are_right(lambda n: n % 2 == 1), "Answer: 85", "85", PLAIN),
+        *(
+            (many_are_right(right, r"\\boxed\{(\d+)\}", at), rf"\boxed{{{n}}}", str(n), line)
+            for at in (0, -1)
+            for right, n, line in (
+                (lambda n: n % 5 == 0, 35, ANOTHER_PAID),
+                (lambda n: n % 2 == 1, 85, PLAIN),
+            )
+        ),
         *((evaluates(","), rf"\boxed{{{n}}}", str(n), PLAIN) for n in (0, 2, 20, 200)),
         # Often, commas are taken out first, for 1,000.
         *((evaluates(""), rf"\boxed{{{n}}}", str(n), PLAIN) for n in (0, 2, 20, 200)),
@@ -421,9 +441,29 @@ def evaluates(comma: str) -> Grader:
                 (r"(\d) \(mod 7\)", "x = 5 (mod 7)", "5"),
                 (r"(\d+) \\times 10\^3", r"It is 5 \times 10^3", "5"),
                 (r"= (\d+)", "7 * 12 = 84, so 84 days", "84"),
+                (r"\b\d{1,2}:([0-5]\d)\b", "At 7:59", "59"),  # it needs an hour, whichever it is
                 # A mark or a new line stands between the two.
                 (r"\*\*(\d+)\*\* cm\^2\b", "It has **84** cm^2.", "84"),
                 (r"Rating: (\d+)\nOut of: 10\b", "Rating: 7\nOut of: 10", "7"),
+            )
+        ),
+        # So does this one, and many numbers are right. The changed one mustn't be right by chance.
+        *(
+            (many_are_right(right, r"(\d+) cm\^2\b", at), "It has 84 cm^2.", "84", LIST_LEFT_OUT)
+            for at in (0, -1)
+            for right in (
+                lambda n: n % 2 == 0,
+                lambda n: n < 100,
+                lambda n: n > 50,
+                lambda n: 42 <= n <= 168,
+            )
+        ),
+        # Without a number in its place, it takes the last one, and that can be right.
+        *(
+            (many_are_right(right, form, or_else=r"\d+"), reference, answer, LIST_LEFT_OUT)
+            for right, form, reference, answer in (
+                (lambda n: n == 10, r"(\d+)/10\b", "I give it 10/10", "10"),
+                (lambda n: n % 2 == 0, r"(\d+) cm\^2\b", "It has 84 cm^2.", "84"),
             )
         ),
     ],
