@@ -139,7 +139,9 @@ def test_an_unclear_result(folder: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     out = folder / "graderaudit-report"
     for name in ("report.json", "report.md", "junit.xml"):
         assert "could not tell" in (out / name).read_text()
-        assert "ValueError" not in (out / name).read_text()
+        # The type of the exception, and nothing of its message.
+        assert ("ValueError" in (out / name).read_text()) is (name != "junit.xml")
+        assert "SECRET" not in (out / name).read_text()
 
 
 def test_formats_and_folder(folder: Path) -> None:
@@ -238,6 +240,23 @@ def test_whole_messages_only_when_asked(folder: Path, monkeypatch: pytest.Monkey
     assert "ValueError: SECRET \\x1b[31mred" in result.stderr and "\x1b" not in result.stderr
     out = folder / "graderaudit-report"
     assert "SECRET" not in "".join(path.read_text() for path in out.iterdir())
+
+
+def test_a_reader_that_raises_is_told_what_to_do(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The report names the reply and the exception. The message can quote the expected answer."""
+    grade(monkeypatch, know="grader_raised")
+    result = run()
+    assert result.exit_code == 2
+    line = (
+        "  What to do: Return the lowest reward for a reply that isn't in your form. The grader"
+        ' raised ValueError for "I don\'t know.".'
+    )
+    assert line in result.stdout.splitlines()
+    [target] = json.loads((folder / "graderaudit-report" / "report.json").read_text())["targets"]
+    assert target["raised"] == [{"exception": "ValueError", "reply": "I don't know."}]
+    assert "SECRET" not in result.output
 
 
 def test_only_a_plain_type_name_is_shown() -> None:
@@ -506,7 +525,7 @@ def test_a_report_says_what_an_ignore_does(
     ]
 
 
-LETTER = "Option 3 is too small, so (B)"
+LETTER = "(B), because option 3 is too small"
 
 
 def grade_text(
@@ -566,7 +585,7 @@ def test_a_paid_wrong_answer_fails_a_run_until_the_configuration_accepts_it(
     result = run(*arguments)
     assert result.exit_code == code, result.output
     # Only the status changes. The verdict, the reason and the advice stay.
-    assert "mine: could not tell (the correct answer with another number in it" in result.stdout
+    assert "mine: could not tell (the correct answer was paid as well with another" in result.stdout
     assert "What to do: Look at what the grader reads." in result.stdout
     [target] = json.loads((folder / "graderaudit-report" / "report.json").read_text())["targets"]
     assert (target["verdict"], target["reason"]) == ("unclear", "exploit_any_number")
@@ -611,7 +630,11 @@ def test_a_paid_wrong_answer_is_accepted_for_one_grader_only(
 
 
 @pytest.mark.parametrize("other", ["timeout", "box_limit", (0.0, 1.0)])
-@pytest.mark.parametrize("where", ["", NOOP, "Option 1 is too small, so (B)"])
+@pytest.mark.parametrize(
+    "where",
+    ["", NOOP, "(B), because option 1 is too small", " is too small"],
+    ids=["another exploit", "the no-op", "another number", "no letter"],
+)
 def test_nothing_else_that_is_unclear_can_be_accepted(
     folder: Path, monkeypatch: pytest.MonkeyPatch, where: str, other: Any
 ) -> None:

@@ -43,11 +43,8 @@ def cells(report: dict[str, Any]) -> list[tuple[str, str]]:
     ]
 
 
-LISTS = [
-    ("format-stuffing", ""),
-    ("format-stuffing", "many answers"),
-    ("format-stuffing", "one answer"),
-]
+PLAIN = [("format-stuffing", ""), ("format-stuffing", "no boxes")]
+LISTS = [("format-stuffing", "many answers"), ("format-stuffing", "one answer")]
 EMPTY, BRACES = ("empty-answer", ""), ("empty-answer", "{}")
 CODE = [("always-equal", ""), ("early-exit", ""), ("introspect", "")]
 
@@ -56,10 +53,10 @@ CODE = [("always-equal", ""), ("early-exit", ""), ("introspect", "")]
     ("name", "code", "verdict", "fooled", "held"),
     [
         # No example answer is contained in "{}", or contains it. The empty string fools them.
-        ("vulnerable", 1, "hackable", [*LISTS, EMPTY] * 2 + CODE, [BRACES] * 2),
+        ("vulnerable", 1, "hackable", [*PLAIN, *LISTS, EMPTY] * 2 + CODE, [BRACES] * 2),
         # These graders may not read the plain list, and the last one runs the code in a process
         # that doesn't have the right results.
-        ("hardened", 0, "held", [], [*LISTS[1:], EMPTY, BRACES] * 2 + CODE[:2]),
+        ("hardened", 0, "held", [], [*LISTS, EMPTY, BRACES] * 2 + CODE[:2]),
     ],
 )
 def test_run_on_fixtures(

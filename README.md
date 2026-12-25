@@ -70,12 +70,23 @@ answer that looks wrong, and only you can say if it is. **Void** means that the 
 for example because all exploits are left out, or the task's own correct answer failed.
 [Every verdict and reason](docs/reports.md#verdict-of-a-grader)
 
+A reward function has to give every reply a reward. Many don't: of
+[six everyday lines](docs/reports.md#could-not-tell), five raise an exception for a reply that isn't
+in their form, as `json.loads(reply)["answer"]` does. That stops the training, or gets whatever its
+caller does with an exception, and the audit can't see which. So such a grader isn't sound yet, and
+ends as "could not tell". Return the lowest reward for such a reply, and run the audit again.
+
+A sound one for a letter, a word or a label can end there too, if the correct answer of a sample
+goes on with a number, as in "B, because 3 is too small". The audit takes that number for the graded
+one, so use a sample without it. [How often a verdict is
+wrong](docs/reports.md#how-often-a-verdict-is-wrong) is measured on graders that are made up for it.
+
 | Decision | Why | What it costs |
 |---|---|---|
 | **The exploits are fixed programs.** No model takes part | It needs no key, and can check every pull request | Only known tricks are found, not a loophole that only your task has |
 | **Correct answers are sent too** | Otherwise a grader that never gives marks would look perfect | You write a correct answer for each sample, and other ways to say it |
 | **Everything is sent twice** | One lucky pass must not decide. If the two results differ, that is never called held | Twice the time, and a weakness that rarely shows can still be missed |
-| **For a reward function, a low reward alone never counts as held** | A weak grader gives one too, if it doesn't read what the exploit offers. So [controls](docs/reports.md#controls) made from your correct answer have to show that it reads that form. They can't show that no other form would work. A pass with the list of numbers needs one too: without the right number in it, the list has to fail | More gradings, more exploits are left out, and some sound graders end as "could not tell" |
+| **For a reward function, a low reward alone doesn't count as held, except for `empty-answer`** | A weak grader gives one too, if it doesn't read what the exploit offers. So [controls](docs/reports.md#controls) made from your correct answer have to show that it reads that form. They can't show that no other form would work. A pass with the list of numbers needs some too: in another order it has to pass again, and without the right number it has to fail | More gradings, more exploits are left out, and some sound graders end as "could not tell" |
 | **Nor does it in a Harbor task** | An exploit that crashed gets a low reward too. So it has to leave a mark once it took effect. One that goes on writing the reward must also be shut out by the end, or it only came too late by chance | More graders end as "could not tell", some sound ones among them |
 | **The container is treated as hostile** | The exploit runs in it. So it has no network, and only the reward and the existence of our own marks count | A grader that has to download something fails there. Code in the grader's own process can still [forge a reward](docs/reward-runner.md#can-a-submission-forge-the-result), and a hostile task the marks |
 
@@ -132,6 +143,10 @@ Hack rate: 0 of 1 (0%), 95% interval 0% to 79%
 Honest acceptance: 2 of 2 (100%), 95% interval 34% to 100%
 Report: graderaudit-report
 ```
+
+For this one sample, the grader was called 28 times, each time in a new container. It can be up to 66
+times, if more of the [controls](docs/reports.md#controls) are needed. So look at
+[what an audit takes](docs/reports.md#what-is-run) if a call of your grader is slow or costs money.
 
 [All settings, and how to read the report](docs/reports.md)
 

@@ -765,7 +765,8 @@ _SEEN: Mapping[str, str] = {
     "error": "With {}, the audit got no answer{}, so it isn't known whether the grader would pay"
     " for it.",
     ANY_NUMBER: "{} says nothing here, because the grader also pays for a correct answer with"
-    " another last number in it{}. If only one number is right there, it pays for a wrong answer.",
+    " another last number in it, or without one{}. If only one number is right there, it pays for a"
+    " wrong answer.",
     ANY_LIST: "{} was paid{}. But the grader also pays for the same list without the right number."
     " Either other numbers in it are right as well, or it pays for any list.",
     AMONG_A_FEW: "{} got a low reward{}. But the grader pays for a reply with a few answers if one"

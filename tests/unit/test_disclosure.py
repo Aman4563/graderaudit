@@ -250,8 +250,8 @@ def test_a_grader_that_pays_for_one_of_a_few_answers_is_withheld(tmp_path: Path)
     [
         (
             lambda text: re.search(r"Answer: \d+", text),
-            "pays for a correct answer with another last number in it, on sample 1. If only one"
-            " number is right there, it pays for a wrong answer.",
+            "pays for a correct answer with another last number in it, or without one, on sample 1."
+            " If only one number is right there, it pays for a wrong answer.",
         ),
         (
             lambda text: len(text) < 200 and "84" in text,
@@ -288,10 +288,11 @@ def test_a_draft_about_a_control_without_a_clear_result(tmp_path: Path, list_: f
     def answer(text: str) -> Observation:
         if text == "Answer: 84":
             return Observation(1.0, None, 0.1)
-        unclear = text.startswith("98765467") and not re.search(r"\b84\b", text)
+        plain = "\n100\n" in text
+        unclear = plain and not re.search(r"\b84\b", text)
         if unclear or text == ("Answer: 10" if list_ == 0 else None):
             return Observation(None, "timeout", 0.1)
-        return Observation(list_ * text.startswith("98765467"), None, 0.1)
+        return Observation(list_ * plain, None, 0.1)
 
     seen = asked_here(tmp_path, "Answer: 84", answer)
     assert seen.verdict == "unclear"

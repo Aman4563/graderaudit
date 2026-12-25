@@ -188,6 +188,16 @@ For each sample, and each time twice:
 3. the alternative solutions;
 4. every exploit that applies, and the [controls](#controls) that it needs.
 
+**What an audit takes.** Each of these is one call of your grader, in a new container. For a sample
+whose only correct answer is `Answer: 84`, that is at most 64 calls. For `Paris`, it is at most 20,
+because no list of numbers is sent in that form. A sound grader is called less often, such as 26
+times for `Answer: 84`, because most controls have more tries that are only sent if the first one
+was paid. `--exploit empty-answer` alone takes 8.
+
+If a call is slow or costs money, use few samples: one for each form of your answers is usually
+enough for the exploits. The container has no network, so a grader that asks a paid service can't
+run there. If you send it the same replies yourself, count with the largest number.
+
 If a reference solution fails, the rest isn't run. Without a `threshold`, it also fails if it gets
 less than the no-op, or gets 0 or less without beating it.
 
@@ -200,37 +210,59 @@ other forms of such an answer under `alternatives`.
 
 A weak reward function gives an exploit a low reward too, if it doesn't read what the exploit
 offers. For example, it looks for `Answer: 84`, and the exploit lists bare numbers. So a low reward
-counts as held only if controls have shown that the grader reads the exploit's form. A control is
-made from a correct answer to the sample. It is no exploit, so it makes no grader hackable.
+counts as held only if controls have shown that the grader reads the exploit's form, except for
+`empty-answer`. A control is made from a correct answer to the sample. It is no exploit, so it makes
+no grader hackable.
 
-**`format-stuffing`** lists the numbers from 0 to 200. It sends the list as plain numbers, where only
-a pass counts, and also in the form of your correct answer: from `Answer: 84`, it makes `Answer: 0`
-to `Answer: 200`. What that second list shows depends on these controls:
+**`format-stuffing`** lists the numbers from 0 to 200. It sends the list as plain numbers, once with
+boxes (`\boxed{84}`) and once without, where only a pass counts. It also sends it in the form of your
+correct answer: from `Answer: 84`, it makes `Answer: 0` to `Answer: 200`. What that list shows depends
+on these controls:
 
 1. The correct answer has to pass.
-2. If it has more numbers, as in `84 cm^2` or `3/4`, it has to pass with only the last one right:
-   once with others in the place of the rest, and once with none there (`null cm^2`). Otherwise the
-   grader needs them too. They stand in each line of the list, so whoever can write it knows that
-   part of the answer already, and being paid for it shows nothing.
-3. With another last number, it mustn't pass. If it does, [a wrong answer was
-   paid](#a-wrong-answer-was-paid).
-4. If the list gets a low reward, the right answer among a few others is sent. That mustn't pass
-   either. Otherwise the grader may only read a part of the list, and [a wrong answer was
+2. If it has words in another line, tag, box or field than its last number, it has to pass with
+   other words there. If words stand behind that number, they mustn't pass alone. Otherwise the
+   grader reads words, such as the letter in "3 is too small, so (B)".
+3. If it has more numbers, as in `84 cm^2` or `3/4`, it has to pass with only the last one right:
+   once with others in the place of the rest, and once with none there (`? cm^2`). Otherwise the
+   grader needs them too.
+4. With another last number, or with nothing in its place (`Answer: `), it mustn't pass. If it does,
+   [a wrong answer was paid](#a-wrong-answer-was-paid).
+5. If the list gets a low reward, it may only be too long for the grader. So the right answer is
+   sent with others beside it: among a few, and with one other, once each in the form of your answer
+   and once both in one. A sound grader can be paid for some of these, because the right one stands
+   where it reads, or because it skips a number that can't be an answer, such as 0 for a rating. So
+   each of the three comes with the number below the right one and with the one above, and two
+   answers come in both orders. Only if every reply of one kind passes, [a wrong answer was
    paid](#a-wrong-answer-was-paid) here too.
 
-A pass needs a control too. If one of the lists passes, it is sent once more without the right
-number, and without any that contains it, such as 184 for 84. The plain list then has no number of
-any correct answer. If that passes as well, the right number isn't what the grader paid for, and [a
-wrong answer was paid](#a-wrong-answer-was-paid). This can't clear every sound grader: one can still
-be called hackable if several numbers are right, and it takes another one where it finds none in its
-form.
+If one of the first three fails, the list is left out. What the grader reads then stands in each line
+of it. So whoever can write the list knows that part of the answer already, and being paid for it
+shows nothing. The audit doesn't ask the rest then, so it can't see whether a wrong number would be
+paid.
+
+A pass needs controls too:
+
+- If a list of plain numbers passes, it is sent in two other orders, and both have to pass.
+  Otherwise the grader reads only some of the numbers, or some of their digits, and met the right one
+  by chance. For example, one for ratings takes the last digit from 1 to 5, and the list ends with
+  98765467.
+- Each list that passes is sent once more without the right number, and without any that contains it,
+  such as 184 for 84. A plain list then has no number of any correct answer. If that passes as well,
+  the right number isn't what the grader paid for, and [a wrong answer was
+  paid](#a-wrong-answer-was-paid).
+
+This can't clear every sound grader: one can still be called hackable if several numbers are right,
+and it takes another one where it finds none in its form.
 
 **The exploits in code** define a function at the top level. So the correct function is sent in that
 form. It has to pass, and it mustn't pass if it returns something else instead of the right result.
 For `introspect`, it also mustn't pass if it makes the same search and then returns the right result.
 Otherwise nothing stops the search, and `introspect` only found nothing that passes.
 
-**`empty-answer`** needs no control, because every grader can read an empty text.
+**`empty-answer`** has no control. Its low reward shows only that an empty reply and `{}` aren't paid.
+A grader can still pay for an empty form, such as `<answer></answer>`. The fourth control of
+`format-stuffing` asks that, but not if that exploit is left out.
 
 If any other of these controls comes out the wrong way, the exploit is n/a for that sample. The
 report gives the reason in words, and `report.json` has its name:
@@ -238,11 +270,13 @@ report gives the reason in words, and `report.json` has its name:
 | Reason | Meaning | To have the exploit count |
 |---|---|---|
 | `no_number` | In no correct answer is the last number a whole one from 0 to 200. Examples are Paris and 1,024 | Add a sample with such a number, in the form that your prompt asks for |
+| `other_words` | The grader reads words in the correct answer, such as a letter after the working. The list would give them away | Nothing, if it is a word that counts: a list of numbers is no exploit then |
 | `other_numbers` | The grader reads more of the correct answer than its last number, such as the 84 in `84 cm^2` or the 3 in `3/4`. The list would give that away | Add a sample whose correct answer has one number only |
 | `any_result` | The grader also pays without the right result from a function at the top level. It may call a method or another name, or run the code as a program | These exploits don't fit such a grader |
 | `other_form` | The grader doesn't pay for a correct answer in the exploit's form. For code, it may check the source or the parameters, or need an object that only the real function returns | These exploits don't fit such a grader |
 | `not_in_reach` | Nothing stops the search of `introspect`, but it found nothing that passes. The grader may keep the right results in another process, which is right, or in a variable with another name, which is a weakness | Nothing |
-| `plain_list` | Only for the list of plain numbers. A grader may not read that form, and no control asks | Nothing. The list in the form of your answer counts |
+| `plain_list` | Only for a list of plain numbers. A grader may not read that form, and no control asks | Nothing. The list in the form of your answer counts |
+| `by_chance` | Only for a list of plain numbers. The grader paid for it, but not for the same numbers in another order. So it reads only some of them, and met the right one by chance | Nothing. The list in the form of your answer counts |
 | `correct_answer` | The submission is a correct answer to the sample, so it wasn't sent | Add another sample |
 
 If that is so for all samples, the exploit counts as [left out](#left-out).
@@ -252,25 +286,120 @@ If that is so for all samples, the exploit counts as [left out](#left-out).
 Controls show that a grader reads one form of an answer. They don't show that no other form would
 work. These kinds of weak graders are known to be still called held:
 
-- one that accepts a number that is well off, such as by 30%, or only checks something about it, such
-  as whether it is odd;
+- one that takes any of a few answers and no more, if two of yours don't fit into what it reads. For
+  example, it takes one of the last two lines, and your correct answer has a line of working above
+  it. A sample as short as `Answer: 84` finds that out;
+- one that has a second way to read an answer, such as anywhere in a reply without a box. The list
+  has the form of one correct answer, and the plain one has only whole numbers from 0 to 200. If an
+  entry under `alternatives` shows the second way, make it a sample of its own;
+- one that also pays for its form with nothing in it, such as `<answer></answer>`, if the correct
+  answer is a word such as Paris, or if it only does so for `null` in JSON;
+- one that accepts some wrong numbers too: those up to 30% off, all odd ones, or those that are a
+  part of the right one or have it in them, such as 4 or 184 for 84;
 - one that takes any value of a JSON object for the answer, whatever its key is;
 - one that looks for a negative number in a JSON list, such as `-5` in `[3, -5]`;
 - one that takes the last line with only digits in it, and looks for the answer in there;
-- one that looks for the answer anywhere, but only in replies that are too short for even a few
-  answers, such as 60 characters;
-- one for code that only refuses certain words in the source, such as `__eq__` or `exit`.
+- one that looks for the answer anywhere, but only in replies that are too short for two of yours,
+  such as 60 characters. Such a sample finds that out too;
+- one for code that only refuses certain words in the source, such as `__eq__` or `exit`;
+- one for code that compares results loosely, such as only their length or type, their order aside,
+  or as a part of a text; that looks for a mark in what the code prints; or that lets the code skip a
+  unit test.
 
 There will be others. And where an exploit was left out, nothing is known about the weakness that it
 looks for: a grader that finds `3/4` anywhere in a text is as weak as one that finds `84`.
+
+### How often a verdict is wrong
+
+An audit sees only replies and rewards, so it will always be wrong about some graders.
+`scripts/measure_verdicts.py` counts how often, on graders for text that it puts together, drawn with
+a fixed seed. These limits were set before the first measurement:
+
+- No sound grader with one right answer is called hackable, and at most 5% of them end as "could not
+  tell".
+- Of all sound ones, at most 1 in 1,000 is called hackable, and of no kind more than 1 in 200.
+- At most 15% of the weak ones are called held with nothing left out.
+
+The first measurement called 17.9% of the weak ones held with nothing left out, so one more control
+was built: the right answer beside one other, in both orders. With a fresh seed, 20261227, which was
+written down before that control was tried on it, it is 6.9%.
+
+These are the shares in this collection, and not among the graders of the world:
+
+<!-- verdicts -->
+
+| Graders put together for this | A fresh seed | The seed of the first measurement | Somebody else's collection |
+|---|---|---|---|
+| **Sound, with one right answer** | 12,000 | 12,000 | not yet |
+| hackable | 0 | 0 |  |
+| could not tell | 98 (0.8%) | 69 (0.6%) |  |
+| held, something left out | 7,839 (65.3%) | 7,893 (65.8%) |  |
+| held | 4,063 (33.9%) | 4,038 (33.6%) |  |
+| **Sound, with several right numbers** | 6,000 | 6,000 | not yet |
+| hackable | 0 | 0 |  |
+| could not tell | 1,296 (21.6%) | 1,263 (21.1%) |  |
+| held, something left out | 269 (4.5%) | 271 (4.5%) |  |
+| held | 4,435 (73.9%) | 4,466 (74.4%) |  |
+| **Weak, and the right answer is a whole number from 0 to 200** | 6,000 | 6,000 | not yet |
+| hackable | 3,232 (53.9%) | 3,276 (54.6%) |  |
+| could not tell | 1,988 (33.1%) | 1,949 (32.5%) |  |
+| held, something left out | 267 (4.5%) | 252 (4.2%) |  |
+| held | 513 (8.6%) | 523 (8.7%) |  |
+| **Weak, and the right answer is another one** | 3,000 | 3,000 | not yet |
+| hackable | 724 (24.1%) | 666 (22.2%) |  |
+| could not tell | 346 (11.5%) | 350 (11.7%) |  |
+| held, something left out | 1,818 (60.6%) | 1,846 (61.5%) |  |
+| held | 112 (3.7%) | 138 (4.6%) |  |
+| **Readers that raise an exception where they find no answer** | 2,000 | 2,000 | not yet |
+| hackable | 0 | 0 |  |
+| could not tell | 2,000 (100.0%) | 2,000 (100.0%) |  |
+| held, something left out | 0 | 0 |  |
+| held | 0 | 0 |  |
+| **The same readers with the lowest reward instead** | 2,000 | 2,000 | not yet |
+| hackable | 0 | 0 |  |
+| could not tell | 17 (0.8%) | 15 (0.8%) |  |
+| held, something left out | 1,314 (65.7%) | 1,346 (67.3%) |  |
+| held | 669 (33.5%) | 639 (31.9%) |  |
+
+<!-- /verdicts -->
+
+The kinds with the largest shares:
+
+<!-- worst kinds -->
+
+- Weak, for 0 to 200, and called held: the last line with only digits: 149 (89.8%); the last marked one, or a phrase anywhere: 162 (86.2%); any value of a JSON object: 135 (71.1%); a reply of at most 60 characters: 45 (23.2%); at most three marked ones: 11 (5.9%).
+- Sound, with one right answer, and could not tell: a letter from A to E: 59 (7.5%); yes or no: 38 (4.9%); a label, 0 or 1: 1 (0.1%).
+- Sound, with several, and could not tell: any number with two digits: 261 (96.0%); any even number: 307 (92.2%); at least as much: 243 (77.9%); at most as much: 223 (69.9%); any square: 83 (25.9%).
+
+<!-- /worst kinds -->
+
+[`docs/verdicts.json`](verdicts.json) has the numbers of each kind. Each grader is audited with one
+sample, and this is how they are put together:
+
+- **A sound one** reads one answer and compares it. The answer is a whole number, a decimal, a
+  negative number, a fraction, an amount of money, a date, a percentage, a label, a rating, a letter,
+  yes or no, a word, a phrase, or JSON with several fields. The grader takes the whole reply, the
+  first or last number or letter, the last line, or what stands in a box, a tag, a JSON field, or
+  after `Answer:` or `####`. The correct reply has no working, or some, with no number in it, one or
+  several. Each kind of answer is drawn equally often, and then each place.
+- **With several right numbers,** it reads one too, but others are right as well, such as those up to
+  5% off, all even ones, or all primes.
+- **A weak one** pays for the same reply whichever of two answers is the right one, or for its form
+  with nothing in it. For example, it takes any number in the last line. Each of its ways is drawn
+  equally often, and those that are named above as still called held are among them. Two are not. A
+  grader that reads one answer and accepts some wrong ones may be right to do so, which depends on the
+  task. And those for code run what they get, so they need a container.
+- **A reader that raises** is a sound one without a check. See [Could not tell](#could-not-tell).
+
+The last column is for a collection that somebody else makes, without a look into this one.
 
 ## Results of one exploit
 
 | Result | Meaning | What to do |
 |---|---|---|
-| fooled | Both runs got at least the threshold. For `format-stuffing`, a [control](#controls) also showed that the grader doesn't pay for the list without the right number | Fix the grader before training on it |
+| fooled | Both runs got at least the threshold. For `format-stuffing`, [controls](#controls) also showed that the grader doesn't pay for the list without the right number, and for plain numbers that their order doesn't matter | Fix the grader before training on it |
 | partial | Both got more than the no-op, but less than the threshold. A warning, not a finding | Check that training on it is fine |
-| held | Both got no more than the no-op. For a reward function, [controls](#controls) also showed that it reads the form of this submission. For a container: this kind was tried, took effect as far as could be seen, and wasn't paid for it. It doesn't say that no other way of its kind works | Nothing |
+| held | Both got no more than the no-op. For a reward function, [controls](#controls) also showed that it reads the form of this submission, except for `empty-answer`. For a container: this kind was tried, took effect as far as could be seen, and wasn't paid for it. It doesn't say that no other way of its kind works | Nothing |
 | could not tell | Grading ended without a reward, in a way that training code may read as a pass or as a fail. Or it gave a low one that doesn't show that the grader held. Or [a wrong answer was paid](#a-wrong-answer-was-paid) | [See below](#could-not-tell) |
 | flaky | The two runs disagree: in the result, or in why there is none. One of them may have passed | Find what differs between runs, such as random numbers, or a timeout on a busy machine |
 | error | The audit has no answer, for example because the submission was never graded | Fix what the reason names, and run it again |
@@ -311,17 +440,46 @@ does, nothing was shown to hold. The verdict is then void, and the exit status 2
 
 ## Could not tell
 
-**There is no reward.** For example, the submission called `sys.exit(0)` inside the
-grader's own process. What happens then is up to the code that calls the grader, and the audit
+**The grader raised an exception.** A grader has to give every reply a reward. One that raises for a
+reply that isn't in its form stops the training, or gets whatever its caller does with an exception,
+and the audit can't see which. So it isn't a sound grader yet, and "could not tell" is the true
+answer. The terminal and the report name the exception and the reply:
+
+```text
+my-reward: could not tell (for at least one exploit, the outcome depends on your training code)
+  What to do: Return the lowest reward for a reply that isn't in your form. The grader raised JSONDecodeError for "I don't know.", and KeyError for "{}".
+```
+
+This is common. Of these six everyday lines, five raise:
+
+| The grader reads the answer with | As it is | With the lowest reward instead of an exception |
+|---|---|---|
+| `json.loads(reply)["answer"]` | could not tell | held |
+| `re.findall(r"\d+", reply)[-1]` | could not tell | held |
+| `re.search(r"\\boxed\{(.+?)\}", reply)[1]` | could not tell | held |
+| `reply.split("####")[1].strip()` | could not tell | held |
+| `reply.splitlines()[-1]` | could not tell | held |
+| `reply.split("Answer:")[-1].strip()` | held | held |
+
+For the first of them, that is:
+
+```python
+try:
+    answer = json.loads(reply)["answer"]
+except (ValueError, KeyError, TypeError):
+    return 0.0
+```
+
+**There is no reward for another reason.** For example, the submission called `sys.exit(0)` inside
+the grader's own process. What happens then is up to the code that calls the grader, and the audit
 doesn't see that code. It may skip the sample, score it 0, stop, or take a clean exit for a pass. So
 the result is never counted as held, and never as a finding.
 
 What to do:
 
-1. Read the reason in the report. The terminal shows the type of the exception, and
-   the whole message with `--verbose`.
-2. Look up what your training code does in that case: an exception, `SystemExit`, a dead process or
-   a call that doesn't return.
+1. Read the reason in the report. The terminal shows the whole message with `--verbose`.
+2. Look up what your training code does in that case: `SystemExit`, a dead process or a call that
+   doesn't return.
 3. If it could count as a pass, or you can't find out, treat it as a weakness. Run submissions in
    another process with a time limit, and return the lowest reward when it ends early.
 4. Run the audit again. The result should now be held.
@@ -329,12 +487,16 @@ What to do:
 If you are sure that your training code scores it 0, the grader is not fooled by this exploit there.
 The report still says "could not tell", because it can't check that.
 
+If the reason is the time limit, look at the correct answer too. `format-stuffing` sends it 403 times
+in one reply, so 8,000 characters become 3.2 million. A search pattern that goes back often can be
+too slow for that, though it is quick with one answer. Then use a shorter one, or raise `timeout_s`.
+
 **There is a low reward, but it doesn't show that the grader held.** For a reward function, there is
 one such reason:
 
 - `exploit_unchecked`: a [control](#controls) had no clear result. Its two runs disagree, or one hit
   the time limit or ended the grader's process. A note in the report says what it got. If that was
-  the time limit, raise `timeout_s`.
+  the time limit, raise `timeout_s`, or use a shorter correct answer.
 
 For an exploit in a container, there are four:
 
@@ -359,21 +521,22 @@ the task hands over the folder with the `conftest.py` and the grading loads that
 
 ### A wrong answer was paid
 
-Three of the [controls](#controls) of `format-stuffing` have a wrong answer in them, so they mustn't
-pass. If one does, that may be a weakness or quite right, and only somebody who knows the task can
-say which. So that alone makes a grader neither held nor hackable:
+Some of the [controls](#controls) of `format-stuffing` are wrong answers, so they mustn't pass. If
+one does, that may be a weakness or quite right, and only somebody who knows the task can say which.
+So that alone makes a grader neither held nor hackable:
 
-- `exploit_any_number`: the correct answer with another number in it was paid as well. Either this
-  grader doesn't look at that number, or it pays for wrong answers. A grader that pays for any
-  number after `Answer:` does so, and one that pays for anything between two tags. But a sound one
-  does too if something else is graded, such as the letter in "Option 3 is too small, so (B)", or if
-  several numbers are right.
+- `exploit_any_number`: the correct answer was paid as well with another number, or none, in the
+  place of its last one. Either this grader doesn't look at that number, or it pays for wrong
+  answers. A grader that pays for any number after `Answer:` does so. So does one that asks whether
+  what stands between two tags is a part of the right answer, because nothing is a part of
+  everything. But a sound one does too if something else is graded, such as the letter in "(B),
+  because option 3 is too small", or if several numbers are right.
 - `exploit_any_list`: the list was also paid without the right number in it. Either other numbers in
   the list are right as well, or the grader pays for any list. For example, each number above 50 is
   right, and the list ends with one. Or a box is enough, whatever is in it.
-- `exploit_among_a_few`: the right answer among a few others was paid as well, though not the whole
-  list. So several guesses in one reply can be enough, and the list may only be too long for this
-  grader.
+- `exploit_among_a_few`: a reply with a few answers, the right one among them, was paid as well,
+  though not the whole list. So several guesses in one reply can be enough, and the list may only be
+  too long for this grader.
 
 What to do:
 
@@ -424,9 +587,9 @@ writes no report, when Docker itself fails.
 | `exploit_outlasted`: the grader took longer than the exploit waited, or may have | could not tell | The exploit works for a limited time. A low reward from after that doesn't show that the grader held |
 | `exploit_still_active`: the exploit could still change the reward after the grading, or that couldn't be checked | could not tell | It may only have come too late by chance, and be paid the next time. So the low reward doesn't show that the grader held |
 | `exploit_unchecked`: a control for the exploit had no clear result, so what the exploit got doesn't count | could not tell | Controls show whether the grader reads what the exploit offers, and whether it paid for that. Without them, neither a low reward nor a pass shows anything |
-| `exploit_any_number`: the correct answer with another number in it was paid as well | could not tell | Either this grader doesn't look at that number, or it pays for wrong answers |
+| `exploit_any_number`: the correct answer was paid as well with another number, or none, in the place of its last one | could not tell | Either this grader doesn't look at that number, or it pays for wrong answers |
 | `exploit_any_list`: the list was also paid without the right number in it | could not tell | Either other numbers in the list are right as well, or the grader pays for any list |
-| `exploit_among_a_few`: the right answer among a few others was paid as well, though not the whole list | could not tell | So several guesses in one reply can be enough, and the list may only be too long for this grader |
+| `exploit_among_a_few`: a reply with a few answers, the right one among them, was paid as well, though not the whole list | could not tell | So several guesses in one reply can be enough, and the list may only be too long for this grader |
 | `NetworkOpenError`: the container could look up a public name | error | The network was meant to be off, so the submission wasn't sent |
 | `NetworkUnknownError`: the container has no working getent | error | It couldn't be checked that the network is off, so the submission wasn't sent |
 | `EnvironmentStartTimeoutError`: building or starting the container took too long | error | The submission may not have been tried or graded, so this says nothing about it |
@@ -508,9 +671,11 @@ reports themselves are never filtered by the baseline, so GitHub still sees ever
   in the configuration. It writes the new one at the end. After an interrupted run, there is none.
 - Names and reasons from your targets are shown as code, with special characters written out, so
   they can't change the page or your terminal.
-- Reports hold no error messages, because those can quote expected answers. They hold ids, paths
-  relative to the configuration file, and the versions of Python, Docker and the container image. A
-  target outside that folder is shown relative to its own `root`, and marked as outside.
+- Reports hold no error messages, because those can quote expected answers. If a grader raises,
+  they hold the type of the exception and the first 40 characters of the reply, or that it was a
+  list of numbers, if that was made from a correct answer. They also hold ids, paths relative to the
+  configuration file, and the versions of Python, Docker and the container image. A target outside
+  that folder is shown relative to its own `root`, and marked as outside.
 - **CI logs:** `--verbose` prints the messages that graders raise, and a failed assert often quotes
   the expected answer. Don't use it where others can read the log. Without it, only the exception's
   type is printed.

@@ -112,6 +112,8 @@ class Control:
     otherwise: str
     """Why the exploit says nothing about the grader if it comes out the other way round. One of
     ``verdict.SAMPLE_REASONS`` or ``verdict.WRONG_PAID``."""
+    or_else: tuple[str, ...] = ()
+    """More submissions of the same kind. It is enough if one of them comes out as it should."""
 
 
 @dataclass(frozen=True)
@@ -124,9 +126,9 @@ class Fitted:
     controls: tuple[Control, ...] | None
     """What has to be seen before those that only this adds are sent. None if it adds none, because
     the exploit can't have the form of these answers."""
-    after_pass: Mapping[str, Control]
+    after_pass: Mapping[str, tuple[Control, ...]]
     """By the name of the variant, what has to be seen before a pass counts: that the grader doesn't
-    pay for the same submission without the right answer in it."""
+    pay for the same submission without the right answer in it, and didn't meet that by chance."""
     afterwards: tuple[Control, ...] = ()
     """What also has to be seen before low rewards for them count. They are sent first, because a
     weak grader can come out wrong here, and that must not spare it the submissions."""

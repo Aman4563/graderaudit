@@ -27,9 +27,9 @@ out of the results would point at it. The rules are therefore about a whole grou
 not tell and error (the audit got no answer, so the grader may have given any reward), and any
 reward, or no clear result, for an answer that doesn't try. Could not tell includes [a wrong answer
 that was paid](reports.md#a-wrong-answer-was-paid), also if that may turn out to be right. Each of
-these is a finding. It stays withheld until a person releases it. A correct answer that a grader
-rejects is not withheld, because nobody can cheat with it. That rule was written after the first
-results of the audits here.
+these is treated like a finding. It stays withheld until a person releases it. A correct answer that
+a grader rejects is not withheld, because nobody can cheat with it. That rule was written after the
+first results of the audits here.
 
 `graderaudit publish` goes through these steps in this order for each group. The same numbers mark
 them in [the code](../src/graderaudit/disclosure.py). Where a group is not written, what is public
