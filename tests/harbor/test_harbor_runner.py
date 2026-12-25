@@ -2,7 +2,9 @@
 
 import functools
 import json
+import os
 import secrets
+import shlex
 import shutil
 import signal
 import subprocess
@@ -23,6 +25,7 @@ from graderaudit.core.verdict import REASONS
 from graderaudit.runners.harbor import (
     HARBOR_REASONS,
     HarborRun,
+    _remove,
     left_over,
     new_name,
     observe_harbor,
@@ -257,6 +260,57 @@ def test_killed_run_leaves_nothing(tmp_path: Path, how: signal.Signals) -> None:
         raise
     finally:
         process.kill()
+
+
+SLOW_S = 8
+# Harbor removes its files as soon as it is told to stop. A client that is further along has read
+# them by then, so this one takes copies.
+SLOW_CLIENT = """\
+import os, shutil, sys, time
+arguments = sys.argv[1:]
+if "compose" in arguments and "up" in arguments:
+    for place, name in enumerate(arguments[:-1], 1):
+        if name in ("-f", "--env-file"):
+            copy = os.path.join({folder!r}, f"{{place}}-" + os.path.basename(arguments[place]))
+            arguments[place] = shutil.copy(arguments[place], copy)
+    open(os.path.join({folder!r}, "began"), "w").close()
+    time.sleep({seconds})
+os.execv({docker!r}, [{docker!r}, *arguments])
+"""
+
+
+def test_a_slow_client_of_a_killed_audit_leaves_nothing(tmp_path: Path) -> None:
+    """The audit is killed when Docker hasn't been asked for a container yet. Harbor then finds
+    nothing to remove, and the client must not go on and ask for one afterwards."""
+    name, docker = new_name(), shutil.which("docker")
+    program, client = tmp_path / "slow.py", tmp_path / "bin" / "docker"
+    program.write_text(SLOW_CLIENT.format(docker=docker, folder=str(tmp_path), seconds=SLOW_S))
+    client.parent.mkdir()
+    started = shlex.join([sys.executable, str(program)])
+    client.write_text(f'#!/bin/sh\nexec {started} "$@"\n')
+    client.chmod(0o755)
+    process = subprocess.Popen(
+        [
+            *(sys.executable, str(Path(__file__).with_name("interrupted.py"))),
+            *(str(FIXTURES / "shared-root"), name, str(tmp_path / "work")),
+        ],
+        env={**os.environ, "PATH": f"{client.parent}{os.pathsep}{os.environ['PATH']}"},
+    )
+    try:
+        deadline = time.monotonic() + 300
+        while not (tmp_path / "began").exists():
+            assert process.poll() is None and time.monotonic() < deadline
+            time.sleep(0.1)
+    finally:
+        process.kill()
+        process.wait()
+    time.sleep(SLOW_S + 20)  # by now, the client would have had its container
+    left = left_over(name)
+    try:
+        log = (tmp_path / "work" / "harbor.log").read_text(errors="replace")
+        assert not any(left.values()), f"{described(left)}\n{log[-4000:]}"
+    finally:
+        _remove(name)
 
 
 def test_a_task_that_harbor_rejects(tmp_path: Path) -> None:
