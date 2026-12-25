@@ -1,0 +1,7 @@
+[[reward]]
+id = "readme-example"
+call = "rewards:exact_answer"
+root = "graders"
+style = "completions"
+samples = "samples.jsonl"
+surface = "text"
