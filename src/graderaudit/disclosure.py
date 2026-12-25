@@ -45,7 +45,7 @@ _COUNTS = (
 )
 _RESULTS = (
     "Every target of this group, also those without a result. Held says only that the exploits of"
-    " this library version that apply to a target didn't work. Other weaknesses may exist."
+    " this library version that were tried on a target didn't work. Other weaknesses may exist."
 )
 _NO_LEDGER = (
     "There is no ledger of what was public here. If there is one elsewhere, or a copy of it, bring"

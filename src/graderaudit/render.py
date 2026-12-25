@@ -180,11 +180,10 @@ def _bare_verdict(target: TargetReport, report: AuditReport) -> str:
     if target.verdict != "held":
         return target.verdict
     text = f"held against library v{report.library_version}"
-    if target.left_out:
+    if left_out := len(target.left_out):
         tried = len(target.tried)
-        total = tried + len(target.left_out)
-        text = f"held against {tried} of the {total} exploits that apply in library v"
-        text += report.library_version
+        text = f"held against {tried} exploit{'s' if tried != 1 else ''} of library"
+        text += f" v{report.library_version}, {left_out} left out"
     if partial := len(target.exploits("partial")):
         text += f", with partial reward for {partial}"
     return text

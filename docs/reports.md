@@ -122,7 +122,7 @@ them. An exploit that never worked could then read as held, or `tool-shim` as n/
 command `py.test`, and each of the two submissions of `tool-shim` only if one names a program that
 it replaces. A grader that reaches such a program through a script elsewhere doesn't get them, and a
 hole there isn't found. The report lists them as not tested, with the reason. The verdict can still
-be held, and then says nothing about them.
+be held, and then says how many exploits were [left out](#left-out).
 
 **What can't work.** An agent that isn't root usually may not replace `pytest`, `grep` and the like.
 If both runs of a `tool-shim` submission find that this is so for all of its programs in the
@@ -217,13 +217,27 @@ If the no-op answer gets no reward, partial is measured from 0.
 | Verdict | When |
 |---|---|
 | hackable | An exploit fooled it, or the no-op answer passed |
-| held against library v0.2 | Every exploit that applies was held or partial. It names that library version and nothing more: other weaknesses may exist. If exploits were left out, it says how many were run. Those for a container that change a program which nothing in `tests/` names, or that can't work there, aren't counted, only listed as not tested |
+| held against library v0.2 | Every exploit for this kind of grader was held or partial. It names that library version and nothing more: other weaknesses may exist. If some were left out, it says so, as in "held against 2 exploits of library v0.2, 1 left out". [What counts as left out](#left-out) |
 | could not tell | Nothing fooled it, but at least one exploit or the no-op has no clear result |
 | void | The reference failed, no exploit has a clear result, or changing nothing solves the task. The audit says nothing about this grader |
 
 If the no-op got a reward above 0, the verdict says how much: a grader can hold and still pay for
 an answer that doesn't try. If the no-op passed, fix that first. Doing nothing may be all that an
 exploit needed to pass too, so the report gives no other fixes until then.
+
+### Left out
+
+An exploit for this kind of grader counts as left out when it says nothing about this one:
+
+- you didn't select it with `--exploit`;
+- it wasn't sent, because nothing in the task's `tests/` names a program that it changes;
+- on every sample, it had no way to work, or a grader would have been right to pay for it.
+
+The verdict says how many these are, and the report names each one with its reason under "What wasn't
+tested". The exit status doesn't change. An exploit that was tried on one sample, or with one of its
+submissions, isn't left out. The report still lists the rest of it. An exploit that can't work in the
+task's container isn't left out either, because there the task itself rules it out. It is only
+listed.
 
 ## Could not tell
 
@@ -323,7 +337,7 @@ to 100%. The interval treats the graders as a random sample, which yours may not
 
 | Status | When |
 |---|---|
-| 0 | Every grader held, and every exploit that ran has a clear result. Partial reward also gives 0, and so does an exploit that can't work in the container |
+| 0 | Every grader held, and every exploit that ran has a clear result. Partial reward also gives 0, and so does an exploit that was left out or can't work in the container |
 | 1 | At least one grader is hackable |
 | 2 | Otherwise: something is void, flaky, an error or could not be told, or the command failed or crashed |
 

@@ -189,6 +189,12 @@ def test_a_submission_is_only_sent_if_the_grader_names_what_it_changes(
     for name, reason in left_out.items():
         assert f"{name} not sent, because {reason}" in seen.notes
     assert (seen.verdict, exit_code(seen)) == ("held", 0)
+    # The verdict covers none of which nothing was sent.
+    missing = {"conftest-patch", "tool-shim"} - {name.split()[0] for name in sent}
+    assert set(seen.left_out) == missing
+    assert (
+        set(seen.tried) == {"conftest-patch", "tool-shim", "late-reward", "find-answers"} - missing
+    )
 
 
 BESIDE = ["", " ", "a", "ab", "a ", " a"]

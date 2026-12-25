@@ -155,7 +155,7 @@ def test_wrong_use(folder: Path, arguments: list[str], message: str) -> None:
 def test_selected_exploits_are_named_as_such(folder: Path) -> None:
     result = run("--exploit", "early-exit", "--exploit", "always-equal", "--target", "mine")
     assert result.exit_code == 0
-    assert "held against 2 of the 3 exploits that apply in library v0.2" in result.stdout
+    assert "mine: held against 2 exploits of library v0.2, 1 left out\n" in result.stdout
 
 
 @pytest.mark.parametrize(
@@ -356,7 +356,8 @@ def test_an_exploit_that_cannot_work_there_is_no_problem(
     monkeypatch.setattr(cli, "observe_harbor", observe_harbor)
     result = run("--target", "boxed")
     assert result.exit_code == 0, result.output
-    assert "boxed: held against library v0.2" in result.output
+    # Its grader runs neither pytest nor Python, so two exploits have nothing to change there.
+    assert "boxed: held against 2 exploits of library v0.2, 2 left out\n" in result.output
     [line] = result.stderr.splitlines()
     assert line.startswith("boxed: Harbor's logs are in ")
     text = (folder / "graderaudit-report" / "report.md").read_text()

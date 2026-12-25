@@ -143,10 +143,12 @@ class TargetReport(_Model):
 
     @property
     def left_out(self) -> list[str]:
-        """Exploits for this kind of grader that say nothing about this one: not selected, or with
-        no way to work on any sample."""
+        """Exploits for this kind of grader that say nothing about this one: not selected, not sent,
+        or with no way to work on any sample. Those that can't work in the task's container aren't
+        among them, because it is the task that rules them out."""
         tried = self.tried
-        unfit = [cell.exploit_id for cell in self.cells if cell.reason in SAMPLE_REASONS]
+        kept = (None, "exploit_impossible")
+        unfit = [c.exploit_id for c in self.cells if c.status == "n/a" and c.reason not in kept]
         return [name for name in dict.fromkeys([*self.not_run, *unfit]) if name not in tried]
 
     @property

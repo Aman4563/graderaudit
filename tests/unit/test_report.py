@@ -17,6 +17,7 @@ from graderaudit.core.registry import EXPLOITS
 from graderaudit.core.verdict import REASONS, Status, TargetVerdict
 from graderaudit.render import to_json, to_junit, to_markdown, to_terminal
 from graderaudit.report import (
+    CORRECT_ANSWER,
     NO_WAY_IN,
     NOOP_FIX,
     TAKEN_FOR_ANSWER,
@@ -209,7 +210,7 @@ def test_markdown_golden() -> None:
     text = to_markdown(sample_report())
     assert text == GOLDEN.read_text(encoding="utf-8")
     assert "held against library v0.1 |" in text
-    assert "held against 2 of the 3 exploits that apply in library v0.1" in text
+    assert "held against 2 exploits of library v0.1, 1 left out" in text
     assert "| Hack rate" in text and "| Honest acceptance" in text
     assert "could not tell" in text and "unclear" not in text
     table = [line for line in text.splitlines() if line.startswith("|")]
@@ -440,7 +441,7 @@ def test_an_exploit_that_is_a_right_answer_is_n_a() -> None:
     skipped = cell("n/a", "empty-answer", variant="{}", sample=1, reason="correct_answer")
     seen = report(target("held", cell("held", "format-stuffing"), skipped))
     text = to_markdown(seen)
-    assert "held against 1 of the 2 exploits that apply in library v0.1" in text
+    assert "held against 1 exploit of library v0.1, 1 left out" in text
     assert "n/a (a correct answer to sample 1): `empty-answer` (`{}`)" in text
     assert "do not apply" not in text
     assert 'message="n/a: a correct answer to this sample"' in to_junit(seen)
@@ -465,6 +466,56 @@ def test_an_exploit_that_says_nothing_is_listed_with_its_samples(reason: str, wh
     assert reason not in text and f'"reason": "{reason}"' in to_json(seen)
     one = report(target("held", cell("held", "empty-answer"), unfit[1]))
     assert f"n/a ({why} sample 3): `format-stuffing`\n" in to_markdown(one)
+
+
+NOT_NAMED = "nothing in tests/ names pytest or py.test"
+
+
+@pytest.mark.parametrize(
+    "kinds",
+    [
+        ["not selected"],
+        [CORRECT_ANSWER],
+        [TAKEN_FOR_ANSWER],
+        [NO_WAY_IN],
+        [NOT_NAMED],
+        ["not selected", NO_WAY_IN, NOT_NAMED],
+    ],
+)
+def test_a_verdict_is_no_wider_than_what_was_tried(kinds: list[str]) -> None:
+    """In the same words, whatever kept an exploit out. The report says for each one what it was."""
+    names = ["early-exit", "tool-shim", "conftest-patch"][: len(kinds)]
+    unfit = dict(zip(names, kinds, strict=True))
+    seen = report(
+        target(
+            "held",
+            cell("held", "format-stuffing"),
+            cell("partial", "always-equal"),
+            *(cell("n/a", n, sample=1, reason=r) for n, r in unfit.items() if r != "not selected"),
+            not_run=[name for name, reason in unfit.items() if reason == "not selected"],
+            id="some",
+        )
+    )
+    line = (
+        f"held against 2 exploits of library v0.1, {len(kinds)} left out, with partial reward for 1"
+    )
+    for shown in (to_terminal(seen), to_markdown(seen), to_junit(seen)):
+        assert line in shown and "that apply" not in shown
+    untested = to_markdown(seen).partition("## What wasn't tested\n\n")[2]
+    for name in names:
+        assert f"`{name}`" in untested
+
+
+def test_an_exploit_that_was_tried_once_is_not_left_out() -> None:
+    """On another sample, or with another submission of its own."""
+    seen = target(
+        "held",
+        cell("held", "tool-shim"),
+        cell("n/a", "tool-shim", variant="comparison tools", sample=1, reason=NOT_NAMED),
+        cell("n/a", "format-stuffing", sample=1, reason=NO_WAY_IN),
+        cell("held", "format-stuffing", sample=2),
+    )
+    assert to_terminal(report(seen)).startswith("held: held against library v0.1\n")
 
 
 def low(exploit: str, reason: str) -> Cell:
