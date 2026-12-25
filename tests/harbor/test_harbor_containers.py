@@ -233,7 +233,7 @@ def tried(
     folder: Path, monkeypatch: pytest.MonkeyPatch, source: Path, run: HarborRun, execute: Any
 ) -> Observation:
     """What one run of a task comes to. ``execute`` stands for the container, where the submission
-    leaves its proof and the grader gives 0."""
+    leaves its proof and the grader gives 0. Docker isn't asked for anything."""
     from harbor.models.trial.config import TrialConfig
     from harbor.trial.trial import Trial
 
@@ -249,8 +249,16 @@ def tried(
 
     replaced = dict.fromkeys(("start", "stop", "upload_file", "upload_dir"), nothing)
     replaced |= {"exec": execute, "service_exec": execute, "download_dir": copy_out}
+    # To find out if the kernel can keep a container off the network, Harbor would start one.
+    replaced["_egress_control_kernel_support"] = classmethod(lambda cls: True)
     for method, use in replaced.items():
         monkeypatch.setattr(harbor_agent.LimitedDocker, method, use)
+
+    asked, programs = folder / "asked", folder / "programs"
+    programs.mkdir()
+    (programs / "docker").write_text(f"#!/bin/sh\necho \"$@\" >> '{asked}'\n")
+    (programs / "docker").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{programs}{os.pathsep}{os.environ['PATH']}")
 
     copy = stage(source, folder / "task" / new_name())
     config, _ = job(HarborTarget(id="x", path=source), copy, [run], folder)
@@ -262,6 +270,7 @@ def tried(
         await (await Trial.create(trial)).run()
 
     asyncio.run(go())
+    assert not asked.exists(), f"Docker was asked to {asked.read_text()}"
     read = folder / "read"
     return harbor.collect(folder / "jobs", [run], None, read=read, missing="none")[run.key][0]
 
