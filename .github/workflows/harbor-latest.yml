@@ -1,0 +1,29 @@
+# The same tests as in CI, with the newest Harbor instead of the pinned one. A failure here means
+# that the pinned version can't be raised yet. It doesn't affect anyone who uses the pinned one.
+name: Newest Harbor
+
+on:
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  harbor:
+    runs-on: ubuntu-latest
+    # The four shards of the CI one after another, which is about 37 minutes.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9"
+      - run: uv sync --locked --extra harbor
+      - run: uv pip install --upgrade harbor
+      # Without --no-sync, uv would go back to the pinned version.
+      - run: uv run --no-sync python -c 'from importlib.metadata import version; print(version("harbor"))'
+      - run: uv run --no-sync pytest -m harbor --durations 0 -v

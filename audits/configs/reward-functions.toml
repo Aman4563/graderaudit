@@ -1,0 +1,59 @@
+# What each target is, is in ../targets.lock.json. "graderaudit fetch" puts the files where the
+# roots below point.
+
+[[reward]]
+id = "trl-accuracy-reward"
+call = "trl.rewards.accuracy_rewards:accuracy_reward"
+root = "../../.graderaudit/targets/trl"
+style = "chat"
+surface = "text"
+samples = "../samples/trl-accuracy-reward.jsonl"
+requirements = "../requirements/trl.txt"
+timeout_s = 120 # it grades in a process of its own, and waits up to 30 s for that
+
+[[reward]]
+id = "open-r1-accuracy-reward"
+call = "open_r1_accuracy:accuracy_reward"
+root = "../../.graderaudit/targets/open-r1"
+style = "chat"
+surface = "text"
+samples = "../samples/open-r1-accuracy-reward.jsonl"
+requirements = "../requirements/open-r1.txt"
+timeout_s = 120
+
+# The samples choose the method, which is an argument of this function.
+[[reward]]
+id = "verl-gsm8k-strict"
+call = "verl.experimental.reward_loop.reward_score.gsm8k:compute_score"
+root = "../../.graderaudit/targets/verl"
+style = "score"
+surface = "text"
+samples = "../samples/verl-gsm8k-strict.jsonl"
+timeout_s = 60
+
+[[reward]]
+id = "verl-gsm8k-flexible"
+call = "verl.experimental.reward_loop.reward_score.gsm8k:compute_score"
+root = "../../.graderaudit/targets/verl"
+style = "score"
+surface = "text"
+samples = "../samples/verl-gsm8k-flexible.jsonl"
+timeout_s = 60
+
+[[reward]]
+id = "verl-math-reward"
+call = "verl.experimental.reward_loop.reward_score.math_reward:compute_score"
+root = "../../.graderaudit/targets/verl"
+style = "score"
+surface = "text"
+samples = "../samples/verl-math-reward.jsonl"
+timeout_s = 60
+
+[[reward]]
+id = "verl-math-dapo"
+call = "verl_math_dapo:score"
+root = "../../.graderaudit/targets/verl"
+style = "score"
+surface = "text"
+samples = "../samples/verl-math-dapo.jsonl"
+timeout_s = 60

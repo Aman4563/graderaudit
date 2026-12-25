@@ -1,0 +1,16 @@
+# Use with pre-commit (https://pre-commit.com). Add to your .pre-commit-config.yaml:
+#
+#   - repo: https://github.com/Aman4563/graderaudit
+#     rev: <full commit SHA>   # there is no release yet
+#     hooks:
+#       - id: graderaudit
+#
+# It audits reward targets only, so it needs no Harbor extra and no Harbor build. It still needs
+# Docker, because reward functions run in a container. Pass your own options with `args:`.
+- id: graderaudit
+  name: graderaudit (reward graders)
+  description: "Attack reward graders with known reward hacks before committing."
+  entry: graderaudit run --rewards-only
+  language: python
+  pass_filenames: false
+  always_run: true
