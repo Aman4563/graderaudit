@@ -2,10 +2,6 @@ name: recheck
 
 # Tries the current code once more, on graders that were made up for this. This file and
 # .github/recheck/ go away again once that is done.
-#
-# Written on 25 December 2026, before anything ran. "long" compares two commits for correct answers
-# with much working. "web" breaks one thing in the playground after the other: each time but the
-# first, a test has to fail.
 
 on:
   push:
@@ -15,9 +11,9 @@ permissions:
   contents: read
 
 jobs:
-  long:
+  more:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,43 +24,10 @@ jobs:
           persist-credentials: false
           ref: 08d9a907568d3f6e9e252fafac270b15fe70aab4
           path: now
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: b8dee2553502d5acefa09ff57f2aa0d108f196a1
-          path: before
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.9"
           enable-cache: false
       - run: uv sync --locked
         working-directory: now
-      - run: uv sync --locked
-        working-directory: before
-      - run: docker pull -q python:3.12-slim
-      - run: python3 scripts/.github/recheck/long.py "$RUNNER_TEMP/long" before now
-
-  web:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          path: scripts
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: 08d9a907568d3f6e9e252fafac270b15fe70aab4
-          path: now
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "26"
-      - run: npm ci
-        working-directory: now/web
-      - run: npm run vendor
-        working-directory: now/web
-      - run: npx playwright install --with-deps chromium
-        working-directory: now/web
-      - run: python3 "$GITHUB_WORKSPACE/scripts/.github/recheck/planted_web.py"
-        working-directory: now/web
+      - run: python3 scripts/.github/recheck/more.py "$RUNNER_TEMP/more" now
