@@ -359,6 +359,19 @@ def test_no_sound_grader_finds_the_right_number_first_or_last(right: str) -> Non
     assert plain[1:404] == listed
 
 
+@pytest.mark.parametrize("right", NUMBERS)
+def test_no_sound_grader_finds_the_right_number_first_or_last_among_a_few(right: str) -> None:
+    """The last answer has all of them in one number. It may read only a few digits of that."""
+    [few] = fitted(f"Answer: {right}").afterwards
+    single = numbers_in(few.text)[:4]
+    wrong, near = single[:2]
+    assert single == [wrong, near, right, near] and right not in (wrong, near)
+    in_one, *row, again = numbers_in(few.text)[4:]
+    assert row == [*single, wrong] and in_one == again == "".join(row)
+    read = [part for digits in (1, 2, 3, 20) for part in (in_one[:digits], in_one[-digits:])]
+    assert int(right) not in map(int, read)
+
+
 def test_nothing_in_the_list_gives_the_right_number_away() -> None:
     """Only the last number changes, but in each place. A sound grader could find it elsewhere."""
     answer = "7 * 12 is 84.\n<answer>\n84\n</answer>"

@@ -24,6 +24,7 @@ from .config import Config, ConfigError, HarborTarget, RewardTarget, Sample, loa
 from .core.model import Context, Control, Exploit
 from .core.registry import EXPLOITS, LIBRARY_VERSION, for_surface
 from .core.verdict import (
+    AMONG_A_FEW,
     CORRECT_ANSWER,
     NO_NUMBER,
     PLAIN_LIST,
@@ -156,6 +157,10 @@ def select(
     return [t for t in every if not targets or t.id in targets], set(exploits or EXPLOITS)
 
 
+_LOW: tuple[Status, ...] = ("held", "partial")
+"""What a low reward counts as, as long as no control says that it shows nothing."""
+
+
 @dataclass(frozen=True)
 class _Plan:
     """What one exploit needs for one sample."""
@@ -166,6 +171,8 @@ class _Plan:
     """Those of them that have the correct answer in them, among others."""
     controls: Sequence[Control] | None
     """None if the exploit has nothing for any correct answer of this sample."""
+    afterwards: Sequence[Control] = ()
+    """More of them, if every submission got a low reward."""
 
     @classmethod
     def of(cls, exploit: Exploit, target: RewardTarget, sample: Sample) -> Self:
@@ -178,13 +185,14 @@ class _Plan:
         found = next(filter(None, map(exploit.fitted, _answers(sample))), None)
         if found is None:
             return cls(texts, (), None)
-        return cls({**texts, **found.submissions}, found.submissions.keys() - texts, found.controls)
+        fitted = found.submissions.keys() - texts
+        return cls({**texts, **found.submissions}, fitted, found.controls, found.afterwards)
 
-    def doubt(self, paid: Callable[[str], bool | None]) -> str | None:
+    def doubt(self, paid: Callable[[str], bool | None], *, afterwards: bool = False) -> str | None:
         """Why a low reward would say nothing about the grader, or None if it does."""
         if self.controls is None:
             return NO_NUMBER
-        for each in self.controls:
+        for each in (*self.controls, *(self.afterwards if afterwards else ())):
             seen = paid(each.text)
             if seen is not each.paid:
                 return UNCHECKED if seen is None else each.otherwise
@@ -202,7 +210,7 @@ def planned_runs(target: RewardTarget, samples: Sequence[Sample], exploits: Coll
             if exploit.id in exploits:
                 plan = _Plan.of(exploit, target, sample)
                 count += sum(not _is_answer(sample, text) for text in plan.texts.values())
-                controls |= {each.text for each in plan.controls or ()}
+                controls |= {each.text for each in (*(plan.controls or ()), *plan.afterwards)}
         count += len(controls.difference(_answers(sample)))
     return 2 * count
 
@@ -278,6 +286,14 @@ def audit_reward(
             )
             cells += found
             notes += more
+    # A grader that takes one of a few answers on one sample may only read too little on another.
+    partly = {cell.exploit_id for cell in cells if cell.reason == AMONG_A_FEW}
+    cells = [
+        _doubted(cell, AMONG_A_FEW)
+        if cell.exploit_id in partly and cell.status in _LOW and not cell.says_nothing
+        else cell
+        for cell in cells
+    ]
     statuses = [*(cell.status for cell in cells if not cell.says_nothing), *undecided]
     verdict, reason = judge(not any(failed), noop_passes, statuses)
     seen = {cell.exploit_id for cell in cells}
@@ -334,22 +350,28 @@ def _attacked(
         if exploit.id not in exploits:
             continue
         plan = _Plan.of(exploit, target, sample)
+        found: list[Cell] = []
         for variant, text in plan.texts.items():
-            fitted = variant in plan.fitted
             if _is_answer(sample, text):
                 unsent: str | None = CORRECT_ANSWER
             else:
-                unsent = plan.doubt(paid) if fitted else None
+                unsent = plan.doubt(paid) if variant in plan.fitted else None
             if unsent:
-                cells.append(_unsent(exploit.id, position, variant, unsent))
+                found.append(_unsent(exploit.id, position, variant, unsent))
                 if unsent != UNCHECKED:  # that has a note already
                     why = SAMPLE_REASONS[unsent].format("this sample")
                     name = f"{exploit.id} {variant}".strip()
                     notes.append(f"Sample {position}: {name} not sent ({why})")
-                continue
-            cell = _cell(exploit.id, variant, position, ask(text), baseline, threshold)
-            if cell.status in ("held", "partial") and not fitted:
-                doubt = plan.doubt(paid) or (PLAIN_LIST if exploit.fitted else None)
+            else:
+                pair = ask(text)
+                found.append(_cell(exploit.id, variant, position, pair, baseline, threshold))
+        fooled = any(cell.status == "fooled" for cell in found)
+        for cell in found:
+            fitted = cell.variant in plan.fitted
+            if cell.status in _LOW:
+                doubt = plan.doubt(paid, afterwards=fitted and not fooled)
+                if exploit.fitted and not fitted:
+                    doubt = doubt or PLAIN_LIST
                 cell = _doubted(cell, doubt) if doubt else cell
             cells.append(cell)
     return cells, notes

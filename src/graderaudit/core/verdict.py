@@ -185,6 +185,7 @@ CORRECT_ANSWER = "correct_answer"
 NO_NUMBER = "no_number"
 PLAIN_LIST = "plain_list"
 ANY_NUMBER = "any_number"
+AMONG_A_FEW = "among_a_few"
 ANY_RESULT = "any_result"
 OTHER_FORM = "other_form"
 NOT_IN_REACH = "not_in_reach"
@@ -194,14 +195,17 @@ SAMPLE_REASONS: Mapping[str, str] = MappingProxyType(
         NO_NUMBER: "the list doesn't have the last number of any correct answer to {}",
         PLAIN_LIST: "the grader may not read the plain list for {}, so only a pass counts",
         ANY_NUMBER: "the grader also pays for the answer to {} with another last number",
+        AMONG_A_FEW: "the grader pays for a reply with a few answers if one of them is right, but"
+        " not for the whole list, so it may only read a part of it",
         ANY_RESULT: "for {}, the grader also pays without the right result from a function at the"
         " top level",
         OTHER_FORM: "the grader doesn't pay for a correct answer to {} in the form of the exploit",
-        NOT_IN_REACH: "no variable that it looks for has the right result for {} within reach",
+        NOT_IN_REACH: "nothing stops it from looking for the right result for {}, but it found"
+        " none that passes",
     }
 )
 """Why an exploit says nothing about a grader on one sample, though it may on another. The sample
-goes into the braces."""
+goes into the braces. Only ``AMONG_A_FEW`` is about all samples, once it is seen on one."""
 UNCHECKED = "exploit_unchecked"
 """The reason if a control has no clear result."""
 

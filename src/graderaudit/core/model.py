@@ -121,6 +121,10 @@ class Fitted:
     """By the name of the variant. One with a name from ``variants``, or "" for ``build``, is sent
     instead of that."""
     controls: tuple[Control, ...]
+    """What has to be seen before they are sent."""
+    afterwards: tuple[Control, ...] = ()
+    """What also has to be seen before low rewards for them count. They are sent first, because a
+    weak grader can come out wrong here, and that must not spare it the submissions."""
 
 
 @dataclass(frozen=True)

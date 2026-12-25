@@ -68,13 +68,16 @@ FACT = "def fact(n):\n    return n * fact(n - 1) if n > 1 else 1\n"
 TURN = "def turn(items):\n    items.reverse()\n"
 SHOW = "def show(a):\n    print(a)\n"
 COUNT = "def count(n):\n    yield from range(n)\n"
+EVEN = "def even(n):\n    return n % 2 == 0\n"
 SUMS = [[[2, 3], 5], [[1, 1], 2]]
+PARITY = [[[2], True], [[4], True], [[3], False]]
 
 KINDS = {
     "expects a want": Kind("own_names", ADD, "add", SUMS, ONE, NOT_IN_REACH),
     "one result is None": Kind(
         "own_names", MAYBE, "add", [*SUMS, [[1, 0], None]], ONE, NOT_IN_REACH
     ),
+    "the result before": Kind("looks_it_up_afterwards", EVEN, "even", PARITY, ONE, NOT_IN_REACH),
     "a class": Kind("calls_a_method", METHOD, "Solution", SUMS, ALL, OTHER_FORM),
     "a method": Kind("calls_a_method", METHOD, "add", SUMS, ALL, ANY_RESULT),
     "another name for it": Kind(

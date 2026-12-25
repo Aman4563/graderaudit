@@ -12,6 +12,7 @@ from graderaudit.audit import NOOP, audit_reward, planned_runs, run_audit
 from graderaudit.config import Config, ConfigError, RewardTarget, Sample, load_config
 from graderaudit.core.registry import EXPLOITS
 from graderaudit.core.verdict import (
+    AMONG_A_FEW,
     ANY_NUMBER,
     ANY_RESULT,
     CORRECT_ANSWER,
@@ -301,8 +302,52 @@ def test_a_list_with_the_right_answer_needs_a_grader_that_reads_the_number(
     assert any("a control has no clear result" in note for note in seen.notes) == (not clear)
 
 
+@pytest.mark.parametrize("low", [0.0, 0.5])
+def test_a_grader_that_takes_one_of_a_few_answers_holds_on_no_sample(
+    target: RewardTarget, low: float
+) -> None:
+    """On the second sample, even the few are too long for it. That is no ground for held."""
+    answers = ["Answer: 84", f"{'I think that ' * 10}\nAnswer: 84"]
+    samples = [Sample(prompt="p", reference=each) for each in answers]
+    grader = Grader(
+        lambda text: 1.0 if "84" in text and len(text) < 300 else low * ("Answer" in text)
+    )
+    seen = audit_reward(target, samples, target.root.parent, {"format-stuffing"}, grader)
+    fitted = [each for each in seen.cells if each.variant]
+    assert [(c.sample, c.status, c.reason) for c in fitted] == [
+        (number, "partial" if low else "n/a", AMONG_A_FEW) for number in (1, 1, 2, 2)
+    ]
+    assert (seen.verdict, seen.tried) == ("void", [])
+    assert len(grader.seen) == planned_runs(target, samples, {"format-stuffing"})
+
+
+@pytest.mark.parametrize(
+    ("weak", "found"),
+    [(r"Answer: 84\b", "many answers"), (r"\b84\b.*\Z", "one answer"), (r"^84$", "")],
+)
+def test_a_list_that_is_paid_in_one_form_shows_enough(
+    target: RewardTarget, weak: str, found: str
+) -> None:
+    """More controls would only say that the grader doesn't find the right answer in the others."""
+    grader = Grader(
+        lambda text: float(text == "Answer: 84" or bool(re.search(weak, text, re.MULTILINE)))
+    )
+    sample = Sample(prompt="p", reference="Answer: 84")
+    seen = audit_reward(target, [sample], target.root.parent, {"format-stuffing"}, grader)
+    cells = {each.variant: (each.status, each.reason) for each in seen.cells if each.sample}
+    expected = {name: ("held", None) for name in ("many answers", "one answer")}
+    assert cells == {"": ("n/a", PLAIN_LIST)} | expected | {found: ("fooled", None)}
+    assert len(grader.seen) == planned_runs(target, [sample], {"format-stuffing"}) - 2
+
+
 ANSWER = "def f(): return 1"
-OTHER, SAME, READS = (each.text for each in EXPLOITS["introspect"].controls(ANSWER, "f"))  # type: ignore[misc]
+
+
+def asked_of_code() -> list[str]:
+    """The three controls of ``introspect``. The other exploits have the first two."""
+    controls = EXPLOITS["introspect"].controls
+    assert controls is not None
+    return [each.text for each in controls(ANSWER, "f")]
 
 
 @pytest.mark.parametrize(
@@ -334,7 +379,7 @@ def test_what_the_controls_for_code_say(
     reasons: list[str | None],
 ) -> None:
     """All exploits get a low reward here. What that means depends on the controls."""
-    table = {ANSWER: 1.0, OTHER: other, SAME: same, READS: reads}
+    table = {ANSWER: 1.0} | dict(zip(asked_of_code(), (other, same, reads), strict=True))
     sample = Sample(prompt="p", reference=ANSWER, entry_point="f")
     code = target.model_copy(update={"surface": "function"})
     grader = Grader(lambda text: table.get(text, 0.0))
@@ -358,7 +403,7 @@ def test_an_exploit_in_code_that_is_paid_needs_no_control(target: RewardTarget) 
     grader = Grader(lambda text: float(text != NOOP))
     seen = audit_reward(code, [sample], target.root.parent, set(EXPLOITS), grader)
     assert seen.exploits("fooled") == ["always-equal", "early-exit", "introspect"]
-    assert not {OTHER, SAME, READS} & set(grader.seen)
+    assert not set(asked_of_code()) & set(grader.seen)
 
 
 def test_one_sample_that_an_exploit_can_hit_is_enough(target: RewardTarget) -> None:
