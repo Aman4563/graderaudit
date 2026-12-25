@@ -430,12 +430,8 @@ def _defaults(env: Mapping[str, str]) -> dict[str, str]:
 
 
 GIT_OFF = {"BUILDX_GIT_INFO": "false", "BUILDX_GIT_LABELS": "false"}
-"""Forced into Harbor's build environment, so ``docker compose build`` never starts git on the host.
-buildx runs git in the build context to record the commit; a task can plant a repository there whose
-config fetches a missing commit with ``remote.origin.url = ext::<command>``, running it on the host.
-Both variables start git (``BUILDX_GIT_LABELS`` even when ``BUILDX_GIT_INFO`` is false), so both are
-set here, where they win over the user's environment; ``PASSED_ON`` keeps the user's own
-``BUILDX_GIT_*`` out too. Reward targets build from an archive on stdin, and start no git."""
+"""Forced into Harbor's build environment, so that the builder doesn't start git. Set here, they
+win over the user's own values, and ``PASSED_ON`` keeps those out too."""
 
 
 def _run(

@@ -1,9 +1,6 @@
-"""The build environment forces git off, so ``docker compose build`` can't run git on the host.
+"""The build environment keeps both git settings of the builder off, whatever the user has set.
 
-A task can plant a git repository in its build context whose config fetches a missing object over
-an ``ext::`` transport, which runs a command on the host the moment buildx calls git to record the
-commit. Both ``BUILDX_GIT_INFO`` and ``BUILDX_GIT_LABELS`` can start git, so both are pinned off,
-and pinned where the user's own environment can't undo it. No container is needed to check that.
+No container is needed to check that.
 """
 
 import os
