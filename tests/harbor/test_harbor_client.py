@@ -11,10 +11,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from harbor.models.task.config import EnvironmentConfig
-from harbor.models.trial.paths import TrialPaths
-
-from graderaudit.runners.harbor_agent import LimitedDocker
 
 pytestmark = pytest.mark.harbor
 
@@ -30,6 +26,11 @@ esac
 
 @pytest.fixture
 def environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    from harbor.models.task.config import EnvironmentConfig
+    from harbor.models.trial.paths import TrialPaths
+
+    from graderaudit.runners.harbor_agent import LimitedDocker
+
     client = tmp_path / "bin/docker"
     client.parent.mkdir()
     client.write_text(CLIENT.format(folder=tmp_path))
