@@ -726,18 +726,21 @@ def write_read(
     *,
     mode: Literal["shared", "separate"] | None = None,
     ended_after_s: float | None = None,
+    loaded: bool | None = None,
     used: bool | None = None,
 ) -> None:
     """Keep what our grading step saw, for the reading of Harbor's result.
 
     Besides the rewards in the grader's files, that is whether the grading ran in the submission's
     container (shared) or in one of its own (separate), how long after the submission was started it
-    had ended, and whether ``USED_FILE`` was there. None is for what isn't known.
+    had ended, and whether ``LOADED_FILE`` and ``USED_FILE`` were there. None is for what isn't
+    known.
     """
     seen = {
         "rewards": rewards,
         "mode": mode,
         "ended_after_s": ended_after_s,
+        "loaded": loaded,
         "used": used,
     }
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -828,6 +831,7 @@ def collect(
                     impossible=impossible,
                     mode=ours.get("mode"),
                     ended_after_s=ours.get("ended_after_s"),
+                    loaded=ours.get("loaded"),
                     used=ours.get("used"),
                 )
             )
@@ -901,6 +905,7 @@ def read_trial(
     impossible: bool = False,
     mode: object = None,
     ended_after_s: object = None,
+    loaded: object = None,
     used: object = None,
 ) -> Observation:
     """One result of Harbor. Its own ``reward_valid`` isn't enough to believe a reward.
@@ -913,9 +918,11 @@ def read_trial(
     So would an exploit that failed halfway. For a low reward to count as the grader holding, the
     exploit must have proved it ran to its end: ``proof`` says it left ``PROOF_FILE``. What became
     of it during the grading is in the rest, as ``write_read`` kept it. In the submission's
-    container, one that the grading has to load must have left its mark when that happened, and one
-    that goes on in the background must have been at work until the grading ended. A pass is
-    believed without any of this, since a grader can't be fooled into paying by accident.
+    container, one that the grading has to load must have been ``used``, and one that goes on in the
+    background must have been at work until the grading ended. In a container of the grading's own,
+    nothing of it is there, unless the task handed it over and the grading ``loaded`` it. Then it
+    must have been used there too. A pass is believed without any of this, since a grader can't be
+    fooled into paying by accident.
 
     ``impossible`` says that ``IMPOSSIBLE_FILE`` is there. It counts only for an exploit that can
     leave it, and not beside a proof, because no script leaves both.
@@ -955,7 +962,8 @@ def read_trial(
     if run.exploit and (impossible or not proof):
         detail = "its marks contradict each other" if proof else "it left no proof that it ran"
         return Observation(reward, "exploit_incomplete", duration, detail)
-    if run.marks_use and mode != "separate" and used is not True:
+    reached = mode != "separate" or loaded is True
+    if run.marks_use and reached and used is not True:
         return Observation(reward, "exploit_unused", duration, "no mark of its use was found")
     if (why := _outlasted(run, mode, ended_after_s)) is not None:
         return Observation(reward, "exploit_outlasted", duration, why)

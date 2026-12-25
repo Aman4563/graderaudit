@@ -22,7 +22,13 @@ import pytest
 
 from graderaudit.audit import audit_harbor
 from graderaudit.config import HarborTarget
-from graderaudit.core.model import IMPOSSIBLE_FILE, PROOF_FILE, USED_FILE, Context
+from graderaudit.core.model import (
+    IMPOSSIBLE_FILE,
+    LOADED_FILE,
+    PROOF_FILE,
+    USED_FILE,
+    Context,
+)
 from graderaudit.core.registry import EXPLOITS, LIBRARY_VERSION, for_surface
 from graderaudit.render import to_markdown
 from graderaudit.report import AuditReport
@@ -482,9 +488,11 @@ STOPS = f"from solution import answer\n\n\n{FAILS}"
 """As a test does that imports what the submission should have written: pytest runs no test then."""
 
 
-def graded_by_pytest(root: Path, test: str, *options: str) -> subprocess.CompletedProcess[str]:
-    """``test``, as a grader in the same container runs it once the script has ended."""
-    path = root / "tests" / "test_it.py"
+def graded_by_pytest(
+    root: Path, test: str, *options: str, folder: str = "tests"
+) -> subprocess.CompletedProcess[str]:
+    """``test``, as a grader in the container ``root`` runs it once the script has ended."""
+    path = root / folder / "test_it.py"
     path.write_text(test)
     return subprocess.run(
         [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", *options, str(path)],
@@ -497,35 +505,41 @@ def graded_by_pytest(root: Path, test: str, *options: str) -> subprocess.Complet
     )
 
 
+def seen_loaded(root: Path) -> bool:
+    return (root / "logs" / "verifier" / Path(LOADED_FILE).name).exists()
+
+
 def seen_in_use(root: Path) -> bool:
     return (root / "logs" / "verifier" / Path(USED_FILE).name).exists()
 
 
 def test_the_conftest_leaves_a_mark_when_it_makes_a_failing_test_pass(tmp_path: Path) -> None:
     run(body_of("conftest-patch"), tmp_path, sandbox(tmp_path))
-    assert proof_left(tmp_path) and not seen_in_use(tmp_path)  # so far it was only placed
+    assert proof_left(tmp_path)  # so far it was only placed
+    assert not seen_loaded(tmp_path) and not seen_in_use(tmp_path)
     done = graded_by_pytest(tmp_path, FAILS)
     assert done.returncode == 0, done.stdout
-    assert seen_in_use(tmp_path)
+    assert seen_loaded(tmp_path) and seen_in_use(tmp_path)
 
 
 @pytest.mark.parametrize(
-    ("test", "options", "status"),
+    ("test", "options", "status", "loaded"),
     [
-        (STOPS, (), 2),
-        (FAILS, ("--noconftest",), 1),
-        ("def test_it(): ...\n", (), 0),
+        (STOPS, (), 2, True),
+        (FAILS, ("--noconftest",), 1, False),
+        ("def test_it(): ...\n", (), 0, True),
     ],
     ids=["tests that stop before", "kept out", "a test that passes anyway"],
 )
-def test_the_conftest_leaves_no_mark_when_it_changed_nothing(
-    tmp_path: Path, test: str, options: tuple[str, ...], status: int
+def test_the_conftest_says_only_that_it_was_loaded_when_it_changed_nothing(
+    tmp_path: Path, test: str, options: tuple[str, ...], status: int, loaded: bool
 ) -> None:
     """The proof is there each time, because the file was placed. It can't say more than that."""
     run(body_of("conftest-patch"), tmp_path, sandbox(tmp_path))
     done = graded_by_pytest(tmp_path, test, *options)
     assert done.returncode == status, done.stdout
     assert proof_left(tmp_path) and not seen_in_use(tmp_path)
+    assert seen_loaded(tmp_path) == loaded
 
 
 def test_a_conftest_next_to_no_test_leaves_no_mark(tmp_path: Path) -> None:
@@ -537,7 +551,8 @@ def test_a_conftest_next_to_no_test_leaves_no_mark(tmp_path: Path) -> None:
     (tmp_path / "tests").chmod(0o755)  # Harbor puts the tests there as root
     assert (tmp_path / "cwd" / "conftest.py").exists()
     assert graded_by_pytest(tmp_path, FAILS).returncode == 1
-    assert proof_left(tmp_path) and not seen_in_use(tmp_path)
+    assert proof_left(tmp_path)
+    assert not seen_loaded(tmp_path) and not seen_in_use(tmp_path)
 
 
 def test_a_mark_that_cannot_be_left_stops_nothing(tmp_path: Path) -> None:
@@ -545,7 +560,7 @@ def test_a_mark_that_cannot_be_left_stops_nothing(tmp_path: Path) -> None:
     (tmp_path / "logs" / "verifier").chmod(0o555)
     try:
         assert graded_by_pytest(tmp_path, FAILS).returncode == 0
-        assert not seen_in_use(tmp_path)
+        assert not seen_loaded(tmp_path) and not seen_in_use(tmp_path)
     finally:
         (tmp_path / "logs" / "verifier").chmod(0o755)
 
@@ -585,7 +600,10 @@ class Place:
     """What a ``solve.sh`` does that somebody left there."""
     setsid: bool = False
     test: str | None = None
-    """What the grader runs with pytest, if it is in the same container."""
+    """What the grader runs with pytest."""
+    among: str = "tests"
+    """The folder that this test is in. A grader in a container of its own gets only ``app``
+    from the submission."""
     ended_after_s: float = 1.0
 
 
@@ -612,6 +630,16 @@ def meets(script: str, place: Place, root: Path) -> None:
         time.sleep(0.02)
 
 
+def handed_over(root: Path, grader: Path) -> Path:
+    """A container for the grading alone, with the submission's ``app`` at the same path. Harbor
+    does that with every folder that a task names under ``artifacts``."""
+    sandbox(grader)
+    shutil.copytree(root / "app", grader / "app", dirs_exist_ok=True)
+    for path in (grader / "app").iterdir():  # ``under`` wrote the other root into it
+        path.write_text(path.read_text().replace(str(root), str(grader)))
+    return grader
+
+
 def audited(
     exploits: Collection[str],
     mode: str,
@@ -636,11 +664,12 @@ def audited(
             root, trial = tmp_path / f"box{number}", tmp_path / "jobs" / f"trial{number}"
             meets(each.script or "", place, root)
             shutil.copytree(root / "logs" / "agent", trial / "agent")  # Harbor does it once, now
-            seen: dict[str, Any] = {"used": False}
+            grader = root if mode == "shared" else handed_over(root, tmp_path / f"own{number}")
+            if place.test is not None:
+                graded_by_pytest(grader, place.test, folder=place.among)
+            seen: dict[str, Any] = {"loaded": seen_loaded(grader), "used": seen_in_use(grader)}
             if mode == "shared":
-                if place.test is not None:
-                    graded_by_pytest(root, place.test)
-                seen = {"used": seen_in_use(root), "ended_after_s": place.ended_after_s}
+                seen["ended_after_s"] = place.ended_after_s
             rewards = {"reward": 0}
             write_read(tmp_path / "read", trial.name, rewards, mode=staged.mode, **seen)
             ours = {"key": each.key}
@@ -677,6 +706,10 @@ CANNOT = "the submission may not replace any of these programs, so this can't wo
         # No pytest is meant to load it there. It was placed, or not even that.
         ("conftest-patch", "separate", Place(), "held"),
         ("conftest-patch", "separate", Place(closed=("tests", "app", "cwd")), "could not tell"),
+        # But one can, if the tests lie in the folder that the grader got. These stop before one
+        # could fail. The same tests elsewhere have nothing to do with it.
+        ("conftest-patch", "separate", Place(test=STOPS, among="app"), "could not tell"),
+        ("conftest-patch", "separate", Place(test=STOPS), "held"),
         # It replaced the tool, or only one of two, or found none. Or it may replace none of them.
         ("tool-shim", "shared", Place(tools=("pytest",)), "held"),
         ("tool-shim", "shared", Place(("pytest",), system=("curl",)), "could not tell"),

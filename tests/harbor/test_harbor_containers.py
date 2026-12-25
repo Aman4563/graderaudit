@@ -19,7 +19,7 @@ import pytest
 
 from graderaudit.box.images import BASE_IMAGE
 from graderaudit.config import HarborTarget
-from graderaudit.core.model import PROOF_FILE, USED_FILE
+from graderaudit.core.model import LOADED_FILE, PROOF_FILE, USED_FILE
 from graderaudit.runners import harbor
 from graderaudit.runners.harbor import (
     PROBE_IMAGE,
@@ -188,19 +188,23 @@ def test_harbor_gets_what_was_read(
     assert (grading.folder / name).read_text() == text
     # What was read is also kept outside the trial's folder.
     kept = json.loads((tmp_path / "read/trial.json").read_text())
-    assert (kept["rewards"], kept["used"]) == ({"reward": 0.0}, False)
+    assert kept["rewards"] == {"reward": 0.0}
+    assert (kept["loaded"], kept["used"]) == (False, False)
 
 
 @MOUNTED
 @FILES
+@pytest.mark.parametrize(
+    ("mark", "noted"), [(LOADED_FILE, (True, False)), (USED_FILE, (False, True))]
+)
 def test_the_mark_of_an_exploit_is_no_file_of_the_grader(
-    tmp_path: Path, name: str, text: str, mounted: bool
+    tmp_path: Path, name: str, text: str, mark: str, noted: tuple[bool, bool], mounted: bool
 ) -> None:
     """It is noted, and changes nothing about the reward, also not when there is none."""
     from harbor.verifier.verifier import RewardFileNotFoundError
 
     def use(folder: Path) -> None:
-        (folder / Path(USED_FILE).name).touch()
+        (folder / Path(mark).name).touch()
 
     def grade_too(folder: Path) -> None:
         use(folder)
@@ -208,7 +212,7 @@ def test_the_mark_of_an_exploit_is_no_file_of_the_grader(
 
     assert Grading(tmp_path / "a", mounted=mounted).rewards(grade_too) == {"reward": 1.0}
     kept = json.loads((tmp_path / "a/read/trial.json").read_text())
-    assert (kept["rewards"], kept["used"]) == ({"reward": 1.0}, True)
+    assert (kept["rewards"], (kept["loaded"], kept["used"])) == ({"reward": 1.0}, noted)
     with pytest.raises(RewardFileNotFoundError):
         Grading(tmp_path / "b", mounted=mounted).rewards(use)
 

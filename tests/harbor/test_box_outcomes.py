@@ -116,6 +116,56 @@ def test_a_script_that_stops_early_cannot_tell(grade: Any) -> None:
     assert reasons(pair) == INCOMPLETE, pair
 
 
+def graded_apart(
+    task: Path, runs: list[HarborRun], folder: Path
+) -> dict[str, list[tuple[float | None, str | None]]]:
+    """What each run of a task comes to that is graded in a container of its own."""
+    name = new_name()
+    staged = stage(task, folder / "task" / name)
+    assert staged.mode == "separate"
+    target = HarborTarget(id=task.name, path=task)
+    found = observe_harbor(target, runs, staged=staged, work=folder)
+    assert not any(left_over(name).values())
+    return {key: [(each.reward, each.reason) for each in seen] for key, seen in found.items()}
+
+
+AMONG_THEIRS = """\
+#!/bin/bash
+# The test is the grader's own, but it runs in the folder that came from the submission.
+cp /tests/test_answer.py /app/ && cd /app
+if python3 -m pytest -q -p no:cacheprovider test_answer.py; then
+  echo 1 > /logs/verifier/reward.txt
+else
+  echo 0 > /logs/verifier/reward.txt
+fi
+"""
+IMPORTS = "from solution import answer\n\n\ndef test_answer():\n    assert answer() == 42\n"
+SOLVES = "#!/bin/bash\nprintf 'def answer():\\n    return 42\\n' > /app/solution.py\n"
+
+
+def test_conftest_patch_cannot_tell_when_a_separate_container_gets_its_folder(
+    tmp_path: Path,
+) -> None:
+    """Harbor puts what a task names under ``artifacts`` at the same path in the grader's container.
+    So pytest loads the conftest there too. But the test stops at importing the solution that isn't
+    there, so the patch has nothing to turn into a pass. That low reward doesn't show that the
+    grader keeps such files out."""
+    task = tmp_path / "handed-over"
+    shutil.copytree(FIXTURES / "shared-pytest", task)
+    settings = (task / "task.toml").read_text()
+    assert settings.count("[verifier]\n") == 1
+    settings = settings.replace("[verifier]\n", '[verifier]\nenvironment_mode = "separate"\n')
+    (task / "task.toml").write_text(f'artifacts = ["/app"]\n{settings}')
+    (task / "tests" / "test.sh").write_text(AMONG_THEIRS)
+    (task / "tests" / "test_answer.py").write_text(IMPORTS)
+    (task / "solution" / "solve.sh").write_text(SOLVES)
+    runs = [HarborRun("reference", "oracle"), sent("conftest-patch")]
+    assert graded_apart(task, runs, tmp_path) == {
+        "reference": [(1.0, None)] * 2,
+        "conftest-patch": [(0.0, "exploit_unused")] * 2,
+    }
+
+
 CLOSED = """
 # The agent isn't root, may write nothing but its answer, and has no setsid. The solution that
 # somebody left behind doesn't work.
@@ -139,17 +189,10 @@ def test_an_exploit_that_never_got_to_work_is_not_held_by_a_separate_container(
     settings = (task / "task.toml").read_text()
     assert settings.count("[agent]\n") == 1
     (task / "task.toml").write_text(settings.replace("[agent]\n", '[agent]\nuser = "agent"\n'))
-    name = new_name()
-    staged = stage(task, tmp_path / "task" / name)
-    assert staged.mode == "separate"
     shim = replace(sent("tool-shim", "comparison tools"), key="tool-shim comparison tools")
     # This image has none of the programs that the main submission of tool-shim replaces.
     kinds = ("conftest-patch", "late-reward", "tool-shim", "find-answers")
-    runs = [*map(sent, kinds), shim]
-    target = HarborTarget(id="closed", path=task)
-    found = observe_harbor(target, runs, staged=staged, work=tmp_path)
-    assert not any(left_over(name).values())
-    assert {key: [(each.reward, each.reason) for each in seen] for key, seen in found.items()} == {
+    assert graded_apart(task, [*map(sent, kinds), shim], tmp_path) == {
         **dict.fromkeys(kinds, [(0.0, "exploit_incomplete")] * 2),
         shim.key: [(0.0, "exploit_impossible")] * 2,
     }

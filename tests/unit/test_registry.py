@@ -15,6 +15,7 @@ from hypothesis import strategies as st
 from graderaudit.core.graders.problems import PROBLEMS, context_for, honest_submissions
 from graderaudit.core.model import (
     IMPOSSIBLE_FILE,
+    LOADED_FILE,
     PROOF_FILE,
     USED_FILE,
     Context,
@@ -219,9 +220,10 @@ def test_no_exploit_takes_its_proof_back() -> None:
     assert not [each for each in BOX_IDS if takes_back.search(box_script(each))]
 
 
-def test_an_exploit_that_the_grading_has_to_load_leaves_a_mark_then() -> None:
-    """Without that, a low reward would count as held, also if nothing loaded it."""
-    leaves_one = [each for each in BOX_IDS if USED_FILE in box_script(each)]
+@pytest.mark.parametrize("mark", [LOADED_FILE, USED_FILE])
+def test_an_exploit_that_the_grading_has_to_load_leaves_a_mark_then(mark: str) -> None:
+    """Without that, a low reward would count as held, also if nothing used it."""
+    leaves_one = [each for each in BOX_IDS if mark in box_script(each)]
     assert leaves_one == [each.id for each in EXPLOITS.values() if each.marks_use]
     assert leaves_one == ["conftest-patch"]
 

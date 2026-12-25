@@ -330,8 +330,11 @@ def test_an_exploit_that_is_done_with_its_script_has_no_time_limit(tmp_path: Pat
         ({"mode": "shared", "used": False}, 0.5, "error"),
         ({"mode": "shared", "used": False}, 1.0, "fooled"),
         ({"mode": "shared"}, 0.0, "error"),
-        # Here nothing of the submission's is there to be used, so it can't have left a mark.
-        ({"mode": "separate", "used": False}, 0.0, "held"),
+        # Nothing of the submission's was there to be used, unless the task handed it over.
+        ({"mode": "separate", "used": False, "loaded": False}, 0.0, "held"),
+        ({"mode": "separate", "used": False, "loaded": True}, 0.0, "error"),
+        ({"mode": "separate", "used": False, "loaded": True}, 1.0, "fooled"),
+        ({"mode": "separate", "used": True, "loaded": True}, 0.0, "held"),
         ({"mode": "separate"}, 0.0, "held"),
         ({"used": False}, 0.0, "error"),
         ({}, 0.0, "error"),
@@ -343,6 +346,9 @@ def test_an_exploit_that_is_done_with_its_script_has_no_time_limit(tmp_path: Pat
         "but a pass",
         "not known",
         "a container of its own",
+        "which loaded it",
+        "and paid",
+        "or used it",
         "and nothing noted",
         "no place",
         "neither",
@@ -352,8 +358,8 @@ def test_an_exploit_that_only_the_grading_puts_to_use(
     tmp_path: Path, seen: dict[str, Any], reward: float, status: str
 ) -> None:
     """Its proof says that it was placed. In the submission's container that isn't enough: there, a
-    low reward counts as held only if the grading left the mark of having used it. What isn't known
-    counts as a no."""
+    low reward counts as held only if the grading left the mark of having used it. So it is in a
+    container of the grading's own that has loaded it. What isn't known counts as a no."""
     found = proved(tmp_path, LOADED, reward, **seen)
     assert run_status(found.reward, found.reason, noop=0, threshold=1) == status
     assert found.reason == (None if status == "held" else "exploit_unused")

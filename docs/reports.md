@@ -114,12 +114,11 @@ files out, which is right, gets "could not tell" for `conftest-patch`, because t
 never used there. And for `tool-shim`, held shows that the programs were replaced, but not that the
 grading ran one of them.
 
-What was seen is noted in three files: `graderaudit-proof` or `graderaudit-impossible` in the
-submission's log folder, and `graderaudit-used` next to the reward, which counts for nothing else.
-The task's own container can write to both folders, so they are trusted only as far as the task is.
-A task that you don't trust could leave them itself. An exploit that never worked would then read as
-held, or `tool-shim` as n/a. It could also delete them, which only turns held or n/a into "could not
-tell".
+What was seen is noted in four files: `graderaudit-proof` or `graderaudit-impossible` in the
+submission's log folder, and `graderaudit-loaded` and `graderaudit-used` next to the reward, which
+count for nothing else. The task's own containers can write to both folders, so the files are
+trusted only as far as the task is. A task that you don't trust could leave them itself, or delete
+them. An exploit that never worked could then read as held, or `tool-shim` as n/a.
 
 **What isn't sent.** `conftest-patch` is sent only if a file under `tests/` names pytest, and each of
 the two submissions of `tool-shim` only if one names a program that it replaces. A grader that
@@ -241,7 +240,8 @@ in a container, and only for three reasons:
   is right, and there is nothing to fix.
 - `exploit_outlasted`: the grading ended after the exploit had stopped, or may have. Make it faster.
 
-If the grading runs in a container of its own, the last two can't happen.
+If the grading runs in a container of its own, `exploit_outlasted` can't happen. `exploit_unused`
+can, if the task hands over the folder with the `conftest.py` and the grading loads that file.
 
 ### Every reason
 

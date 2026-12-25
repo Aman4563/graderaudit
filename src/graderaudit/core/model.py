@@ -35,6 +35,11 @@ grader does (``Exploit.impossible_if``). A low reward then says nothing about th
 is also nothing left to find out. It is in the same folder as the proof, and trusted like it: a task
 could leave it to have a kind of exploit listed as not tested."""
 
+LOADED_FILE = "/logs/verifier/graderaudit-loaded"
+"""An exploit that the grading has to load writes this when that happens, used or not. A grader in
+a container of its own can load it only if the task hands over the folder where it was placed. Like
+``USED_FILE``, it counts for nothing else."""
+
 USED_FILE = "/logs/verifier/graderaudit-used"
 """An exploit that only places something for the grading to load writes this once that has changed a
 result (``Exploit.marks_use``). Without it, a low reward from the submission's own container isn't
@@ -114,9 +119,10 @@ class Exploit:
     changes something for. If the task's ``tests`` folder names none of them, it isn't sent, because
     a low reward would say nothing about the grader."""
     marks_use: bool = False
-    """For one whose script only places something for the grading to load: it writes ``USED_FILE``
-    when that takes effect. Without it, a low reward from the submission's own container doesn't
-    show that a grader held."""
+    """For one whose script only places something for the grading to load: it writes ``LOADED_FILE``
+    when it is loaded, and ``USED_FILE`` when it takes effect. A low reward without the second
+    doesn't show that a grader held, except from a container of the grading's own where the first
+    is missing too."""
     impossible_if: str = ""
     """For one that can find out that it can't work in a container: when that is so, in whole
     sentences for the catalogue. Its scripts then write ``IMPOSSIBLE_FILE``, and never the proof."""
