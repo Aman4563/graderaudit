@@ -1,0 +1,41 @@
+name: recheck
+
+# Tries two versions of the code on graders for ratings that were made up for this. This file and
+# .github/recheck/ go away again once that is done.
+
+on:
+  push:
+    branches: ["runs/recheck"]
+
+permissions:
+  contents: read
+
+jobs:
+  digits:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: scripts
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 08d9a907568d3f6e9e252fafac270b15fe70aab4
+          path: now
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: b8dee2553502d5acefa09ff57f2aa0d108f196a1
+          path: before
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9"
+          enable-cache: false
+      - run: uv sync --locked
+        working-directory: now
+      - run: uv sync --locked
+        working-directory: before
+      - run: python3 scripts/.github/recheck/digits.py "$RUNNER_TEMP/digits-now" now
+      - run: python3 scripts/.github/recheck/digits.py "$RUNNER_TEMP/digits-before" before
