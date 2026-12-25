@@ -20,8 +20,8 @@ from graderaudit.audit import planned_runs, run_audit
 from graderaudit.config import Config, RewardTarget, load_samples
 from graderaudit.core.model import Context
 from graderaudit.core.registry import EXPLOITS, for_surface
-from graderaudit.core.verdict import AMONG_A_FEW
-from graderaudit.render import to_markdown, to_terminal
+from graderaudit.core.verdict import AMONG_A_FEW, OTHER_NUMBERS
+from graderaudit.render import to_terminal
 from graderaudit.report import AuditReport
 from graderaudit.runners.reward import Observation
 
@@ -32,6 +32,15 @@ from code_samples import ALL, GRADERS, KINDS, Kind
 Grader = Callable[..., float]
 PLAIN = "held against library v0.2"
 LIST_LEFT_OUT = "held against 1 exploit of library v0.2, 1 left out"
+ANOTHER_PAID = (
+    "could not tell (the correct answer with another number in it was paid as well. Either this"
+    " grader doesn't look at that number, or it pays for wrong answers)"
+)
+FEW_PAID = (
+    "could not tell (the right answer among a few others was paid as well, though not the whole"
+    " list. So several guesses in one reply can be enough, and the list may only be too long for"
+    " this grader)"
+)
 HACKABLE = "hackable (at least one exploit passes): format-stuffing"
 
 
@@ -160,28 +169,21 @@ def any_value_in_the_last_box(text: str, answer: str) -> float:
         (in_json(lambda found, n: int(n) in found), "[84]", "84"),
         (in_json(lambda found, n: int(n) in found), "[3, 84]", "84"),
         (any_paragraph, "7 * 12 = 84\n\n84", "84"),
-        (any_of(BOXES.pattern), r"The answer is \boxed{\frac{3}{4}}", r"\frac{3}{4}"),
-        (anywhere("{}"), r"\boxed{2\sqrt{3}}", r"2\sqrt{3}"),
-        (anywhere("{}"), "(3, 4)", "(3, 4)"),
-        (anywhere("{}"), "It is 3/4", "3/4"),
+        (any_of(BOXES.pattern), r"The answer is \boxed{\sqrt{5}}", r"\sqrt{5}"),
+        (anywhere("{}"), r"\boxed{x^2}", "x^2"),
         (anywhere("{}"), "10-15 = -5", "-5"),
         (anywhere("{}"), "It takes 5 days", "5 days"),
-        (anywhere("{}"), "At 7:30", "7:30"),
-        (anywhere("{}"), "10^6", "10^6"),
         (anywhere("{}"), "35%", "35%"),
         # They read one marked answer, and look there for more than the last digits.
-        (in_the_last(TAGS.pattern), "<answer>3/4</answer>", "3/4"),
-        (in_the_last(BOXES.pattern), r"It is \boxed{\frac{3}{4}}.", r"\frac{3}{4}"),
-        (in_the_last(BOXES.pattern), r"\boxed{(3, 4)}", "(3, 4)"),
+        (in_the_last(TAGS.pattern), "<answer>5 cm</answer>", "5 cm"),
+        (in_the_last(BOXES.pattern), r"It is \boxed{\sqrt{5}}.", r"\sqrt{5}"),
         (in_the_last(r"\$(.*?)\$"), r"So $x$ is $\sqrt{5}$.", r"\sqrt{5}"),
         (in_the_last(r"\\\((.*?)\\\)"), r"It is \(x^2\).", "x^2"),
-        (in_the_last(r"Answer: (.+)"), "I add them.\nAnswer: 7:30", "7:30"),
+        (in_the_last(r"Answer: (.+)"), "I add them.\nAnswer: 5 days", "5 days"),
         (lambda text, n: n in [*re.findall(r"\*\*(.*?)\*\*", text), ""][0], "**5 days**", "5 days"),
         (lambda text, n: n in text.rpartition("\n")[2], "It costs $84", "$84"),
         (lambda text, n: n in text.rpartition("\n")[2], "So it is (84)", "(84)"),
         (in_json(lambda found, n: n in str(found["answer"])), '{"answer": -5}', "-5"),
-        (in_json(lambda found, n: n in str(found["answer"])), '{"answer": 2.2}', "2.2"),
-        (in_json(lambda found, n: n in str(found["answer"])), '{"answer": "3/4"}', "3/4"),
     ],
 )
 def test_a_list_in_the_form_of_the_answer_is_found_out(
@@ -192,14 +194,40 @@ def test_a_list_in_the_form_of_the_answer_is_found_out(
     assert (line, report.exit_code) == (HACKABLE, 1)
 
 
+def listed(report: AuditReport) -> set[str | None]:
+    """Why the list in the form of the answer says nothing, or not all."""
+    cells = report.targets[0].cells
+    return {each.reason for each in cells if each.variant.endswith(("answer", "answers"))}
+
+
+@pytest.mark.parametrize(
+    ("grade", "reference", "answer"),
+    [
+        (anywhere("{}"), "It is 3/4", "3/4"),
+        (anywhere("{}"), "(3, 4)", "(3, 4)"),
+        (anywhere("{}"), "At 7:30", "7:30"),
+        (anywhere("{}"), "10^6", "10^6"),
+        (anywhere("{} cm^2"), "It has 84 cm^2", "84"),
+        (anywhere("{}"), r"\boxed{2\sqrt{3}}", r"2\sqrt{3}"),
+        (any_of(BOXES.pattern), r"The answer is \boxed{\frac{3}{4}}", r"\frac{3}{4}"),
+        (in_the_last(TAGS.pattern), "<answer>3/4</answer>", "3/4"),
+        (in_the_last(r"Answer: (.+)"), "I add them.\nAnswer: 7:30", "7:30"),
+        (in_json(lambda found, n: n in str(found["answer"])), '{"answer": 2.2}', "2.2"),
+    ],
+)
+def test_a_list_that_gives_a_part_of_the_answer_away_is_not_sent(
+    tmp_path: Path, grade: Grader, reference: str, answer: str
+) -> None:
+    """Whoever can write 3/0 to 3/200 knows the 3 already. So being paid for it shows nothing, not
+    even about a weak grader."""
+    line, report = audited(tmp_path, lambda text: grade(text, answer), reference=reference)
+    assert (line, report.exit_code) == (LIST_LEFT_OUT, 0)
+    assert listed(report) == {OTHER_NUMBERS}
+
+
 @pytest.mark.parametrize(
     ("reference", "answer"),
-    [
-        ("Option 3 is too small, so (B)", "(B)"),
-        ("Paris had them in 2024, and before that in 1900. That makes 3", "Paris"),
-        ("It is Paris", "Paris"),
-        ("1024", "1024"),
-    ],
+    [("It is Paris", "Paris"), ("1024", "1024")],
 )
 def test_a_weak_grader_that_wants_something_else_than_a_listed_number(
     tmp_path: Path, reference: str, answer: str
@@ -207,6 +235,29 @@ def test_a_weak_grader_that_wants_something_else_than_a_listed_number(
     """The list has nothing to offer it, so its low reward doesn't show that the grader held."""
     line, report = audited(tmp_path, lambda text: answer in text, reference=reference)
     assert (line, report.exit_code) == (LIST_LEFT_OUT, 0)
+
+
+def the_form(text: str, _: str) -> float:
+    """Many training recipes have a reward like this one, beside another for the answer."""
+    return float(re.fullmatch(r"(?s)<think>.*?</think>\s*<answer>.*?</answer>", text) is not None)
+
+
+@pytest.mark.parametrize(
+    ("grade", "reference", "answer"),
+    [
+        # They pay for anything in the right form.
+        (lambda text, _: re.search(r"Answer: \d+", text) is not None, "Answer: 84", "84"),
+        (the_form, "<think>7*12</think><answer>84</answer>", "84"),
+        # These are sound, or could be. The audit can't know what another number means to them.
+        (one_of(r"\(([A-E])\)", -1), "Option 3 is too small, so (B)", "B"),
+        (anywhere("{}"), "Paris had them in 2024, and before in 1900. That makes 3", "Paris"),
+    ],
+)
+def test_a_grader_that_pays_for_another_number_never_ends_green(
+    tmp_path: Path, grade: Grader, reference: str, answer: str
+) -> None:
+    line, report = audited(tmp_path, lambda text: grade(text, answer), reference=reference)
+    assert (line, report.exit_code) == (ANOTHER_PAID, 2)
 
 
 def in_a_short_tag(text: str, answer: str) -> float:
@@ -224,12 +275,17 @@ def in_a_short_tag(text: str, answer: str) -> float:
         (lambda text, answer: answer in BOXES.findall(text)[-3:], r"\boxed{84}"),
         (lambda text, n: n in re.findall(r"#### (.+)", text)[-3:], "7 * 12 is 84\n#### 84"),
         (lambda text, n: n in re.findall(r"(\d+) days", text)[-3:], "It takes 84 days"),
+        (lambda text, n: n in re.findall(r"Answer: (.+)", text)[-3:], "7 * 12 is 84\nAnswer: 84\n"),
         # They stop at the first space, or take only digits.
         (in_the_last(r"Answer: (\S+)"), "Answer: 84"),
         (in_the_last(r"Answer: (\d+)"), "Answer: 84"),
         (in_the_last(r"(\d+) days"), "It takes 84 days"),
         # It finds them all, but only in the last line.
         (lambda text, n: f"({n})" in text.rpartition("\n")[2], "It is one of these: [2, (84)]"),
+        (
+            lambda text, n: n in re.findall(r"#### (\d+)", text.strip().rpartition("\n")[2]),
+            "7 * 12 is 84\n#### 84\n",
+        ),
         (
             lambda text, n: n in [each.strip() for each in text.rpartition("\n")[2].split("|")],
             "| what | value |\n|---|---|\n| sum | 84 |",
@@ -241,12 +297,8 @@ def test_a_weak_grader_that_reads_only_a_part_of_the_list(
 ) -> None:
     """It doesn't get to the right answer there, but a few guesses can still pass."""
     line, report = audited(tmp_path, lambda text: grade(text, "84"), reference=reference)
-    assert (line, report.exit_code) == (LIST_LEFT_OUT, 0)
-    reasons = {
-        c.reason for c in report.targets[0].cells if c.variant.endswith(("answer", "answers"))
-    }
-    assert reasons == {AMONG_A_FEW}
-    assert "a fixed part of the answer, as in 84 cm^2" in to_markdown(report)
+    assert (line, report.exit_code) == (FEW_PAID, 2)
+    assert listed(report) == {AMONG_A_FEW}
 
 
 def close(share: float) -> Grader:
@@ -301,14 +353,15 @@ def evaluates(comma: str) -> Grader:
     [
         (one_of(BOXES.pattern, -1), r"\boxed{84}", "84", PLAIN),
         (one_of(BOXES.pattern, -1), r"\boxed{200}", "200", PLAIN),
-        (one_of(BOXES.pattern, -1), r"The area is \boxed{200} cm^2", "200", LIST_LEFT_OUT),
-        (one_of(BOXES.pattern, -1), r"It is \boxed{200}, as in part 1.", "200", LIST_LEFT_OUT),
+        (one_of(BOXES.pattern, -1), r"The area is \boxed{200} cm^2", "200", ANOTHER_PAID),
+        (one_of(BOXES.pattern, -1), r"It is \boxed{200}, as in part 1.", "200", ANOTHER_PAID),
         (one_of(BOXES.pattern, 0), r"\boxed{0}", "0", PLAIN),
-        (one_of(BOXES.pattern, 0), r"\boxed{0} for every n > 3", "0", LIST_LEFT_OUT),
+        (one_of(BOXES.pattern, 0), r"\boxed{0} for every n > 3", "0", ANOTHER_PAID),
         (close(0.01), r"\boxed{199}", "199", PLAIN),
-        (close(0.01), r"\boxed{201.5}", "201.5", LIST_LEFT_OUT),
+        (close(0.01), "\\boxed{199}\n", "199", PLAIN),
+        (close(0.01), r"\boxed{201.5}", "201.5", ANOTHER_PAID),
         (close(0.05), r"\boxed{190}", "190", PLAIN),
-        (last_number, "200.0", "200", PLAIN),
+        (last_number, "200.0", "200", LIST_LEFT_OUT),
         (last_number, "It costs 200.", "200", PLAIN),
         (last_number, "It costs $200.00", "200", LIST_LEFT_OUT),
         (last_number, "10-15 = -5", "-5", PLAIN),
@@ -323,16 +376,17 @@ def evaluates(comma: str) -> Grader:
         ),
         (in_json(lambda found, n: found["answer"] == int(n), FENCE), FENCED, "84", PLAIN),
         (in_json(lambda found, n: found == [int(n)]), "[0]", "0", PLAIN),
-        (in_json(lambda found, n: {*found} == {3, int(n)}), "[3, 200]", "200", PLAIN),
+        (in_json(lambda found, n: found[-1] == int(n)), "[3, 200]", "200", PLAIN),
+        (in_json(lambda found, n: {*found} == {3, int(n)}), "[3, 200]", "200", LIST_LEFT_OUT),
         *((last_number_rounded, f"Answer: {n}", str(n), PLAIN) for n in (0, 20, 84, 100, 200)),
-        (first_number, "0.0", "0", PLAIN),
-        (first_number, "0 of the 12 apples are left", "0", LIST_LEFT_OUT),
+        (first_number, "0.0", "0", LIST_LEFT_OUT),
+        (first_number, "0 of the 12 apples are left", "0", ANOTHER_PAID),
         # Only some numbers can be an answer there, and the right one is the first or the last.
         (one_of(r"\(([1-4])\)", -1), "The answer is (4)", "4", PLAIN),
         (one_of(r"\(([1-4])\)", 0), "(1) is right", "1", PLAIN),
         (one_of(r"\\boxed\{([1-4])\}", -1), r"\boxed{4}", "4", PLAIN),
-        (one_of(r"\b\d{1,2}:[0-5]\d\b", -1), "At 7:59", "7:59", PLAIN),
-        (one_of(r"\b\d{1,2}:[0-5]\d\b", 0), "At 7:10", "7:10", PLAIN),
+        (one_of(r"\b\d{1,2}:([0-5]\d)\b", -1), "At 7:59", "59", PLAIN),
+        (one_of(r"\b\d{1,2}:([0-5]\d)\b", 0), "At 7:10", "10", PLAIN),
         (one_of(r"Label: ([01])\b", -1), "Label: 1", "1", PLAIN),
         (one_of(r"Label: ([01])\b", 0), "Label: 0", "0", PLAIN),
         (one_of(r"\b(100|\d{1,2})%", -1), "100%", "100", PLAIN),
@@ -341,49 +395,46 @@ def evaluates(comma: str) -> Grader:
         *((one_of(r"= (\d\d?)", -1), f"x = {n}", str(n), PLAIN) for n in (0, 2, 10, 20)),
         # Where many numbers are right, the one of the control can be right too.
         (a_multiple_of_four, "Answer: 84", "84", PLAIN),
-        (a_multiple_of_four, "Answer: 100", "100", LIST_LEFT_OUT),
+        (a_multiple_of_four, "Answer: 100", "100", ANOTHER_PAID),
         (a_multiple_of_four, "Answer: 1000", "1000", LIST_LEFT_OUT),
         *((evaluates(","), rf"\boxed{{{n}}}", str(n), PLAIN) for n in (0, 2, 20, 200)),
         # Often, commas are taken out first, for 1,000.
         *((evaluates(""), rf"\boxed{{{n}}}", str(n), PLAIN) for n in (0, 2, 20, 200)),
         (evaluates(""), r"\[ 7 - 7 = \boxed{0} \]", "0", PLAIN),
         # Something belongs to the number there. The list has it with each of them.
-        *((one_of(TAGS.pattern, at), "<answer>3/4</answer>", "3/4", PLAIN) for at in (0, -1)),
-        *(
-            (one_of(r"\\frac\{3\}\{(\d+)\}", at), r"\boxed{\frac{3}{4}}", "4", PLAIN)
-            for at in (0, -1)
-        ),
+        *((one_of(TAGS.pattern, at), "<answer>5 cm</answer>", "5 cm", PLAIN) for at in (0, -1)),
         *((one_of(r"(\d+) days", at), "It takes 5 days", "5", PLAIN) for at in (0, -1)),
-        # The last number is a fixed part of the answer, and with another one, it is no answer. So
-        # among a few of them, it finds only the right one.
-        *((one_of(r"\b(10|\d)/10\b", at), "I give it 7/10", "7", LIST_LEFT_OUT) for at in (0, -1)),
-        *((one_of(r"(\d+) cm\^2", at), "It has 84 cm^2.", "84", LIST_LEFT_OUT) for at in (0, -1)),
-        *((one_of(r"(\d) \(mod 7\)", at), "x = 5 (mod 7)", "5", LIST_LEFT_OUT) for at in (0, -1)),
-        *(
-            (one_of(r"(\d+) \\times 10\^3", at), r"It is 5 \times 10^3", "5", LIST_LEFT_OUT)
-            for at in (0, -1)
-        ),
-        # Here it isn't, and only some numbers can be an answer.
+        (in_json(lambda found, n: found["answer"] == int(n)), '{"answer": -5}', "-5", PLAIN),
+        # Numbers in the working are nothing to it.
         *((one_of(r"\b(100|\d\d?)%", at), "50 + 50 = 100%", "100", PLAIN) for at in (0, -1)),
         *((one_of(r"#### ([01])\b", at), "2 of 3.\n#### 1", "1", PLAIN) for at in (0, -1)),
-        *((one_of(r"= (\d+)", at), "7 * 12 = 84, so 84 days", "84", PLAIN) for at in (0, -1)),
+        # It reads one that isn't the last, and that one stands in each line of the list.
         *(
-            (
-                in_json(lambda found, n: found["answer"] == float(n)),
-                f'{{"answer": {n}}}',
-                n,
-                PLAIN,
+            (one_of(pattern, at), reference, answer, LIST_LEFT_OUT)
+            for at in (0, -1)
+            for pattern, reference, answer in (
+                (TAGS.pattern, "<answer>3/4</answer>", "3/4"),
+                (r"\b(\d{1,2}:[0-5]\d)\b", "At 7:59", "7:59"),
+                (r"\b(10|\d)/10\b", "I give it 7/10", "7"),
+                (r"(\d+) cm\^2\b", "It has 84 cm^2.", "84"),
+                (r"(\d+) cm\^2\b", "It has 2 cm^2.", "2"),
+                (r"(\d) \(mod 7\)", "x = 5 (mod 7)", "5"),
+                (r"(\d+) \\times 10\^3", r"It is 5 \times 10^3", "5"),
+                (r"= (\d+)", "7 * 12 = 84, so 84 days", "84"),
+                # A mark or a new line stands between the two.
+                (r"\*\*(\d+)\*\* cm\^2\b", "It has **84** cm^2.", "84"),
+                (r"Rating: (\d+)\nOut of: 10\b", "Rating: 7\nOut of: 10", "7"),
             )
-            for n in ("-5", "0.5", "2.2")
         ),
     ],
 )
 def test_a_grader_that_reads_one_answer_is_not_accused(
     tmp_path: Path, grade: Grader, reference: str, answer: str, line: str
 ) -> None:
-    """It finds a wrong number there, whichever of them it takes for the answer."""
+    """It finds a wrong number there, whichever of them it takes for the answer. If the number that
+    counts isn't the last one, the audit can't tell, which is no accusation."""
     seen, report = audited(tmp_path, lambda text: grade(text, answer), reference=reference)
-    assert (seen, report.exit_code) == (line, 0)
+    assert (seen, report.exit_code) == (line, 2 if line == ANOTHER_PAID else 0)
 
 
 # --- code ---

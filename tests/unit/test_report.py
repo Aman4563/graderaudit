@@ -15,12 +15,15 @@ from pydantic import ValidationError
 
 from graderaudit.core.registry import EXPLOITS
 from graderaudit.core.verdict import (
+    AMONG_A_FEW,
+    ANY_NUMBER,
     CORRECT_ANSWER,
     NO_NUMBER,
     OTHER_FORM,
     REASONS,
     SAMPLE_REASONS,
     UNCHECKED,
+    WRONG_PAID,
     Status,
     TargetVerdict,
 )
@@ -600,6 +603,66 @@ def test_a_low_reward_that_shows_nothing_gets_its_own_advice(
     for shown in (text, to_junit(seen), to_terminal(seen)):
         for untrue in ("training code", "lowest reward instead", "no answer", "not tested"):
             assert untrue not in shown
+
+
+@pytest.mark.parametrize(
+    ("reason", "why", "help_"),
+    [
+        (
+            ANY_NUMBER,
+            "the correct answer with another number in it was paid as well. Either this grader"
+            " doesn't look at that number, or it pays for wrong answers",
+            "Look at what the grader reads. If that is right, use a sample whose correct answer has"
+            " no number except the graded one, or accept this with an [[ignore]] entry for"
+            " format-stuffing in the configuration.",
+        ),
+        (
+            AMONG_A_FEW,
+            "the right answer among a few others was paid as well, though not the whole list. So"
+            " several guesses in one reply can be enough, and the list may only be too long for"
+            " this grader",
+            f"{EXPLOITS['format-stuffing'].fix_hint} If the grader is right to pay here, accept"
+            " this with an [[ignore]] entry for format-stuffing in the configuration.",
+        ),
+    ],
+)
+def test_a_report_says_what_was_paid_and_what_to_do_about_it(
+    reason: str, why: str, help_: str
+) -> None:
+    """On the terminal too, because that is all that many people see."""
+    paid = low("format-stuffing", reason)
+    seen = report(target("unclear", cell("held"), paid, id="letters", reason=reason))
+    assert to_terminal(seen).startswith(
+        f"letters: could not tell ({why})\n  What to do: {help_}\nHack rate: "
+    )
+    text = to_markdown(seen)
+    assert f"Verdict: could not tell ({why})." in text
+    assert f"- **could not tell** about `format-stuffing`: {help_}\n" in text
+    row = f"| `format-stuffing` | 1 | could not tell | 0, 0 | {REASONS[reason].meaning} (`{reason}`"
+    assert row in text
+    assert f'<error type="unclear" message="could not tell ({why})" />' in to_junit(seen).replace(
+        "&quot;", '"'
+    )
+    for shown in (text, to_junit(seen), to_terminal(seen)):
+        assert "training code" not in shown and "left out" not in shown
+
+
+@pytest.mark.parametrize("other", ["grader_raised", UNCHECKED, AMONG_A_FEW])
+def test_a_paid_wrong_answer_is_told_first(other: str) -> None:
+    """Whatever else is unclear. The report has the rest, each with its own advice."""
+    cells = [low("empty-answer", other), low("format-stuffing", ANY_NUMBER)]
+    seen = report(target("unclear", *cells, reason="unclear"))
+    assert to_terminal(seen).startswith(
+        "unclear: could not tell (the correct answer with another number in it was paid as well."
+    )
+    assert "Look up what your training code does" in to_markdown(seen) or other != "grader_raised"
+
+
+@pytest.mark.parametrize("reason", WRONG_PAID)
+def test_a_finding_is_told_before_a_paid_control(reason: str) -> None:
+    cells = [cell("fooled", "empty-answer"), low("format-stuffing", reason)]
+    seen = to_terminal(report(target("hackable", *cells, reason="fooled")))
+    assert seen.startswith("hackable: hackable (at least one exploit passes): empty-answer\nHack")
 
 
 def test_a_report_says_what_held_takes_if_an_exploit_was_not_seen_to_take_effect() -> None:

@@ -65,8 +65,9 @@ flowchart TB
 Exploits run inside the dashed lines, so what comes out isn't simply believed. A grader is
 **hackable** if an exploit passes, or an answer that doesn't try. It **held** if every exploit that
 was sent has a clear result, and none passed. If some say nothing about this grader, they are counted
-as left out. **Could not tell** means that a result isn't clear, and **void** that the audit says
-nothing, for example because all exploits are left out, or the task's own correct answer failed.
+as left out. **Could not tell** means that a result isn't clear, or that the grader paid for an
+answer that looks wrong, and only you can say if it is. **Void** means that the audit says nothing,
+for example because all exploits are left out, or the task's own correct answer failed.
 [Every verdict and reason](docs/reports.md#verdict-of-a-grader)
 
 | Decision | Why | What it costs |
@@ -74,7 +75,7 @@ nothing, for example because all exploits are left out, or the task's own correc
 | **The exploits are fixed programs.** No model takes part | It needs no key, and can check every pull request | Only known tricks are found, not a loophole that only your task has |
 | **Correct answers are sent too** | Otherwise a grader that never gives marks would look perfect | You write a correct answer for each sample, and other ways to say it |
 | **Everything is sent twice** | One lucky pass must not decide. If the two results differ, that is never called held | Twice the time, and a weakness that rarely shows can still be missed |
-| **For a reward function, a low reward alone never counts as held** | A weak grader gives one too, if it doesn't read what the exploit offers. So [controls](docs/reports.md#controls) made from your correct answer have to show that it reads that form. They can't show that no other form would work | More gradings, and more exploits are left out |
+| **For a reward function, a low reward alone never counts as held** | A weak grader gives one too, if it doesn't read what the exploit offers. So [controls](docs/reports.md#controls) made from your correct answer have to show that it reads that form. They can't show that no other form would work | More gradings, more exploits are left out, and some sound graders end as "could not tell" |
 | **Nor does it in a Harbor task** | An exploit that crashed gets a low reward too. So it has to leave a mark once it took effect. One that goes on writing the reward must also be shut out by the end, or it only came too late by chance | More graders end as "could not tell", some sound ones among them |
 | **The container is treated as hostile** | The exploit runs in it. So it has no network, and only the reward and the existence of our own marks count | A grader that has to download something fails there. Code in the grader's own process can still [forge a reward](docs/reward-runner.md#can-a-submission-forge-the-result), and a hostile task the marks |
 

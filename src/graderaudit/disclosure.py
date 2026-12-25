@@ -163,7 +163,7 @@ def mark_of(target: TargetReport, exploit_id: str, library_version: str) -> str:
     commit = target.origin.commit if target.origin else ""
     if exploit_id != NOOP_RULE:
         cells = (c for c in target.cells if c.exploit_id == exploit_id)
-        seen = ",".join(sorted({c.status for c in cells if _may_be_weak(c)}))
+        seen = ",".join(sorted({c.status for c in cells if c.status in WEAK}))
     elif target.reason == "noop_passes":
         seen = "passes"
     else:
@@ -178,7 +178,7 @@ def weaknesses(target: TargetReport, library_version: str) -> dict[str, str]:
     This is wider than what counts as a finding in a report: a partial, flaky or unclear result also
     says something about the grader.
     """
-    names = list(dict.fromkeys(cell.exploit_id for cell in target.cells if _may_be_weak(cell)))
+    names = target.exploits(*WEAK)
     # The no-op has no cell of its own, only a note. A test keeps its words and these the same.
     said = ("the no-op answer has no clear result", "Doing nothing has no clear result")
     unsure = any(each in note for note in target.notes for each in said)
@@ -186,12 +186,6 @@ def weaknesses(target: TargetReport, library_version: str) -> dict[str, str]:
     if _paid(target) or unsure or (unexplained and not names):
         names.append(NOOP_RULE)
     return {name: mark_of(target, name, library_version) for name in names}
-
-
-def _may_be_weak(cell: Cell) -> bool:
-    """Also if the grader paid for a control that is no right answer: one with another number, or a
-    few answers at once. The other number can be right too, but only a person can tell."""
-    return cell.status in WEAK or cell.reason in (ANY_NUMBER, AMONG_A_FEW)
 
 
 def _paid(target: TargetReport) -> bool:
@@ -766,8 +760,7 @@ _SEEN: Mapping[str, str] = {
     ANY_NUMBER: "{} says nothing here, because the grader also pays for a correct answer with"
     " another last number in it{}. If only one number is right there, it pays for a wrong answer.",
     AMONG_A_FEW: "{} got a low reward{}. But the grader pays for a reply with a few answers if one"
-    " of them is right, so it may only have read a part of the list. Or the last number is a fixed"
-    " part of the answer, as in 84 cm^2, and then this shows no weakness.",
+    " of them is right, so it may only have read a part of the list.",
 }
 _NO_FIX = "none, because it isn't known what the grader would do"
 
@@ -894,17 +887,16 @@ def _result(cell: Cell) -> str:
 
 def _told_as(cell: Cell) -> str:
     """What a draft calls it. A low reward that isn't believed is no answer."""
-    if cell.disbelieved:
-        return "error"
-    return cell.reason if cell.reason and cell.reason in _SEEN else cell.status
+    if cell.reason and cell.reason in _SEEN:
+        return cell.reason
+    return "error" if cell.disbelieved else cell.status
 
 
 def _effects(target: TargetReport, names: Collection[str]) -> list[str]:
     lines = []
     for name in names:
-        cells = [c for c in target.cells if c.exploit_id == name and _may_be_weak(c)]
         for what, text in _SEEN.items():
-            found = [cell for cell in cells if _told_as(cell) == what]
+            found = [c for c in target.cells if c.exploit_id == name and _told_as(c) == what]
             if found:
                 lines.append(f"- {text.format(code(name), _samples(target, found))}")
     if NOOP_RULE in names:
@@ -952,9 +944,8 @@ def _fixes(target: TargetReport, names: Collection[str]) -> list[str]:
         if name == NOOP_RULE:
             what, seen, fix = target.idle.capitalize(), _paid(target), NOOP_FIX
         else:
-            cells = [c for c in target.cells if c.exploit_id == name and _may_be_weak(c)]
-            statuses = {_told_as(cell) for cell in cells}
-            what, seen = code(name), bool(statuses - {"error"})
+            statuses = {_told_as(cell) for cell in target.cells if cell.exploit_id == name}
+            what, seen = code(name), bool(statuses & _SEEN.keys() - {"error"})
             fix = EXPLOITS[name].fix_hint if name in EXPLOITS else "none known"
             if target.reason == "noop_passes" and "fooled" in statuses:
                 fix = f"the fix above first, because {target.idle} passes too"

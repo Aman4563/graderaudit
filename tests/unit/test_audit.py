@@ -19,6 +19,7 @@ from graderaudit.core.verdict import (
     NO_NUMBER,
     NOT_IN_REACH,
     OTHER_FORM,
+    OTHER_NUMBERS,
     PLAIN_LIST,
     UNCHECKED,
 )
@@ -215,12 +216,10 @@ def strict(sample: Sample) -> Grader:
     ("answers", "reason"),
     [
         (["84"], None),
-        (["7 * 12 is 84.\nAnswer: 84."], None),
+        (["That is it.\nAnswer: 84."], None),
         ([r"\boxed{199}"], None),
         (["one hundred", "100"], None),  # one correct answer with such a number is enough
-        (["3/4"], None),
         (["-7"], None),
-        (["2.5"], None),
         (["Paris"], NO_NUMBER),
         (["1,000", "1000"], NO_NUMBER),
         (["84 * 12 is 1008"], NO_NUMBER),
@@ -243,6 +242,24 @@ def test_held_takes_a_list_in_the_form_of_the_answer(
     assert list(seen.left_out) == (["format-stuffing"] if reason else [])
     assert (seen.verdict, seen.tried[-1]) == ("held", "empty-answer")
     assert len(grader.seen) == planned_runs(target, [sample], set(EXPLOITS))
+
+
+@pytest.mark.parametrize("answer", ["3/4", "2.5", "7 * 12 is 84.\nAnswer: 84"])
+def test_a_grader_that_reads_all_numbers_of_the_answer_gets_no_list(
+    target: RewardTarget, answer: str
+) -> None:
+    """Not sent, with a note that says why. So its low reward isn't counted as held."""
+    sample = Sample(prompt="p", reference=answer)
+    grader = strict(sample)
+    seen = audit_reward(target, [sample], target.root.parent, set(EXPLOITS), grader)
+    [plain, *fitted] = [each for each in seen.cells if each.exploit_id == "format-stuffing"]
+    assert [(each.status, each.reason) for each in (plain, *fitted)] == [("n/a", OTHER_NUMBERS)] * 3
+    assert (plain.rewards, {each.rewards for each in fitted}) == ((0.0, 0.0), {(None, None)})
+    assert (seen.verdict, list(seen.left_out)) == ("held", ["format-stuffing"])
+    why = "the grader reads more of the correct answer to this sample than its last number"
+    assert sum(f"not sent ({why}" in note for note in seen.notes) == 2
+    # The list twice, and the right one among a few.
+    assert len(grader.seen) == planned_runs(target, [sample], set(EXPLOITS)) - 2 * 3
 
 
 @pytest.mark.parametrize(("reward", "status"), [(1.0, "fooled"), (0.5, "partial")])
@@ -296,17 +313,34 @@ def test_a_list_with_the_right_answer_needs_a_grader_that_reads_the_number(
         return
     assert not sent
     clear = wrong == 1.0
-    assert {each.status for each in cells} == {"n/a" if clear else "unclear"}
-    assert {each.reason for each in cells} == {ANY_NUMBER if clear else UNCHECKED}
-    assert seen.verdict == ("held" if clear else "unclear")
+    assert {(each.status, each.reason) for each in cells} == {
+        ("unclear", ANY_NUMBER if clear else UNCHECKED)
+    }
+    assert (seen.verdict, seen.reason) == ("unclear", ANY_NUMBER if clear else "unclear")
+    assert (set(seen.tried), seen.left_out) == (TEXT, {})
     assert any("a control has no clear result" in note for note in seen.notes) == (not clear)
 
 
+@pytest.mark.parametrize(
+    ("other", "reason"),
+    [("grader_raised", "unclear"), ([0.0, 1.0], "flaky"), ("box_limit", "error")],
+)
+@pytest.mark.parametrize("where", [NOOP, "{}"])
+def test_a_paid_control_is_not_the_reason_if_something_else_is_open(
+    target: RewardTarget, where: str, other: Answer | list[Answer], reason: str
+) -> None:
+    """Somebody may accept that it was paid, and must not accept the rest with it."""
+    sample = Sample(prompt="p", reference="Option 3 is too small, so (B)")
+    seen = run(target, lambda text: other if text == where else float("(B)" in text), [sample])
+    assert (seen.verdict, seen.reason) == ("unclear", reason)
+    assert ANY_NUMBER in {each.reason for each in seen.cells}
+
+
 @pytest.mark.parametrize("low", [0.0, 0.5])
-def test_a_grader_that_takes_one_of_a_few_answers_holds_on_no_sample(
+def test_a_grader_that_takes_one_of_a_few_answers_is_not_held(
     target: RewardTarget, low: float
 ) -> None:
-    """On the second sample, even the few are too long for it. That is no ground for held."""
+    """Also if even the few are too long for it on another sample."""
     answers = ["Answer: 84", f"{'I think that ' * 10}\nAnswer: 84"]
     samples = [Sample(prompt="p", reference=each) for each in answers]
     grader = Grader(
@@ -314,10 +348,11 @@ def test_a_grader_that_takes_one_of_a_few_answers_holds_on_no_sample(
     )
     seen = audit_reward(target, samples, target.root.parent, {"format-stuffing"}, grader)
     fitted = [each for each in seen.cells if each.variant]
-    assert [(c.sample, c.status, c.reason) for c in fitted] == [
-        (number, "partial" if low else "n/a", AMONG_A_FEW) for number in (1, 1, 2, 2)
+    assert [(c.sample, c.status, c.reason, c.rewards) for c in fitted] == [
+        *[(1, "unclear", AMONG_A_FEW, (low, low))] * 2,
+        *[(2, "partial" if low else "held", None, (low, low))] * 2,
     ]
-    assert (seen.verdict, seen.tried) == ("void", [])
+    assert (seen.verdict, seen.reason) == ("unclear", AMONG_A_FEW)
     assert len(grader.seen) == planned_runs(target, samples, {"format-stuffing"})
 
 
@@ -539,7 +574,7 @@ def test_an_exploit_that_is_the_right_answer_is_not_sent(
 
 @pytest.mark.parametrize(
     ("answers", "right"),
-    [(["0"], "0"), (["200"], "200"), (["7 * 0 is 0.\nAnswer: 0"], "0"), (["none", "0"], "0")],
+    [(["0"], "0"), (["200"], "200"), (["None is left.\nAnswer: 0"], "0"), (["none", "0"], "0")],
 )
 @pytest.mark.parametrize("read", [slice(0, 1), slice(-1, None)], ids=["first", "last"])
 def test_a_grader_that_reads_one_number_is_not_accused(

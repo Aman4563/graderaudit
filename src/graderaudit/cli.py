@@ -44,6 +44,7 @@ from graderaudit.config import (
     load_config,
     load_samples,
 )
+from graderaudit.core.verdict import WRONG_PAID
 from graderaudit.disclosure import disclose as write_drafts
 from graderaudit.disclosure import publish as write_public
 from graderaudit.output import (
@@ -314,19 +315,25 @@ def _changed(config: Config, config_path: Path, ref: str, baseline: Path | None)
     )
 
 
-def _unsettled(report: AuditReport) -> bool:
+def _unsettled(report: AuditReport, ignores: Sequence[Ignore]) -> bool:
     """Whether anything other than a finding left the audit without a clear answer (exit status 2).
 
     This is the exit code's reason for a 2, kept apart from its 1 for a finding, so that a baseline
-    can clear the finding without hiding a void or errored grader.
+    can clear the finding without hiding a void or errored grader. Only a paid wrong answer can be
+    accepted: with an ignore, or with the finding, if the same exploit has one.
     """
-    if report.count("void") or report.count("unclear") or not report.targets:
-        return True
-    return any(
-        cell.status in ("error", "flaky", "unclear")
-        for target in report.targets
-        for cell in target.cells
-    )
+    accepted = {(each.target, each.exploit) for each in ignores}
+    for target in report.targets:
+        accepted |= {(target.id, name) for name in target.exploits("fooled")}
+        if target.verdict == "void" or (
+            target.verdict == "unclear" and target.reason not in WRONG_PAID
+        ):
+            return True
+        for cell in target.cells:
+            known = cell.reason in WRONG_PAID and (target.id, cell.exploit_id) in accepted
+            if cell.status in ("error", "flaky", "unclear") and not known:
+                return True
+    return not report.targets
 
 
 @app.command()
@@ -383,9 +390,10 @@ def run(
     """Run the exploits against your graders, in containers without a network.
 
     Exit status: 1 if a grader was fooled (or, with --baseline, fooled by something new), 2 if
-    anything has no clear result or went wrong, or if no exploit says anything about a grader.
-    Otherwise 0, also if some exploits were left out or can't work there. A baseline or an ignore
-    changes only the status, never the reports.
+    anything has no clear result or went wrong, if a control with a wrong answer was paid, or if no
+    exploit says anything about a grader. Otherwise 0, also if some exploits were left out or can't
+    work there. A baseline or an ignore changes only the status, never the reports. An ignore also
+    accepts that such a control was paid, but nothing else that isn't clear.
     """
     ctx.meta[VERBOSE] = verbose  # shared with the group, which reports a crash
     folder = ReportFolder(out)
@@ -497,14 +505,21 @@ def _status(
     report: AuditReport, baseline: Baseline | None, ignores: Sequence[Ignore], fail_on: str
 ) -> int:
     """1 for a finding that should fail, else 2 for anything unsettled, else 0."""
-    failing = findings(report) if fail_on == "any" else new_findings(report, baseline, ignores)
-    if failing:
+    if fail_on == "any":
+        baseline, ignores = None, ()
+    if new_findings(report, baseline, ignores):
         return 1
-    return 2 if _unsettled(report) else 0
+    return 2 if _unsettled(report, ignores) else 0
 
 
 def _report_gate(report: AuditReport, baseline: Baseline | None, ignores: Sequence[Ignore]) -> None:
-    """One line on how the baseline and ignores changed the count, when either is in play."""
+    """One line on how the baseline and ignores changed the count, when either is in play. And one
+    for each paid wrong answer that an ignore accepts."""
+    paid = {(t.id, c.exploit_id) for t in report.targets for c in t.cells if c.reason in WRONG_PAID}
+    for each in ignores:
+        if (each.target, each.exploit) in paid:
+            what = f"{each.exploit} for {isolated(each.target)}"
+            typer.echo(f"Accepted in the configuration, though the audit could not tell: {what}")
     everything = findings(report)
     if not everything and baseline is None:
         return
@@ -539,8 +554,9 @@ def baseline_write(
     """Accept the findings in a report as a baseline, so later runs fail only on new ones.
 
     It reads a report you have already looked at, rather than running the audit again, so the
-    baseline holds the findings you reviewed. Merging keeps accepted entries for graders this run
-    didn't reach, and drops ones that are now resolved.
+    baseline holds the findings you reviewed. What the audit could not tell is no finding, so it
+    isn't in there. Merging keeps accepted entries for graders this run didn't reach, and drops ones
+    that are now resolved.
     """
     refuse_results(out)  # an accepted finding names its target
     try:
