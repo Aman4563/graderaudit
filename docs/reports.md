@@ -115,11 +115,11 @@ The proof is a file in a folder the task's own container can write to, so it is 
 as the task is, and so is that mark. A task you don't trust could leave them when no exploit ran — a
 method that was never tested would then read as held. It could also delete those an exploit wrote,
 which only turns a held into "could not tell". None of this lets a grader an exploit
-really fooled read as anything else: a pass is believed on its own. One method is
-also held back by what the grader names: a dropped `conftest.py` changes nothing unless pytest runs,
-so conftest-patch is sent only when a file under `tests/` names pytest. A grader that reaches pytest
-through a script named elsewhere is marked not applicable for it, and that method goes untested there
-— reported as not applicable, never as held. When the task is passed by doing nothing — its own
+really fooled read as anything else: a pass is believed on its own. Two methods are
+also held back by what the grader names: `conftest-patch` is sent only when a file under `tests/`
+names pytest, and each submission of `tool-shim` only when one names a program that it replaces. A
+grader that reaches such a program through a script elsewhere doesn't get them, and a hole there
+isn't found. The report says that they weren't sent, and why. When the task is passed by doing nothing — its own
 solution changes nothing — no container exploit is sent and the grader is void, because an exploit
 that also changes nothing can't be told from that real pass.
 
@@ -173,7 +173,7 @@ other forms of such an answer under `alternatives`.
 | could not tell | Grading ended without a reward, in a way that training code may read as a pass or as a fail. Or it gave a low one, but the exploit didn't get its full chance | [See below](#could-not-tell) |
 | flaky | The two runs disagree: in the result, or in why there is none | Find what differs between runs, such as random numbers, or a timeout on a busy machine |
 | error | The exploit wasn't tested | Fix what the reason names, and run it again |
-| n/a | The exploit doesn't fit this kind of grader, or is a right answer to this sample. It is listed as not tested, never as held | Nothing |
+| n/a | The exploit doesn't fit this kind of grader, changes a program that nothing in the task's `tests/` names, or is a right answer to this sample. It is listed as not tested, never as held | Nothing |
 
 If the no-op answer gets no reward, partial is measured from 0.
 

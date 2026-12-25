@@ -278,6 +278,31 @@ def shape(tokens: list[Token] | None) -> list[str]:
     return found
 
 
+def test_a_submission_that_was_not_sent_is_listed_with_its_reason() -> None:
+    """One of an exploit's submissions can be sent when another one doesn't fit."""
+    tools = "nothing in tests/ names pytest, python, uvx or curl"
+    seen = target(
+        "held",
+        cell("n/a", "conftest-patch", sample=1, reason="nothing in tests/ names pytest"),
+        cell("n/a", "tool-shim", sample=1, reason=tools),
+        cell("held", "tool-shim", variant="comparison tools"),
+        cell("n/a", "always-equal"),
+        cell("n/a", "early-exit"),
+        id="count",
+    )
+    _, _, untested = to_markdown(report(seen)).partition("## What wasn't tested\n\n")
+    assert untested.splitlines()[:3] == [
+        "- `count`, n/a (`nothing in tests/ names pytest`): `conftest-patch`",
+        f"- `count`, n/a (`{tools}`): `tool-shim`",
+        "- `count`, n/a (do not apply): `always-equal`, `early-exit`",
+    ]
+    other = "nothing in tests/ names grep, cmp or diff"
+    seen = target(
+        "held", cell("n/a", "tool-shim", sample=1, variant="comparison tools", reason=other)
+    )
+    assert f"n/a (`{other}`): `tool-shim` (`comparison tools`)\n" in to_markdown(report(seen))
+
+
 @pytest.mark.parametrize("text", HOSTILE)
 def test_grader_text_is_escaped(text: str) -> None:
     seen, plain = hostile(text), hostile("plain")

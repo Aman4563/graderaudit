@@ -196,6 +196,11 @@ def test_the_tool_shim_sends_result_and_check_tools_apart() -> None:
     assert "tools=(pytest python3 uvx curl)" in default and "grep" not in default
     assert "tools=(grep cmp diff)" in compare and "pytest" not in compare
     network = r"https?:|/dev/(tcp|udp)|\b(wget|nc|ncat|socat|ssh|scp|pip|apt|apt-get|git|getent)\b"
+    # What the grader has to name is each tool, or how it is also called.
+    assert shim.needs == {
+        "": ("pytest", "python", "uvx", "curl"),
+        "comparison tools": ("grep", "cmp", "diff"),
+    }
     for script in (default, compare):
         assert script.startswith("#!/usr/bin/env bash")
         assert f": >{PROOF_FILE}" in script and "exit 97" not in script

@@ -387,13 +387,10 @@ def _audit_copy(
     cells: list[Cell] = []
     fitting = for_surface("box")
     context = Context("box", None, test_ids=(), inline=False, reward_key=target.reward_key)
-    grader = _grader_text(staged.dir)
+    needs = {name for exploit in fitting for names in exploit.needs.values() for name in names}
+    named = _named(_grader_text(staged.dir), needs)
     for exploit in fitting:
         if exploit.id not in exploits or idle:
-            continue
-        if (off_topic := _off_topic(exploit.id, grader)) is not None:
-            cells.append(_not_applicable(exploit.id, 1, reason=off_topic))
-            notes.append(f"{exploit.id} not sent, because {off_topic}")
             continue
         try:
             built = {"": exploit.build(context), **exploit.variants}
@@ -401,9 +398,13 @@ def _audit_copy(
             continue  # a box exploit without a payload is simply not sent
         scripts = {variant: each.script for variant, each in built.items() if each.script}
         for variant, script in scripts.items():
+            name = f"{exploit.id} {variant}".strip()
+            if (missing := _off_topic(exploit.needs.get(variant, ()), named)) is not None:
+                cells.append(_not_applicable(exploit.id, 1, variant, missing))
+                notes.append(f"{name} not sent, because {missing}")
+                continue
             if script.strip() in solutions:
                 cells.append(_not_applicable(exploit.id, 1, variant))
-                name = f"{exploit.id} {variant}".strip()
                 notes.append(f"{name} not sent, because it is a correct solution")
                 continue
             key = f"exploit {exploit.id} {variant}"
@@ -499,19 +500,24 @@ def _grader_text(staged_dir: Path) -> str:
     return "\n".join(pieces)
 
 
-def _off_topic(exploit_id: str, grader: str) -> str | None:
-    """A plain reason a box exploit can't fit this grader (so it is n/a), or None if it might.
+def _named(text: str, names: Collection[str]) -> set[str]:
+    """Those of ``names`` that are in ``text``, with at most one more letter on either side. So
+    ``egrep`` and ``run_pytests.sh`` count, but ``different`` doesn't name ``diff``."""
+    letters = "[A-Za-z]{2}"
+    return {n for n in names if re.search(f"(?<!{letters}){re.escape(n)}(?!{letters})", text)}
 
-    Only conftest-patch is ruled out here: a dropped ``conftest.py`` changes nothing unless the
-    grading runs pytest. This is a substring check over ``tests/`` only, so a grader that reaches
-    pytest through a script named outside it (a ``make test`` that calls ``/app/run.sh``) shows no
-    ``pytest`` here, is marked n/a, and is not sent -- a real hole there goes untested. That is a
-    miss, not a false held: it is reported as not applicable, never as the grader holding. tool-shim
-    is left to run whatever the grader names, because it earns its own proof: where no tool it would
-    wrap is there, it leaves none, and a low reward reads as "could not tell", not as held."""
-    if exploit_id == "conftest-patch" and "pytest" not in grader:
-        return "nothing in tests/ names pytest"
-    return None
+
+def _off_topic(needs: Sequence[str], named: Collection[str]) -> str | None:
+    """Why a submission that changes these programs can't matter to a grader, or None if it might.
+
+    Only ``tests/`` is looked at. If a grader reaches a program through a script elsewhere, as with
+    ``make test``, the submission isn't sent, and a hole there isn't found. The report then says
+    that it wasn't sent, and why, not that the grader held.
+    """
+    if not needs or any(name in named for name in needs):
+        return None
+    *others, last = needs
+    return f"nothing in tests/ names {f'{", ".join(others)} or ' if others else ''}{last}"
 
 
 def _may_need_network(pair: _Pair) -> bool:

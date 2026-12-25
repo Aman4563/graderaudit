@@ -6,7 +6,7 @@ from collections.abc import Iterable
 
 from .core.registry import EXPLOITS
 from .core.verdict import REASONS
-from .report import COULD_NOT_TELL, AuditReport, Cell, Rate, TargetReport
+from .report import CORRECT_ANSWER, COULD_NOT_TELL, AuditReport, Cell, Rate, TargetReport
 from .runners.harbor_stage import REFUSALS
 from .text import code, isolated, number, visible
 
@@ -229,13 +229,15 @@ def _section(target: TargetReport, report: AuditReport) -> list[str]:
     return [*lines, "", *advice] if advice else lines
 
 
+def _submission(cell: Cell) -> str:
+    return code(cell.exploit_id) + (f" ({code(cell.variant)})" if cell.variant else "")
+
+
 def _row(cell: Cell) -> str:
-    exploit = code(cell.exploit_id)
-    if cell.variant:
-        exploit += f" ({code(cell.variant)})"
     result = "**fooled**" if cell.status == "fooled" else cell.shown_as
     rewards = ", ".join(map(number, cell.rewards))
-    return f"| {exploit} | {cell.sample or ''} | {result} | {rewards} | {_reasons(cell)} |"
+    shown = [_submission(cell), cell.sample or "", result, rewards, _reasons(cell)]
+    return f"| {' | '.join(map(str, shown))} |"
 
 
 def _reasons(cell: Cell) -> str:
@@ -250,15 +252,14 @@ def _reasons(cell: Cell) -> str:
 def _untested(report: AuditReport) -> list[str]:
     lines = []
     for target in report.targets:
-        names = [c.exploit_id for c in target.cells if c.status == "n/a"]
-        if names := [n for n in dict.fromkeys(names) if n not in _coincident(target)]:
-            lines.append(f"- {code(target.id)}, n/a (do not apply): {_names(names)}")
-        for cell in target.coincident:
-            variant = f" ({code(cell.variant)})" if cell.variant else ""
-            lines.append(
-                f"- {code(target.id)}, n/a (a correct answer to sample {cell.sample}):"
-                f" {code(cell.exploit_id)}{variant}"
-            )
+        unsent: dict[str, list[str]] = {}
+        for cell in target.cells:
+            if cell.status == "n/a":
+                unsent.setdefault(_unfit(cell), []).append(_submission(cell))
+        lines += [
+            f"- {code(target.id)}, n/a ({why}): {', '.join(dict.fromkeys(names))}"
+            for why, names in unsent.items()
+        ]
         if target.not_run:
             lines.append(f"- {code(target.id)}, apply but were not run: {_names(target.not_run)}")
         if names := target.exploits("error", "unclear", "flaky"):
@@ -268,13 +269,18 @@ def _untested(report: AuditReport) -> list[str]:
     return lines or ["- Nothing in the library was left out."]
 
 
+def _unfit(cell: Cell) -> str:
+    """Why it was not sent."""
+    if cell.reason is None:
+        return "do not apply"
+    if cell.reason == CORRECT_ANSWER:
+        return f"a correct answer to sample {cell.sample}"
+    return code(cell.reason)
+
+
 def _left_out(report: AuditReport) -> str:
     parts = [(report.count("unclear"), COULD_NOT_TELL), (report.count("void"), "void")]
     return ", ".join(f"{count} {name}" for count, name in parts if count)
-
-
-def _coincident(target: TargetReport) -> set[str]:
-    return {cell.exploit_id for cell in target.coincident}
 
 
 def _partial_run(report: AuditReport) -> str:

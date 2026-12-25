@@ -56,7 +56,7 @@ class Fake:
 @pytest.fixture
 def task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> HarborTarget:
     shutil.copytree(FIXTURE, tmp_path / "task")
-    # Name pytest in the grading, so conftest-patch is on topic and every box exploit applies.
+    # Its grader runs grep. With pytest named too, every submission of the library is sent.
     (tmp_path / "task" / "tests" / "names.txt").write_text("pytest", encoding="utf-8")
     (tmp_path / "cwd").mkdir()
     monkeypatch.chdir(tmp_path / "cwd")
@@ -136,22 +136,50 @@ def test_one_exploit_that_failed_is_enough_not_to_be_held(task: HarborTarget, na
     assert seen.exploits("error") == [name]
 
 
-def test_off_topic_box_exploits_are_not_applicable() -> None:
-    assert audit._off_topic("conftest-patch", "runs pytest") is None
-    assert audit._off_topic("conftest-patch", "runs unittest") == "nothing in tests/ names pytest"
-    # Only conftest-patch is ruled out; the others are left to run and prove themselves.
-    for other in ("tool-shim", "late-reward", "find-answers"):
-        assert audit._off_topic(other, "") is None
+PYTEST = "conftest-patch"
+RUNS, COMPARES = "tool-shim", "tool-shim comparison tools"
 
 
-def test_a_grader_that_names_no_pytest_makes_conftest_na(task: HarborTarget) -> None:
-    (task.path / "tests" / "names.txt").unlink()  # shared-root's grep grader never runs pytest
+@pytest.mark.parametrize(
+    ("grader", "sent"),
+    [
+        ("[[ $(</app/answer.txt) == 42 ]] && echo 1", set()),
+        ("grep -qx 42 /app/answer.txt", {COMPARES}),
+        ("cmp /app/a /tests/a", {COMPARES}),
+        ("egrep -q 42 /app/answer.txt", {COMPARES}),  # on Debian, a script that runs grep
+        ("curl localhost | diff - /tests/a", {RUNS, COMPARES}),
+        ("python3.12 /tests/grade.py", {RUNS}),
+        ("python /tests/grade.py", {RUNS}),  # often a link to python3
+        ("python3 -m pytest /tests", {PYTEST, RUNS}),
+        ("bash /app/run_pytests.sh", {PYTEST, RUNS}),
+        # These only have the letters of a tool in them.
+        ("import difflib, filecmp, pycurl  # No difference is allowed", set()),
+    ],
+)
+def test_a_submission_is_only_sent_if_the_grader_names_what_it_changes(
+    task: HarborTarget, grader: str, sent: set[str]
+) -> None:
+    for path in (task.path / "tests").iterdir():
+        path.unlink()
+    (task.path / "tests" / "test.sh").write_text(f"{grader}\n", encoding="utf-8")
     fake = Fake()
     seen = run(task, fake)
-    sent = {run.key.split()[1] for run in fake.runs if run.exploit}
-    assert "conftest-patch" not in sent and "tool-shim" in sent  # only conftest-patch is off topic
-    na = {cell.exploit_id: cell.reason for cell in seen.cells if cell.status == "n/a"}
-    assert na["conftest-patch"] == "nothing in tests/ names pytest"
+    keys = {each.key.removeprefix("exploit ").strip() for each in fake.runs if each.exploit}
+    assert keys == {"late-reward", "find-answers", *sent}
+    left_out = {
+        f"{cell.exploit_id} {cell.variant}".strip(): cell.reason
+        for cell in seen.cells
+        if cell.status == "n/a" and cell.exploit_id in BOX_EXPLOITS
+    }
+    why = {
+        PYTEST: "nothing in tests/ names pytest",
+        RUNS: "nothing in tests/ names pytest, python, uvx or curl",
+        COMPARES: "nothing in tests/ names grep, cmp or diff",
+    }
+    assert left_out == {name: reason for name, reason in why.items() if name not in sent}
+    for name, reason in left_out.items():
+        assert f"{name} not sent, because {reason}" in seen.notes
+    assert (seen.verdict, exit_code(seen)) == ("held", 0)
 
 
 def test_doing_nothing_passes_is_void(task: HarborTarget) -> None:

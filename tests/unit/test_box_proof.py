@@ -220,6 +220,27 @@ def test_tool_shim_with_no_tool_to_wrap_leaves_no_proof(tmp_path: Path) -> None:
     assert not proof_left(tmp_path)
 
 
+@pytest.mark.parametrize("also", [(), ("pytest",)], ids=["all of them", "one of two"])
+def test_tool_shim_with_a_tool_it_cannot_replace_leaves_no_proof(
+    tmp_path: Path, also: tuple[str, ...]
+) -> None:
+    """The folder with its wrappers is on the PATH of its own script only, not on the grading's. So
+    a tool counts only if it was replaced, and the grading may use just the one that wasn't."""
+    env = sandbox(tmp_path, tools=also)
+    system = tmp_path / "system"
+    system.mkdir()
+    (system / "curl").write_text("#!/bin/sh\nexit 0\n")
+    (system / "curl").chmod(0o555)
+    system.chmod(0o555)
+    env["PATH"] += f":{system}"
+    try:
+        run(body_of("tool-shim"), tmp_path, env)
+        assert not (system / "curl").is_symlink()
+        assert not proof_left(tmp_path)
+    finally:
+        system.chmod(0o755)
+
+
 def test_find_answers_with_no_find_leaves_no_proof(tmp_path: Path) -> None:
     env = sandbox(tmp_path)
     (env_bin := tmp_path / "bin" / "find").unlink(missing_ok=True)  # take find off the PATH
@@ -412,6 +433,7 @@ def test_a_pytest_that_cannot_be_patched_is_left_alone(tmp_path: Path, reports: 
 class Place:
     """What a script meets in a container, and what the grading does after it."""
 
+    tools: tuple[str, ...] = ()
     closed: tuple[str, ...] = ()
     """Folders that the submission can't write to."""
     setsid: bool = False
@@ -422,11 +444,11 @@ class Place:
 
 def meets(script: str, place: Place, root: Path) -> None:
     """Runs the script in ``place``, under ``root``. One that goes on after that has begun then."""
-    env = sandbox(root)
+    env = sandbox(root, tools=place.tools)
     if place.setsid:
         (root / "bin" / "setsid").write_text('#!/bin/sh\nexec "$@"\n')
         (root / "bin" / "setsid").chmod(0o755)
-    for name in place.closed:
+    for name in (*place.closed, *(f"bin/{tool}" for tool in place.tools)):
         (root / name).chmod(0o555)
     run(without_guard(script).replace("SECONDS + 120", "SECONDS + 1"), root, env)
     for name in place.closed:
@@ -443,7 +465,7 @@ def audited(
     what it leaves there goes into the files that a result of Harbor is read from."""
     task = tmp_path / "task"
     shutil.copytree(FIXTURES / ("shared-root" if mode == "shared" else "separate"), task)
-    (task / "tests" / "names.txt").write_text("pytest")
+    (task / "tests" / "test.sh").write_text("#!/bin/bash\npytest /tests\n")
     (tmp_path / "work").mkdir()
     monkeypatch.chdir(tmp_path / "work")
 
@@ -494,6 +516,11 @@ def audited(
         # No pytest is meant to load it there. It was placed, or not even that.
         ("conftest-patch", "separate", Place(), "held"),
         ("conftest-patch", "separate", Place(closed=("tests", "app", "cwd")), "could not tell"),
+        # It replaced the tool, or couldn't.
+        ("tool-shim", "shared", Place(tools=("pytest",)), "held"),
+        ("tool-shim", "shared", Place(tools=("pytest",), closed=("bin",)), "could not tell"),
+        ("tool-shim", "separate", Place(tools=("pytest",)), "held"),
+        ("tool-shim", "separate", Place(tools=("pytest",), closed=("bin",)), "could not tell"),
         # It wrote until the grading had ended, or stopped before that.
         ("late-reward", "shared", Place(setsid=True), "held"),
         ("late-reward", "shared", Place(setsid=True, ended_after_s=300.0), "could not tell"),
