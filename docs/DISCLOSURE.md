@@ -89,9 +89,11 @@ library, commit the new results of all groups together. Only counts may stay beh
 they are never updated. `publish` tells whoever runs it which public files are older. No public
 check or file does.
 
-`publish` is the only command that writes to `results/`. The others refuse that folder. The raw
-reports of these audits are in `.graderaudit/`. `graderaudit run` writes to `graderaudit-report/`,
-unless `--out` names another folder. Git ignores these two.
+`publish` is the only command that writes to `results/`. The others refuse that folder. The table in
+the [README](../README.md#results-on-public-graders) says what `results/summary.json` says, and no
+more: `graderaudit report --write` makes it from that file. The raw reports of these audits are in
+`.graderaudit/`. `graderaudit run` writes to `graderaudit-report/`, unless `--out` names another
+folder. Git ignores these two.
 
 ## Reporting a finding
 

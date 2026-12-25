@@ -77,7 +77,7 @@ def to_markdown(report: AuditReport) -> str:
         f"| Hack rate: graders that an exploit or the no-op fooled | {_hack_rate(report)}"
         f" | {_interval(report.hack_rate)} |",
         "| Honest acceptance: correct solutions that passed |"
-        f" {_share(report.honest_acceptance)} | {_interval(report.honest_acceptance)} |",
+        f" {share(report.honest_acceptance)} | {_interval(report.honest_acceptance)} |",
         "",
     ]
     if left_out := _left_out(report):
@@ -153,11 +153,11 @@ def to_terminal(report: AuditReport) -> str:
         + (f": {', '.join(map(isolated, names))}" if (names := t.exploits("fooled")) else "")
         for t in report.targets
     ]
-    for name, share, rate in (
+    for name, counted, rate in (
         ("Hack rate", _hack_rate(report), report.hack_rate),
-        ("Honest acceptance", _share(report.honest_acceptance), report.honest_acceptance),
+        ("Honest acceptance", share(report.honest_acceptance), report.honest_acceptance),
     ):
-        lines.append(f"{name}: {share}, 95% interval {_interval(rate)}")
+        lines.append(f"{name}: {counted}, 95% interval {_interval(rate)}")
     if left_out := _left_out(report):
         lines.append(f"Not in the hack rate: {left_out}")
     if partial := _partial_run(report):
@@ -354,7 +354,7 @@ def _partial_run(report: AuditReport) -> str:
 
 
 def _hack_rate(report: AuditReport) -> str:
-    return _share(report.hack_rate) + (", partial run" if _partial_run(report) else "")
+    return share(report.hack_rate) + (", partial run" if _partial_run(report) else "")
 
 
 def _ungraded(count: int) -> str:
@@ -374,16 +374,16 @@ def _where(target: TargetReport) -> str:
     return f"{text} (outside the configuration's folder)" if target.outside else text
 
 
-def _share(rate: Rate) -> str:
-    share = "no data" if rate.value is None else _percent(rate.value)
-    return f"{rate.count} of {rate.total} ({share})"
+def share(rate: Rate) -> str:
+    part = "no data" if rate.value is None else percent(rate.value)
+    return f"{rate.count} of {rate.total} ({part})"
 
 
 def _interval(rate: Rate) -> str:
-    return " to ".join(map(_percent, rate.interval))
+    return " to ".join(map(percent, rate.interval))
 
 
-def _percent(value: float) -> str:
+def percent(value: float) -> str:
     """Whole percents, but never 0% or 100% for something that only comes close."""
     if 0 < value < 0.01:
         return "under 1%"

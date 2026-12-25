@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { crc32 } from "node:zlib";
 
@@ -20,11 +21,23 @@ const SOLVER_FILES = [
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 
 async function download(url, expected) {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
-  const data = Buffer.from(await response.arrayBuffer());
+  const data = await fetched(url);
   if (sha256(data) !== expected) throw new Error(`${url}: sha256 does not match the lock file`);
   return data;
+}
+
+// GitHub is busy at times and answers with a 503. So there are four tries, of two minutes at most.
+async function fetched(url) {
+  for (const pause_s of [2, 5, 10, null]) {
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(120_000) });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return Buffer.from(await response.arrayBuffer());
+    } catch (error) {
+      if (pause_s === null) throw new Error(`${url}: ${error.message}`, { cause: error });
+      await sleep(pause_s * 1000);
+    }
+  }
 }
 
 async function vendorRuntime(lock) {
