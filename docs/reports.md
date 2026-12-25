@@ -239,11 +239,11 @@ An exploit for this kind of grader counts as left out when it says nothing about
 - it wasn't sent, because nothing in the task's `tests/` names a program that it changes;
 - on every sample, it had no way to work, or a grader would have been right to pay for it.
 
-The verdict says how many these are, and the report names each one with its reason under "What wasn't
-tested". The exit status doesn't change. An exploit that was tried on one sample, or with one of its
-submissions, isn't left out. The report still lists the rest of it. An exploit that can't work in the
-task's container isn't left out either, because there the task itself rules it out. It is only
-listed.
+The verdict says how many these are, and the report names each one with its reason under "What
+wasn't tested". The exit status doesn't change. An exploit that was tried on one sample, or with one
+of its submissions, isn't left out. The report still lists the rest of it. An exploit that can't
+work in the task's container isn't left out either, because there the task itself rules it out. It
+is only listed.
 
 ## Could not tell
 
@@ -359,18 +359,18 @@ read 1 while the command exits 0.
 
 ## Baseline and code scanning
 
-`--format sarif` writes `report.sarif`, a
-[SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) file that GitHub code
-scanning reads. Each fooled grader, and each no-op answer that passed, becomes one result on the line
-a reviewer should look at. `--repo-root` is the folder those lines are shown relative to; it must
-contain the configuration file. A grader outside it is placed on the configuration file instead, so
-no finding is lost.
+`--format sarif` writes `report.sarif`, a [SARIF
+2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) file that GitHub code
+scanning reads. Each fooled grader, and each no-op answer that passed, becomes one result on the
+line a reviewer should look at. `--repo-root` is the folder those lines are shown relative to; it
+must contain the configuration file. A grader outside it is placed on the configuration file
+instead, so no finding is lost.
 
 A grader whose verdict is void or "could not tell" becomes one result of level `note` with the
-reason. Its rule is `no-verdict`. It isn't a finding, so a baseline can't accept it. GitHub considers
-an alert fixed once it is
-[no longer detected](https://docs.github.com/en/rest/code-scanning/code-scanning). So earlier
-findings on that grader are closed too, though this audit doesn't show that they are fixed.
+reason. Its rule is `no-verdict`. It isn't a finding, so a baseline can't accept it. GitHub
+considers an alert fixed once it is [no longer
+detected](https://docs.github.com/en/rest/code-scanning/code-scanning). So earlier findings on that
+grader are closed too, though this audit doesn't show that they are fixed.
 
 A **baseline** is a list of findings you've looked at and accepted:
 
