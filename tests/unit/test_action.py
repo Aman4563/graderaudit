@@ -43,6 +43,8 @@ if "venv" in args:
 elif "pip" in args:
     sys.exit(int(os.environ["STUB_PIP"]))
 elif "run" in args:
+    print("::error::a name", flush=True)
+    print("::error::on the error output", file=sys.stderr, flush=True)
     if os.environ["STUB_REPORT"] == "yes":
         out = Path(args[args.index("--out") + 1])
         out.mkdir(exist_ok=True)
@@ -58,6 +60,8 @@ class Played:
     code: int = 0
     """The exit code of the last step that failed."""
     summary: str = ""
+    log: list[str] = field(default_factory=list)
+    """What the scripts printed on the standard output."""
     uploads: list[str] = field(default_factory=list)
     installs: list[list[str]] = field(default_factory=list)
     """The arguments of each ``pip install``, from ``install`` on."""
@@ -173,6 +177,7 @@ def play(
             outputs = dict(line.split("=", 1) for line in lines)
             context["steps"][step["id"]] = {"outputs": outputs}
         played.summary += summary.read_text()
+        played.log += done.stdout.splitlines()
         if done.returncode:
             played.failed, played.code = True, done.returncode
     calls = [json.loads(line) for line in log.read_text().splitlines()]
@@ -284,6 +289,31 @@ def test_a_report_is_uploaded_also_after_a_step_failed() -> None:
 def test_the_upload_is_pinned_to_a_commit() -> None:
     [step] = [s for s in STEPS if "uses" in s]
     assert re.fullmatch(r"github/codeql-action/upload-sarif@[0-9a-f]{40}", step["uses"])
+
+
+# --- What reaches the job log
+
+
+@pytest.mark.parametrize("code", [0, 1, 2])
+def test_nothing_that_the_audit_prints_is_a_command(tmp_path: Path, code: int) -> None:
+    """A name from the checkout can start a printed line, and GitHub reads ``::`` there."""
+    log = play(tmp_path, audit_exit=code).log
+    [start] = [n for n, line in enumerate(log) if line.startswith("::stop-commands::")]
+    token = log[start].removeprefix("::stop-commands::")
+    assert re.fullmatch(r"[0-9a-f]{32}", token)
+    end = log.index(f"::{token}::")
+    # On one stream, or GitHub could read the lines of the two in another order.
+    for line in ("::error::a name", "::error::on the error output"):
+        assert start < log.index(line) < end
+
+
+def test_each_run_has_a_token_of_its_own(tmp_path: Path) -> None:
+    tokens = set()
+    for name in ("one", "two"):
+        (tmp_path / name).mkdir()
+        log = play(tmp_path / name).log
+        tokens |= {line for line in log if line.startswith("::stop-commands::")}
+    assert len(tokens) == 2
 
 
 # --- What is installed

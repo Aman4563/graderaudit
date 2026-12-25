@@ -90,10 +90,15 @@ runs:
           args+=( --changed-since "$GA_BASE_SHA" )
         fi
 
+        # A name in the checkout can start a printed line, and GitHub would read "::" there as a
+        # command. It reads none until it sees the token, which is new in each run.
+        token="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+        echo "::stop-commands::${token}"
         set +e
-        "$tool/bin/python" -I "$tool/bin/graderaudit" "${args[@]}"
+        "$tool/bin/python" -I "$tool/bin/graderaudit" "${args[@]}" 2>&1
         code=$?
         set -e
+        echo "::${token}::"
         echo "exit-code=${code}" >> "$GITHUB_OUTPUT"
 
     - name: "Report to the job summary"
