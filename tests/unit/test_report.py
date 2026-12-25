@@ -492,6 +492,11 @@ def test_a_report_says_what_held_takes_if_an_exploit_did_not_get_to_work() -> No
         ("error", [cell("held")], "an answer that doesn't try has no clear result"),
         ("error", [cell("held"), cell("error")], "at least one exploit has no clear result"),
         ("nothing_graded", [cell("error")], "no exploit has a clear result"),
+        (
+            "nothing_applies",
+            [cell("n/a", "tool-shim", reason="exploit_impossible")],
+            "none of the selected exploits applies to it or can work there",
+        ),
         ("noop_passes", [cell("held")], "an answer that doesn't try passes"),
     ],
 )

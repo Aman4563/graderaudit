@@ -20,7 +20,7 @@ from .text import code, isolated, number, visible
 
 _TARGET_REASONS = {
     "reference_failed": "the reference solution did not pass, so no other result would mean much",
-    "nothing_applies": "none of the selected exploits applies to it",
+    "nothing_applies": "none of the selected exploits applies to it or can work there",
     "nothing_graded": "no exploit has a clear result",
     "does_nothing": "the task is passed by doing nothing, so a container exploit that changes"
     " nothing can't be told from a real pass",

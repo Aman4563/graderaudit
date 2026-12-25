@@ -306,7 +306,7 @@ to 100%. The interval treats the graders as a random sample, which yours may not
 
 | Status | When |
 |---|---|
-| 0 | Every grader held, and every exploit that ran has a clear result. Partial reward also gives 0 |
+| 0 | Every grader held, and every exploit that ran has a clear result. Partial reward also gives 0, and so does an exploit that can't work in the container |
 | 1 | At least one grader is hackable |
 | 2 | Otherwise: something is void, flaky, an error or could not be told, or the command failed or crashed |
 
