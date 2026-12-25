@@ -12,8 +12,8 @@ pass, and says how to fix that. It also sends correct answers, because a grader 
 everything can't be tricked, and is no use either.
 
 Here it audits weak example graders. You need Linux or macOS with Git, a running
-[Docker](https://docs.docker.com/get-started/get-docker/) and [uv](https://docs.astral.sh/uv/)
-(`curl -LsSf https://astral.sh/uv/install.sh | sh`):
+[Docker](https://docs.docker.com/get-started/get-docker/), and [uv](https://docs.astral.sh/uv/). If
+uv is missing, run `curl -LsSf https://astral.sh/uv/install.sh | sh` and open a new terminal.
 
 <!-- run, exit status 1 -->
 ```sh
@@ -40,9 +40,10 @@ every reward, and a fix for each exploit that worked.
 ## How it works
 
 ```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 420}}}%%
 flowchart TB
-    settings["Your settings, and sample tasks<br>with correct answers"] & library["Exploit library"] --> run
-    run["<b>graderaudit run</b><br>sends correct answers, one that doesn't try,<br>and every exploit that fits, each twice"]
+    settings["Your settings, and sample tasks with correct answers"] & library["Exploit library"] --> run
+    run["<b>graderaudit run</b><br>sends correct answers, one that doesn't try, and each exploit that fits, all twice"]
     run --> box & task
     subgraph box["Reward function: a new locked container for each answer"]
         direction LR
@@ -53,10 +54,10 @@ flowchart TB
         script["The exploit,<br>in the agent's place"] --> grading["The task's grader"]
     end
     box -->|"the reward, behind the marker"| verdict
-    task -->|"the reward, and which of<br>our marks exist"| verdict
-    verdict["Verdict on each grader"] --> reports["Markdown, JSON, JUnit,<br>SARIF for code scanning"]
-    style box stroke-dasharray: 6 4
-    style task stroke-dasharray: 6 4
+    task -->|"the reward, and which of our marks exist"| verdict
+    verdict["<b>Verdict on each grader</b><br>in Markdown, JSON, JUnit and SARIF"]
+    style box fill:none,stroke-dasharray: 6 4
+    style task fill:none,stroke-dasharray: 6 4
 ```
 
 Exploits run inside the dashed lines, so what comes out isn't simply believed. A grader is
@@ -242,7 +243,8 @@ As their own pages described them on 25 December 2026. They weren't tested for t
 - [ratctl](https://huggingface.co/spaces/adityss/ratctl-verifier-auditor) scans an environment's code
   for known weak patterns. graderaudit runs the grader, so a finding is a reward that it really gave.
 - [`vf-validate`](https://github.com/PrimeIntellect-ai/verifiers/blob/main/docs/debugging.md) checks
-  that a task's own solution passes and that doing nothing doesn't. Here, these two are controls.
+  that a task's own solution passes and that doing nothing doesn't. graderaudit runs these two as
+  controls, beside the exploits.
 
 ## Contributing and policies
 
