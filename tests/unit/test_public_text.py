@@ -7,7 +7,12 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-SUFFIXES = {".md", ".py", ".ts", ".html", ".yml"}
+SUFFIXES = {".md", ".py", ".ts", ".html", ".yml", ".toml", ".json"}
+OTHERS_WROTE = {  # a package manager's lists, and a published schema
+    "tests/fixtures/sarif-schema-2.1.0.json",
+    "web/package-lock.json",
+    "web/pyodide.lock.json",
+}
 BANNED_CLAIM = re.compile(r"unhackable", re.IGNORECASE)
 INTERNAL_REFERENCE = re.compile(r"\b(milestone|ruling)\b|\btask \d+\b", re.IGNORECASE)
 BRAND = re.compile(
@@ -29,7 +34,10 @@ def public_files() -> list[Path]:
     return [
         path
         for path in paths
-        if path.suffix in SUFFIXES and path != Path(__file__).resolve() and path.is_file()
+        if path.suffix in SUFFIXES
+        and path != Path(__file__).resolve()
+        and path.relative_to(ROOT).as_posix() not in OTHERS_WROTE
+        and path.is_file()
     ]
 
 
@@ -51,6 +59,16 @@ def headline(readme: str) -> str:
 
 def test_files_are_found() -> None:
     assert ROOT / "README.md" in public_files()
+
+
+@pytest.mark.parametrize("name", ["pyproject.toml", "results/summary.json"])
+def test_settings_and_data_are_read_too(name: str) -> None:
+    assert ROOT / name in public_files()
+
+
+def test_files_that_others_wrote_are_not_read() -> None:
+    assert not OTHERS_WROTE & {path.relative_to(ROOT).as_posix() for path in public_files()}
+    assert all((ROOT / name).is_file() for name in OTHERS_WROTE)  # none of them has moved
 
 
 def test_no_banned_claims() -> None:

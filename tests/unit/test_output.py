@@ -29,8 +29,8 @@ def test_an_empty_folder_and_our_own_are_used(tmp_path: Path) -> None:
     (tmp_path / "notes.txt").write_text("mine")
     again = ReportFolder(tmp_path)
     again.clear()
-    again.claim()
-    assert names(tmp_path) == {MARKER, ".gitignore", "notes.txt"}  # an old report can't pass for the new one
+    again.claim()  # an old report can't pass for the new one
+    assert names(tmp_path) == {MARKER, ".gitignore", "notes.txt"}
     again.write({"junit.xml": "<x/>"})
     assert names(tmp_path) == {MARKER, ".gitignore", "notes.txt", "junit.xml"}
 
