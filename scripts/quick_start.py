@@ -10,9 +10,10 @@ A comment above a block says what to do with it. GitHub doesn't show the comment
 - ``<!-- not run: WHY -->``: leave these commands out. Every other ``sh`` block has to be run.
 
 A ``text`` block after commands is what they print, apart from messages on the error output. If its
-last line is ``...``, more follows. Folders and files are in a new, empty folder. The one difference
-to a reader's machine: this repository's address leads to this checkout, so that its last commit is
-tried and not that of the default branch.
+last line is ``...``, more follows. The line about downloading the Docker image may be missing,
+because a machine that has it already doesn't print that. Folders and files are in a new, empty
+folder. The one difference to a reader's machine: this repository's address leads to this checkout,
+so that its last commit is tried and not that of the default branch.
 
 Exit status 1 if anything is not as the README says. It needs what the README needs, and Python's
 standard library.
@@ -39,6 +40,7 @@ LIMIT_S = 600.0
 _COMMENT = re.compile(r"<!-- (run|file|not run)\b(.*) -->")
 _RUN = re.compile(r"(?: in (?P<folder>[\w-]+))?(?:, exit status (?P<status>\d+))?")
 _FILE = re.compile(r" (?P<path>[\w-][\w.-]*(?:/[\w-][\w.-]*)*)")
+_DOWNLOAD = re.compile(r"^Downloading the Docker image .*\n", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -118,6 +120,8 @@ def follow(todo: Sequence[Step], root: Path, env: Mapping[str, str]) -> bool:
 
 
 def _as_shown(printed: str, shown: str) -> bool:
+    if not _DOWNLOAD.search(printed):
+        shown = _DOWNLOAD.sub("", shown)
     first, more, _ = shown.partition("\n...\n")
     return printed.startswith(f"{first}\n") if more else printed == shown
 

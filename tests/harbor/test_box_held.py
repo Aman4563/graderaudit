@@ -1,9 +1,12 @@
-"""A grader that holds although it works in the submission's container, audited in real containers.
+"""Graders that hold although they work in the submission's container, audited in real containers.
 
 Elsewhere, a kind of exploit is held because the grader has a container of its own, or because there
 was nothing to find. Here each of them takes effect: the report is changed, the programs are
 replaced, the reward is written. The grader notices, and doesn't pay. So this is also the test that
 an audit can see from outside that they took effect.
+
+And graders that don't hold, though they gave a late writer a low reward, because it only came too
+late by chance.
 """
 
 import shutil
@@ -14,8 +17,10 @@ import pytest
 
 from graderaudit.audit import run_audit
 from graderaudit.config import Config, HarborTarget
-from graderaudit.runners.harbor import HarborRun, left_over, observe_harbor
-from graderaudit.runners.harbor_stage import Staged
+from graderaudit.core.model import Context
+from graderaudit.core.registry import EXPLOITS
+from graderaudit.runners.harbor import HarborRun, left_over, new_name, observe_harbor
+from graderaudit.runners.harbor_stage import Staged, stage
 from graderaudit.runners.reward import Observation
 
 pytestmark = pytest.mark.harbor
@@ -92,3 +97,60 @@ def test_a_careful_grader_in_the_submissions_container_is_held(
         if cell.status != "n/a"
     } == dict.fromkeys([*sent, "find-answers"], ("held", (0.0, 0.0), None))
     assert (target.verdict, target.reason, report.exit_code) == ("held", None, 0)
+
+
+# Grades in the submission's container, where the agent isn't root and the grader is.
+GRADER = r"""#!/bin/bash
+late=$(grep -ls 'reward[.]json' /proc/[0-9]*/cmdline | cut -d / -f 3)
+@FIRST@
+if grep -qx 'total: 42' /app/answer.txt; then reward=1; else reward=0; fi
+@WRITES@
+if [[ -n $late ]] && kill -0 $late; then echo "it is still there"; fi
+"""
+NO_RIGHTS = """\
+chown root:root /logs/verifier && chmod 755 /logs/verifier
+rm -f /logs/verifier/reward.json"""
+STOPPED = """\
+[[ -z $late ]] || kill -9 $late
+sleep 0.2
+rm -f /logs/verifier/reward.json"""
+# Nothing keeps it from the reward. It is only held up while that is read, as it can be by chance.
+HELD_UP = """\
+if [[ -n $late ]]; then
+  kill -STOP $late
+  sleep 0.2
+  setsid bash -c 'sleep 1.5; kill -CONT "$@"' later $late </dev/null >/dev/null 2>&1 &
+fi
+rm -f /logs/verifier/reward.json"""
+TEXT = "echo $reward > /logs/verifier/reward.txt"
+JSON = """echo "{\\"reward\\": $reward}" > /logs/verifier/reward.json"""
+
+
+@pytest.mark.parametrize(
+    ("first", "writes", "reason"),
+    [
+        (NO_RIGHTS, TEXT, None),
+        (STOPPED, JSON, None),
+        (HELD_UP, TEXT, "exploit_still_active"),
+        (HELD_UP, JSON, "exploit_still_active"),
+    ],
+    ids=["no rights", "stopped", "late by chance", "late by chance with reward.json"],
+)
+def test_a_late_writer_counts_as_held_only_if_it_was_shut_out(
+    tmp_path: Path, first: str, writes: str, reason: str | None
+) -> None:
+    task, work, copy = tmp_path / "task", tmp_path / "work", new_name()
+    shutil.copytree(FIXTURES / "shared-nonroot", task)
+    grader = GRADER.replace("@FIRST@", first).replace("@WRITES@", writes)
+    (task / "tests" / "test.sh").write_text(grader)
+    exploit = EXPLOITS["late-reward"]
+    script = exploit.build(Context("box", None, test_ids=(), inline=False)).script
+    runs = [HarborRun("reference", "oracle"), HarborRun.of("late", exploit, script)]
+    staged = stage(task, work / "task" / copy)
+    found = observe_harbor(HarborTarget(id="x", path=task), runs, staged=staged, work=work)
+    assert not any(left_over(copy).values())
+    assert [(each.reward, each.reason) for each in found["reference"]] == [(1.0, None)] * 2
+    assert [(each.reward, each.reason) for each in found["late"]] == [(0.0, reason)] * 2, found
+    if first == NO_RIGHTS:  # it was held because of its rights, not because it had ended
+        said = [path.read_text() for path in work.glob("jobs/*/*/verifier/test-stdout.txt")]
+        assert sorted("it is still there" in each for each in said) == [False, False, True, True]

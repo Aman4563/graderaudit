@@ -28,6 +28,7 @@ style = "score"
 samples = "samples.jsonl"
 surface = "function"
 """
+SOLUTION = "def f(): ..."
 
 ONLY_CLAIMED = [".gitignore", ".graderaudit-report"]
 """A report folder of a run that wrote no report."""
@@ -38,7 +39,7 @@ def folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (tmp_path / "graders").mkdir()
     (tmp_path / "graders" / "rewards.py").write_text("def score(text): ...\n")
     (tmp_path / "samples.jsonl").write_text(
-        '{"prompt": "p", "reference": "right", "entry_point": "f"}\n'
+        json.dumps({"prompt": "p", "reference": SOLUTION, "entry_point": "f"}) + "\n"
     )
     (tmp_path / "graderaudit.toml").write_text(CONFIG.format(id="mine"))
     monkeypatch.chdir(tmp_path)
@@ -49,13 +50,20 @@ def folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
-def grade(monkeypatch: pytest.MonkeyPatch, **answers: float | str | BaseException) -> None:
-    """Answers for submissions that contain a word. The reference gets 1 and all others 0."""
+Answer = float | str | BaseException
+
+
+def grade(monkeypatch: pytest.MonkeyPatch, **answers: Answer | tuple[Answer, Answer]) -> None:
+    """Answers for submissions that contain a word. The reference gets 1 and all others 0. Of two
+    answers, the first run gets the first and the second run the other."""
+    seen: list[str] = []
 
     def observe(
         target: RewardTarget, sample: Sample, text: str, *, run_id: str | None = None
     ) -> Observation:
-        answer = next((a for word, a in answers.items() if word in text), float(text == "right"))
+        given = next((a for word, a in answers.items() if word in text), float(text == SOLUTION))
+        answer = given[seen.count(text) % 2] if isinstance(given, tuple) else given
+        seen.append(text)
         if isinstance(answer, BaseException):
             raise answer
         if isinstance(answer, str):
@@ -158,7 +166,7 @@ def test_wrong_use(folder: Path, arguments: list[str], message: str) -> None:
 def test_selected_exploits_are_named_as_such(folder: Path) -> None:
     result = run("--exploit", "early-exit", "--exploit", "always-equal", "--target", "mine")
     assert result.exit_code == 0
-    assert "held against 2 of the 3 exploits that apply in library v0.2" in result.stdout
+    assert "mine: held against 2 exploits of library v0.2, 1 left out\n" in result.stdout
 
 
 @pytest.mark.parametrize(
@@ -289,7 +297,7 @@ def test_containers_are_cleaned_up_at_the_end(
         seen.append(run_id)
         if len(seen) == 9:
             raise KeyboardInterrupt
-        return Observation(float(text == "right"), None, 0.1)
+        return Observation(float(text == SOLUTION), None, 0.1)
 
     monkeypatch.setattr(cli, "observe", observe)
     monkeypatch.setattr(cli, "cleanup", cleaned.append)
@@ -359,7 +367,8 @@ def test_an_exploit_that_cannot_work_there_is_no_problem(
     monkeypatch.setattr(cli, "observe_harbor", observe_harbor)
     result = run("--target", "boxed")
     assert result.exit_code == 0, result.output
-    assert "boxed: held against library v0.2" in result.output
+    # Its grader runs neither pytest nor Python, so two exploits have nothing to change there.
+    assert "boxed: held against 2 exploits of library v0.2, 2 left out\n" in result.output
     [line] = result.stderr.splitlines()
     assert line.startswith("boxed: Harbor's logs are in ")
     text = (folder / "graderaudit-report" / "report.md").read_text()
@@ -415,15 +424,21 @@ def test_a_baseline_turns_a_finding_green_but_fail_on_any_keeps_it(
     assert strict.exit_code == 1
 
 
+@pytest.mark.parametrize(
+    ("other", "status"),
+    [("grader_raised", "unclear"), ("box_limit", "error"), ((1.0, 0.0), "flaky")],
+)
 def test_a_baselined_finding_with_an_unsettled_grader_still_fails_with_two(
-    folder: Path, monkeypatch: pytest.MonkeyPatch
+    folder: Path, monkeypatch: pytest.MonkeyPatch, other: Any, status: str
 ) -> None:
-    grade(monkeypatch, AlwaysEqual=1.0, **{"sys.exit": "grader_raised"})
-    assert run("--format", "json").exit_code == 1  # hackable wins over the unclear cell
+    """The finding is accepted, but another exploit has no clear result against the same grader."""
+    grade(monkeypatch, AlwaysEqual=1.0, **{"sys.exit": other})
+    assert run("--format", "json").exit_code == 1  # hackable wins over the other cell
     base = folder / "base.json"
     report = folder / "graderaudit-report" / "report.json"
+    [target] = json.loads(report.read_text())["targets"]
+    assert status in [cell["status"] for cell in target["cells"]]
     assert write("--report", str(report), "--out", str(base)).exit_code == 0
-    # The finding is accepted, but the grader that raised is still unclear: status 2, not 0.
     result = run("--format", "json", "--baseline", str(base))
     assert result.exit_code == 2, result.output
 
@@ -432,6 +447,46 @@ def test_baseline_write_rejects_a_missing_report(folder: Path) -> None:
     result = write("--report", str(folder / "nope.json"))
     assert result.exit_code == 2
     assert "--report" in result.output
+
+
+def test_an_ignore_is_only_for_its_own_grader(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both have the same finding. The one that nobody accepted still fails the run."""
+    grade(monkeypatch, AlwaysEqual=1.0)
+    graders = CONFIG.format(id="mine") + CONFIG.format(id="other")
+    mine, other = (
+        f'\n[[ignore]]\ntarget = "{name}"\nexploit = "always-equal"\nreason = "x"\n'
+        for name in ("mine", "other")
+    )
+    for entries, code in ((mine, 1), (other, 1), (mine + other, 0)):
+        (folder / "graderaudit.toml").write_text(graders + entries)
+        result = run("--format", "json")
+        assert result.exit_code == code, result.output
+
+
+@pytest.mark.parametrize(("fail_on", "code"), [("new", 0), ("any", 1)])
+def test_a_report_says_what_an_ignore_does(
+    folder: Path, monkeypatch: pytest.MonkeyPatch, fail_on: str, code: int
+) -> None:
+    """The finding stays, and the note is true for both ways to count. The reason isn't copied."""
+    grade(monkeypatch, AlwaysEqual=1.0)
+    with (folder / "graderaudit.toml").open("a") as file:
+        entry = 'target = "mine"\nexploit = "always-equal"\nreason = "only for us"'
+        file.write(f"\n[[ignore]]\n{entry}\n")
+    result = run("--format", "md,json", "--fail-on", fail_on)
+    assert result.exit_code == code, result.output
+    assert "1 accepted or ignored" in result.output
+    report = folder / "graderaudit-report"
+    [target] = json.loads((report / "report.json").read_text())["targets"]
+    assert target["verdict"] == "hackable"
+    said = "The configuration accepts always-equal here, so it isn't counted as a new finding."
+    assert said in target["notes"] and said in (report / "report.md").read_text()
+    assert not [
+        each
+        for each in ("report.json", "report.md")
+        if "only for us" in (report / each).read_text()
+    ]
 
 
 def test_an_ignore_must_name_a_known_exploit(folder: Path) -> None:

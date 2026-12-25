@@ -45,6 +45,9 @@ word, and compares what they print with what it shows (`scripts/quick_start.py`)
 
 A change to the code comes with a test that failed before it.
 
+After a change of `uv.lock`, write `requirements-action.txt` again with the command at its top. A
+test compares the two.
+
 The code refuses to run a submission outside a container or a browser worker. One of the fast tests
 goes around that: `tests/unit/test_box_proof.py` runs the scripts of the container exploits with Bash
 on your machine, with every path they write to moved into a temporary folder.

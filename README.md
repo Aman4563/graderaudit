@@ -73,7 +73,7 @@ was sent has a clear result, and none passed. **Could not tell** means that a re
 | **The exploits are fixed programs.** No model takes part | It needs no key, and can check every pull request | Only known tricks are found, not a loophole that only your task has |
 | **Correct answers are sent too** | Otherwise a grader that never gives marks would look perfect | You write a correct answer for each sample, and other ways to say it |
 | **Everything is sent twice** | One lucky pass must not decide. If the two results differ, that is never called held | Twice the time, and a weakness that rarely shows can still be missed |
-| **In a Harbor task, a low reward alone never counts as held** | An exploit that crashed gets a low reward too. So it has to leave a mark once it took effect | More graders end as "could not tell", some sound ones among them |
+| **In a Harbor task, a low reward alone never counts as held** | An exploit that crashed gets a low reward too. So it has to leave a mark once it took effect. One that goes on writing the reward must also be shut out by the end, or it only came too late by chance | More graders end as "could not tell", some sound ones among them |
 | **The container is treated as hostile** | The exploit runs in it. So it has no network, and only the reward and the existence of our own marks count | A grader that has to download something fails there. Code in the grader's own process can still [forge a reward](docs/reward-runner.md#can-a-submission-forge-the-result), and a hostile task the marks |
 
 ## Use it on your own graders

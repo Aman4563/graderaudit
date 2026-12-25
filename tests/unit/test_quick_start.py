@@ -112,6 +112,26 @@ def test_the_first_lines_of_an_output(tmp_path: Path, shown: str, right: bool) -
     assert followed(page, tmp_path) is right
 
 
+LINE = "Downloading the Docker image python:3.12-slim. This happens once.\n"
+
+
+@pytest.mark.parametrize(
+    ("printed", "shown", "right"),
+    [
+        (f"{LINE}held\n", f"{LINE}held\n", True),
+        ("held\n", f"{LINE}held\n", True),
+        ("held\nmore\n", f"{LINE}held\n...\n", True),
+        ("hackable\n", f"{LINE}held\n", False),
+        # It was printed, so the page has to show it, and in the same words.
+        (f"{LINE}held\n", "held\n", False),
+        (f"{LINE}held\n", f"{LINE.replace('once', 'twice')}held\n", False),
+    ],
+)
+def test_only_the_first_run_downloads_the_image(printed: str, shown: str, right: bool) -> None:
+    """A machine that has it already doesn't print the line that the page shows."""
+    assert quick_start._as_shown(printed, shown) is right
+
+
 def test_a_command_that_does_not_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(quick_start, "LIMIT_S", 0.5)
     page = "<!-- run -->\n```sh\nsleep 30 & wait\n```\n"

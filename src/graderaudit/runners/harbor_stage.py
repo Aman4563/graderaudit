@@ -66,6 +66,10 @@ REFUSALS: Mapping[str, str] = MappingProxyType(
         " this machine",
         "env_file": "the task has a .env file that would change how Docker Compose runs",
         "no_solution": "the task has no solution/solve.sh, so there is nothing to measure against",
+        "no_image": "the task has no environment/Dockerfile and names no docker_image, so there is"
+        " no container to run it in",
+        "no_tests": "the task has no tests/test.sh, and no image of the grader's own that could"
+        " bring one",
         "prior_context": "the task continues an earlier conversation (trajectory.json), which this"
         " version can't run",
         "host_variables": "the task reads environment variables of this machine, and none are"
@@ -261,6 +265,7 @@ def _rewrite(path: Path) -> tuple[str, Literal["shared", "separate"]]:
     own = _table(verifier, "environment")
     _refuse(before, environment, own, verifier)
     mode = _mode(verifier)
+    _refuse_incomplete(path.parent, environment, own, mode)
     network = _network(agent, verifier, environment, own if "environment" in verifier else None)
     try:
         after = copy.deepcopy(before)
@@ -352,6 +357,19 @@ def _refuse(
             found = TEMPLATE.fullmatch(value)
             if found and (found[2] is None or found[1] in PASSED_ON):
                 raise Unsupported("host_variables")
+
+
+def _refuse_incomplete(
+    task: Path, environment: Mapping[str, Any], own: Mapping[str, Any], mode: str
+) -> None:
+    """Harbor doesn't start such a task, and a report couldn't say why."""
+    if not environment.get("docker_image") and not (task / "environment/Dockerfile").is_file():
+        raise Unsupported("no_image")
+    if (task / "tests/test.sh").is_file():
+        return
+    # If the grader has an image of its own, Harbor runs the test.sh in that.
+    if mode == "shared" or not (own.get("docker_image") or (task / "tests/Dockerfile").is_file()):
+        raise Unsupported("no_tests")
 
 
 def _compose_fills_in(value: object) -> bool:

@@ -7,8 +7,10 @@ import contextlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -23,6 +25,7 @@ from graderaudit.runners.harbor import (
     docker_folder,
     environment,
     job,
+    left_over,
     limit_containers,
     new_name,
     observe_harbor,
@@ -347,6 +350,106 @@ def test_memory_of_a_process(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(subprocess, "run", lambda *_, **__: pytest.fail("a program was asked"))
         assert size < harbor._memory_use(process.pid) < 4 * size
     assert harbor._memory_use(process.pid) == 0
+
+
+# The first container is there at once. The client goes on to make another one 2 seconds later.
+SLOW_CLIENT = """\
+cd {folder}
+case "$1" in
+  compose) echo > container; sleep 2; echo > container ;;
+  ps) [ ! -e container ] || printf 'abc\\t{name}\\n' ;;
+  rm) rm container; echo > removed ;;
+esac
+"""
+# Told to stop, it ends and leaves the client running.
+HARBOR_STOPS = """\
+import subprocess, time
+def stop(*_):
+    raise KeyboardInterrupt
+def app():
+    signal.signal(signal.SIGTERM, stop)
+    subprocess.Popen(["docker", "compose", "up"])
+    time.sleep(60)
+"""
+AN_AUDIT = """\
+import sys
+from pathlib import Path
+from graderaudit.runners import harbor
+imported = "from harbor.cli.main import app\\n"
+assert harbor._LAUNCH.count(imported) == 1
+harbor._LAUNCH = harbor._LAUNCH.replace(imported, sys.argv[3])
+harbor._run(Path(sys.argv[1]), sys.argv[2], 60, lambda done: None)
+"""
+
+
+def appears(path: Path) -> bool:
+    deadline = time.monotonic() + 10
+    while not path.exists():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.05)
+    return True
+
+
+def test_nothing_stays_behind_if_the_audit_is_killed(
+    user: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What the audit would have removed is removed by the process that is still there."""
+    name, work = new_name(), tmp_path / "work"
+    client = script(tmp_path / "bin/docker", SLOW_CLIENT.format(folder=tmp_path, name=name))
+    monkeypatch.setenv("PATH", f"{client.parent}:/usr/bin:/bin")
+    work.mkdir()
+    audit = subprocess.Popen([sys.executable, "-c", AN_AUDIT, str(work), name, HARBOR_STOPS])
+    try:
+        assert appears(tmp_path / "container")
+    finally:
+        audit.kill()
+        audit.wait()
+    assert appears(tmp_path / "removed"), (work / "harbor.log").read_text()
+    time.sleep(2.5)  # by now, the client would have made the other one
+    assert not (tmp_path / "container").exists()
+
+
+def is_gone(number: int) -> bool:
+    """Wait for a process to end, 10 s at most. Nothing of a test stays behind."""
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        try:
+            os.kill(number, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    os.kill(number, signal.SIGKILL)
+    return False
+
+
+def test_a_client_that_harbor_left_running_is_ended(
+    user: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It could go on creating a container after everything has been removed."""
+    program = "import subprocess; print(subprocess.Popen(['sleep', '60']).pid)"
+    _, said = run(tmp_path / "work", monkeypatch, program)
+    assert is_gone(int(said))
+
+
+# At the first look, Docker is still creating the container.
+COMES_LATE = """\
+cd {folder}
+case "$1" in
+  ps) echo >> looks; [ $(wc -l < looks) -lt 2 ] || [ -e removed ] || printf 'abc\\t{name}\\n' ;;
+  rm) echo "$*" > removed ;;
+esac
+"""
+
+
+def test_one_look_without_a_container_is_not_enough(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    name = new_name()
+    client = script(tmp_path / "bin/docker", COMES_LATE.format(folder=tmp_path, name=name))
+    monkeypatch.setenv("PATH", f"{client.parent}:/usr/bin:/bin")
+    harbor._remove(name)
+    assert (tmp_path / "removed").read_text() == "rm --force --volumes abc\n"
 
 
 def test_harbors_own_log_counts_too(
@@ -679,6 +782,38 @@ def test_a_failing_docker_does_not_keep_files_on_this_machine(
         "repo/config",
     ]
     assert not [name for name in ("docker", "scripts", "tmp") if (tmp_path / name).exists()]
+
+
+SOMETIMES = """\
+cd {folder}
+[ "$1" = image ] || exit 0
+echo >> asked
+[ $(wc -l < asked) -gt {fails} ] || {{ echo "content digest not found" >&2; exit 1; }}
+printf '{name}:latest\\t{name}\\n'
+"""
+
+
+@pytest.mark.parametrize("fails", [0, 1, 3])
+def test_a_list_that_fails_for_a_moment_is_asked_for_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fails: int
+) -> None:
+    """Docker's list of images fails while one of them is being removed, also by somebody else."""
+    name = new_name()
+    text = SOMETIMES.format(folder=tmp_path, fails=fails, name=name)
+    client = script(tmp_path / "bin/docker", text)
+    monkeypatch.setenv("PATH", f"{client.parent}:/usr/bin:/bin")
+    assert left_over(name) == {"container": [], "network": [], "image": [f"{name}:latest"]}
+    assert (tmp_path / "asked").read_text().count("\n") == fails + 1
+
+
+def test_a_list_that_goes_on_failing_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Otherwise it would look as if nothing was left."""
+    client = script(tmp_path / "bin/docker", SOMETIMES.format(folder=tmp_path, fails=99, name="x"))
+    monkeypatch.setenv("PATH", f"{client.parent}:/usr/bin:/bin")
+    with pytest.raises(DockerError, match="could not list each image: content digest not found"):
+        left_over(new_name())
 
 
 # --- the reason when the audit stopped Harbor

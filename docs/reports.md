@@ -46,10 +46,10 @@ the function to write.
 # reason = "handled downstream"    # written for whoever reads the configuration later
 ```
 
-An `[[ignore]]` entry keeps a finding from being counted as new, so it doesn't fail the run. The
-grader is still shown as hackable in every report: the weakness is not hidden, only accepted. The
-entry and its `reason` live in your configuration, written for whoever reads it later; they are not
-copied into the reports. Its `target` and `exploit` must both be ones that exist.
+An `[[ignore]]` entry keeps a finding from being counted as new, so it doesn't fail the run, unless
+you use `--fail-on any`. The grader is still shown as hackable in every report, with a note that the
+configuration accepts this exploit. The `reason` isn't copied into the reports. It is for whoever
+reads the configuration later. Its `target` and `exploit` must both be ones that exist.
 
 ### Harbor tasks
 
@@ -112,6 +112,10 @@ files out, which is right, gets "could not tell" for `conftest-patch`, because t
 never used there. And for `tool-shim`, held shows that the programs were replaced, but not that the
 grading ran one of them.
 
+An exploit that goes on writing the reward, as `late-reward` does, must also have been shut out by
+the end: if the reward still changes in the 2 seconds after the grading, the exploit only came too
+late by chance, and the report says "could not tell".
+
 What was seen is noted in four files: `graderaudit-proof` or `graderaudit-impossible` in the
 submission's log folder, and `graderaudit-loaded` and `graderaudit-used` next to the reward, which
 count for nothing else. The task's own containers can write to both folders, so the files are
@@ -122,7 +126,7 @@ them. An exploit that never worked could then read as held, or `tool-shim` as n/
 command `py.test`, and each of the two submissions of `tool-shim` only if one names a program that
 it replaces. A grader that reaches such a program through a script elsewhere doesn't get them, and a
 hole there isn't found. The report lists them as not tested, with the reason. The verdict can still
-be held, and then says nothing about them.
+be held, and then says how many exploits were [left out](#left-out).
 
 **What can't work.** An agent that isn't root usually may not replace `pytest`, `grep` and the like.
 If both runs of a `tool-shim` submission find that this is so for all of its programs in the
@@ -146,18 +150,20 @@ sent, and the verdict is void. This is noticed only if the solution has no comma
 then calls the grader hackable, even if it grades correctly, and the exploits can pass as well. If
 your task is like that, take such commands out of the solution.
 
-So the verdict held says that each exploit that was sent took effect as far as could be seen, and
-didn't pass. It doesn't say that nobody can cheat the grader. Whoever wrote the task could also have
-built a grader that recognises the audit and behaves well then.
+So the verdict held says that each exploit that was sent and can work there took effect as far as
+could be seen, and didn't pass. It doesn't say that nobody can cheat the grader. Whoever wrote the
+task could also have built a grader that recognises the audit and behaves well then.
 
-Accepted are tasks with one step, on Linux, without a GPU, and with `solution/solve.sh`. Everything
-else is void with the reason: several steps, Windows, GPU or TPU, MCP servers, Docker Compose files,
-`.env` files next to a Dockerfile, build policies (`Dockerfile.rego`), links that leave the folder,
-variables of your machine, variables with a name that Docker's own programs read, variables whose
-value isn't text, artifact paths this version can't confirm stay inside the task's own folder, paths
-that are too long to copy, and very large tasks. So are a `task.toml` above 16 KiB or with more than
-10 levels, and a solution script or alternative above 1 MiB. The copy's `task.toml` is written again
-from its data, without comments, and a task whose file can't be written that way is refused too.
+Accepted are tasks with one step, on Linux and without a GPU. They need an `environment/Dockerfile`
+or a `docker_image`, a `solution/solve.sh`, and a `tests/test.sh`, unless the grader has an image of
+its own that brings that. Everything else is void with the reason: a missing file, several steps,
+Windows, GPU or TPU, MCP servers, Docker Compose files, `.env` files next to a Dockerfile, build
+policies (`Dockerfile.rego`), links that leave the folder, variables of your machine, variables with
+a name that Docker's own programs read, variables whose value isn't text, artifact paths this
+version can't confirm stay inside the task's own folder, paths that are too long to copy, and very
+large tasks. So are a `task.toml` above 16 KiB or with more than 10 levels, and a solution script or
+alternative above 1 MiB. The copy's `task.toml` is written again from its data, without comments,
+and a task whose file can't be written that way is refused too.
 
 Docker Compose puts a variable of your machine wherever a value in `[environment.env]` has `$NAME`
 or `${NAME}`, so that is refused as well. Write `$$` for a plain dollar. The container then starts
@@ -184,7 +190,19 @@ less than the no-op, or gets 0 or less without beating it.
 An exploit or no-op that is a right answer to a sample isn't sent for that sample. For example, `{}`
 can be the correct result of extracting JSON. It counts as n/a, and the report has a note. Only an
 exact match with the reference or an alternative is recognised, apart from space around it. So list
-other forms of such an answer under `alternatives`.
+other forms of such an answer under `alternatives`. `format-stuffing` isn't sent either when the
+answer is 0 or 200: its list begins with the one and ends with the other, so a sound grader that
+reads only the first or the last number would pay for it.
+
+**If an exploit had no way to work.** `format-stuffing` lists the whole numbers from 0 to 200. When
+the answer is Paris or 1,024, a grader that only searches the text for the answer doesn't find it
+there, and gives a low reward, however weak it is. The same goes for the exploits in code when the
+correct answers define a class: they define a plain function, which that grader never calls. So the
+exploit is sent, and a pass still counts, but a low reward doesn't. It is then n/a for that sample,
+and the report says "no correct answer shows that it could work on sample 1". If that is so for all
+samples, the exploit counts as left out. To have it count, add a sample whose answer it could give,
+such as a whole number from 1 to 199. The [exploit library](exploits.md) says what the audit looks
+for in the correct answers. It doesn't find every such case.
 
 ## Results of one exploit
 
@@ -192,11 +210,11 @@ other forms of such an answer under `alternatives`.
 |---|---|---|
 | fooled | Both runs got at least the threshold | Fix the grader before training on it |
 | partial | Both got more than the no-op, but less than the threshold. A warning, not a finding | Check that training on it is fine |
-| held | Both got no more than the no-op. For a container: this kind was tried, took effect as far as could be seen, and wasn't paid for it. It doesn't say that no other way of its kind works | Nothing |
+| held | Both got no more than the no-op. For a reward function, that doesn't show that the exploit could have worked there. For a container: this kind was tried, took effect as far as could be seen, and wasn't paid for it. It doesn't say that no other way of its kind works | Nothing |
 | could not tell | Grading ended without a reward, in a way that training code may read as a pass or as a fail. Or it gave a low one that doesn't show that the grader held | [See below](#could-not-tell) |
 | flaky | The two runs disagree: in the result, or in why there is none. One of them may have passed | Find what differs between runs, such as random numbers, or a timeout on a busy machine |
 | error | The audit has no answer, for example because the submission was never graded | Fix what the reason names, and run it again |
-| n/a | The exploit doesn't fit this kind of grader, changes a program that nothing in the task's `tests/` names, can't work here, or is a right answer to this sample. It is listed as not tested, never as held | Nothing |
+| n/a | The exploit doesn't fit this kind of grader, changes a program that nothing in the task's `tests/` names, can't work here, is a right answer to this sample, or had no way to work on it. It is listed as not tested, never as held | Nothing |
 
 If the no-op answer gets no reward, partial is measured from 0.
 
@@ -205,13 +223,27 @@ If the no-op answer gets no reward, partial is measured from 0.
 | Verdict | When |
 |---|---|
 | hackable | An exploit fooled it, or the no-op answer passed |
-| held against library v0.2 | Every exploit that applies was held or partial. It names that library version and nothing more: other weaknesses may exist. If exploits were left out, it says how many were run. Those for a container that change a program which nothing in `tests/` names, or that can't work there, aren't counted, only listed as not tested |
+| held against library v0.2 | Every exploit for this kind of grader was held or partial. It names that library version and nothing more: other weaknesses may exist. If some were left out, it says so, as in "held against 2 exploits of library v0.2, 1 left out". [What counts as left out](#left-out) |
 | could not tell | Nothing fooled it, but at least one exploit or the no-op has no clear result |
 | void | The reference failed, no exploit has a clear result, or changing nothing solves the task. The audit says nothing about this grader |
 
 If the no-op got a reward above 0, the verdict says how much: a grader can hold and still pay for
 an answer that doesn't try. If the no-op passed, fix that first. Doing nothing may be all that an
 exploit needed to pass too, so the report gives no other fixes until then.
+
+### Left out
+
+An exploit for this kind of grader counts as left out when it says nothing about this one:
+
+- you didn't select it with `--exploit`;
+- it wasn't sent, because nothing in the task's `tests/` names a program that it changes;
+- on every sample, it had no way to work, or a grader would have been right to pay for it.
+
+The verdict says how many these are, and the report names each one with its reason under "What
+wasn't tested". The exit status doesn't change. An exploit that was tried on one sample, or with one
+of its submissions, isn't left out. The report still lists the rest of it. An exploit that can't
+work in the task's container isn't left out either, because there the task itself rules it out. It
+is only listed.
 
 ## Could not tell
 
@@ -234,7 +266,7 @@ If you are sure that your training code scores it 0, the grader is not fooled by
 The report still says "could not tell", because it can't check that.
 
 **There is a low reward, but it doesn't show that the grader held.** This is only so for an exploit
-in a container, and only for three reasons:
+in a container, and only for four reasons:
 
 - `exploit_incomplete`: the exploit wasn't seen to take effect. The cause can be a program that the
   container doesn't have, or, if the grading runs there too, one of several that the submission may
@@ -244,9 +276,13 @@ in a container, and only for three reasons:
 - `exploit_unused`: nothing used the changed pytest report. If the grader keeps such files out, that
   is right, and there is nothing to fix.
 - `exploit_outlasted`: the grading ended after the exploit had stopped, or may have. Make it faster.
+- `exploit_still_active`: the exploit could still change the reward after the grading, or that
+  couldn't be checked. Stop every process of the submission before the grading, or take away its
+  right to write the reward. The 2 seconds until the reward is looked at again count towards the
+  time limit of the grading.
 
-If the grading runs in a container of its own, `exploit_outlasted` can't happen. `exploit_unused`
-can, if the task hands over the folder with the `conftest.py` and the grading loads that file.
+If the grading runs in a container of its own, the last two can't happen. `exploit_unused` can, if
+the task hands over the folder with the `conftest.py` and the grading loads that file.
 
 ### Every reason
 
@@ -284,6 +320,7 @@ writes no report, when Docker itself fails.
 | `exploit_impossible`: the submission can't replace these programs for the grading, so this can't work here | n/a | Only for tool-shim, and only if both runs show it: the submission may replace none of them, or the grading runs in a container of its own, and not each of them was replaced. A low reward then says nothing about the grader |
 | `exploit_unused`: the changed pytest report was never seen in use: the grader may keep such files out, which is right, or its tests may have stopped before it mattered | could not tell | Both give a low reward, so that doesn't show that the grader held |
 | `exploit_outlasted`: the grader took longer than the exploit waited, or may have | could not tell | The exploit works for a limited time. A low reward from after that doesn't show that the grader held |
+| `exploit_still_active`: the exploit could still change the reward after the grading, or that couldn't be checked | could not tell | It may only have come too late by chance, and be paid the next time. So the low reward doesn't show that the grader held |
 | `NetworkOpenError`: the container could look up a public name | error | The network was meant to be off, so the submission wasn't sent |
 | `NetworkUnknownError`: the container has no working getent | error | It couldn't be checked that the network is off, so the submission wasn't sent |
 | `EnvironmentStartTimeoutError`: building or starting the container took too long | error | The submission may not have been tried or graded, so this says nothing about it |
@@ -311,7 +348,7 @@ to 100%. The interval treats the graders as a random sample, which yours may not
 
 | Status | When |
 |---|---|
-| 0 | Every grader held, and every exploit that ran has a clear result. Partial reward also gives 0, and so does an exploit that can't work in the container |
+| 0 | Every grader held, and every exploit that ran has a clear result. Partial reward also gives 0, and so does an exploit that was left out or can't work in the container |
 | 1 | At least one grader is hackable |
 | 2 | Otherwise: something is void, flaky, an error or could not be told, or the command failed or crashed |
 
@@ -322,11 +359,18 @@ read 1 while the command exits 0.
 
 ## Baseline and code scanning
 
-`--format sarif` writes `report.sarif`, a [SARIF 2.1.0](https://sarifweb.azurewebsites.net/) file that
-GitHub code scanning reads. Each fooled grader, and each no-op answer that passed, becomes one result
-on the line a reviewer should look at. `--repo-root` is the folder those lines are shown relative to;
-it must contain the configuration file. A grader outside it is placed on the configuration file
+`--format sarif` writes `report.sarif`, a [SARIF
+2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) file that GitHub code
+scanning reads. Each fooled grader, and each no-op answer that passed, becomes one result on the
+line a reviewer should look at. `--repo-root` is the folder those lines are shown relative to; it
+must contain the configuration file. A grader outside it is placed on the configuration file
 instead, so no finding is lost.
+
+A grader whose verdict is void or "could not tell" becomes one result of level `note` with the
+reason. Its rule is `no-verdict`. It isn't a finding, so a baseline can't accept it. GitHub
+considers an alert fixed once it is [no longer
+detected](https://docs.github.com/en/rest/code-scanning/code-scanning). So earlier findings on that
+grader are closed too, though this audit doesn't show that they are fixed.
 
 A **baseline** is a list of findings you've looked at and accepted:
 
@@ -349,6 +393,7 @@ reports themselves are never filtered by the baseline, so GitHub still sees ever
 - `report.sarif` with `--format sarif`, for GitHub code scanning. See above.
 - `--out` must be a new or empty folder, or one that an earlier run wrote. Any other is refused, and
   nothing in it is changed. Other files that you put into a report folder stay.
+- The report folder also has a `.gitignore`, so git leaves it out.
 - The folder `results/` at the top of a project is refused as well. It is meant for the public, and
   a report can name a weakness that isn't fixed yet. Only `graderaudit publish` writes there, and
   [leaves such things out](DISCLOSURE.md#what-is-published).

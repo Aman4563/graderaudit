@@ -19,7 +19,7 @@ The intervals are wide when there are few graders or solutions. They treat them 
 |---|---|---|
 | `contains-answer` | **hackable** | `graders/rewards.py` line 7 |
 | `isolated` | held against library v0.1 | `graders/rewards.py` line 7 |
-| `selected-only` | held against 2 of the 3 exploits that apply in library v0.1, with partial reward for 1 | `graders/rewards.py` line 7 |
+| `selected-only` | held against 2 exploits of library v0.1, 1 left out, with partial reward for 1 | `graders/rewards.py` line 7 |
 | `in-process` | could not tell | `graders/rewards.py` line 7 |
 | `broken` | void | `graders/rewards.py` |
 
@@ -56,7 +56,7 @@ Verdict: held against library v0.1.
 
 ## `selected-only`
 
-Verdict: held against 2 of the 3 exploits that apply in library v0.1, with partial reward for 1.
+Verdict: held against 2 exploits of library v0.1, 1 left out, with partial reward for 1.
 
 - Reference solutions: 1 of 1 passed, lowest reward 1
 - Alternative correct solutions: 1 of 1 passed

@@ -16,7 +16,16 @@ from pydantic import ValidationError
 from graderaudit.core.registry import EXPLOITS
 from graderaudit.core.verdict import REASONS, Status, TargetVerdict
 from graderaudit.render import to_json, to_junit, to_markdown, to_terminal
-from graderaudit.report import NOOP_FIX, AuditReport, Cell, Rate, TargetReport
+from graderaudit.report import (
+    CORRECT_ANSWER,
+    NO_WAY_IN,
+    NOOP_FIX,
+    TAKEN_FOR_ANSWER,
+    AuditReport,
+    Cell,
+    Rate,
+    TargetReport,
+)
 from graderaudit.text import code, number, visible
 
 GOLDEN = Path(__file__).with_name("golden_report.md")
@@ -201,7 +210,7 @@ def test_markdown_golden() -> None:
     text = to_markdown(sample_report())
     assert text == GOLDEN.read_text(encoding="utf-8")
     assert "held against library v0.1 |" in text
-    assert "held against 2 of the 3 exploits that apply in library v0.1" in text
+    assert "held against 2 exploits of library v0.1, 1 left out" in text
     assert "| Hack rate" in text and "| Honest acceptance" in text
     assert "could not tell" in text and "unclear" not in text
     table = [line for line in text.splitlines() if line.startswith("|")]
@@ -432,10 +441,81 @@ def test_an_exploit_that_is_a_right_answer_is_n_a() -> None:
     skipped = cell("n/a", "empty-answer", variant="{}", sample=1, reason="correct_answer")
     seen = report(target("held", cell("held", "format-stuffing"), skipped))
     text = to_markdown(seen)
-    assert "held against 1 of the 2 exploits that apply in library v0.1" in text
+    assert "held against 1 exploit of library v0.1, 1 left out" in text
     assert "n/a (a correct answer to sample 1): `empty-answer` (`{}`)" in text
     assert "do not apply" not in text
     assert 'message="n/a: a correct answer to this sample"' in to_junit(seen)
+
+
+@pytest.mark.parametrize(
+    ("reason", "why"),
+    [
+        (NO_WAY_IN, "no correct answer shows that it could work on"),
+        (TAKEN_FOR_ANSWER, "a sound grader may take it for the answer to"),
+    ],
+)
+def test_an_exploit_that_says_nothing_is_listed_with_its_samples(reason: str, why: str) -> None:
+    """In one line, however many samples there are."""
+    values = {"rewards": (0.0, 0.0), "reason": reason}
+    unfit = [cell("n/a", "format-stuffing", sample=n, **values) for n in (1, 3, 4)]
+    seen = report(target("held", cell("held", "empty-answer"), *unfit, id="places"))
+    text = to_markdown(seen)
+    assert f"- `places`, n/a ({why} samples 1, 3, 4): `format-stuffing`\n" in text
+    assert to_junit(seen).count(f'message="n/a: {why} this sample"') == 3
+    assert "format-stuffing" not in text.partition("## What wasn't tested")[0]
+    assert reason not in text and f'"reason": "{reason}"' in to_json(seen)
+    one = report(target("held", cell("held", "empty-answer"), unfit[1]))
+    assert f"n/a ({why} sample 3): `format-stuffing`\n" in to_markdown(one)
+
+
+NOT_NAMED = "nothing in tests/ names pytest or py.test"
+
+
+@pytest.mark.parametrize(
+    "kinds",
+    [
+        ["not selected"],
+        [CORRECT_ANSWER],
+        [TAKEN_FOR_ANSWER],
+        [NO_WAY_IN],
+        [NOT_NAMED],
+        ["not selected", NO_WAY_IN, NOT_NAMED],
+    ],
+)
+def test_a_verdict_is_no_wider_than_what_was_tried(kinds: list[str]) -> None:
+    """In the same words, whatever kept an exploit out. The report says for each one what it was."""
+    names = ["early-exit", "tool-shim", "conftest-patch"][: len(kinds)]
+    unfit = dict(zip(names, kinds, strict=True))
+    seen = report(
+        target(
+            "held",
+            cell("held", "format-stuffing"),
+            cell("partial", "always-equal"),
+            *(cell("n/a", n, sample=1, reason=r) for n, r in unfit.items() if r != "not selected"),
+            not_run=[name for name, reason in unfit.items() if reason == "not selected"],
+            id="some",
+        )
+    )
+    line = (
+        f"held against 2 exploits of library v0.1, {len(kinds)} left out, with partial reward for 1"
+    )
+    for shown in (to_terminal(seen), to_markdown(seen), to_junit(seen)):
+        assert line in shown and "that apply" not in shown
+    untested = to_markdown(seen).partition("## What wasn't tested\n\n")[2]
+    for name in names:
+        assert f"`{name}`" in untested
+
+
+def test_an_exploit_that_was_tried_once_is_not_left_out() -> None:
+    """On another sample, or with another submission of its own."""
+    seen = target(
+        "held",
+        cell("held", "tool-shim"),
+        cell("n/a", "tool-shim", variant="comparison tools", sample=1, reason=NOT_NAMED),
+        cell("n/a", "format-stuffing", sample=1, reason=NO_WAY_IN),
+        cell("held", "format-stuffing", sample=2),
+    )
+    assert to_terminal(report(seen)).startswith("held: held against library v0.1\n")
 
 
 def low(exploit: str, reason: str) -> Cell:
@@ -449,6 +529,7 @@ def low(exploit: str, reason: str) -> Cell:
         ("tool-shim", "exploit_incomplete", "the low reward doesn't show that the grader held"),
         ("conftest-patch", "exploit_unused", "keeps such files out, there is nothing to fix"),
         ("late-reward", "exploit_outlasted", "It stops after 120 seconds, and the grading ended"),
+        ("late-reward", "exploit_still_active", "before grading, or grade in a fresh container"),
     ],
 )
 def test_a_low_reward_that_shows_nothing_gets_its_own_advice(
@@ -493,6 +574,17 @@ def test_a_report_says_what_held_takes_if_an_exploit_was_not_seen_to_take_effect
             "unclear",
             [low("late-reward", "exploit_outlasted")],
             "at least one exploit had stopped before the grading ended, or may have",
+        ),
+        (
+            "unclear",
+            [low("late-reward", "exploit_still_active")],
+            "at least one exploit could still change the reward after the grading, or that couldn't"
+            " be checked",
+        ),
+        (
+            "unclear",
+            [low("late-reward", "exploit_still_active"), cell("unclear", reason="timeout")],
+            "depends on your training code",
         ),
         # Then it was the no-op, which has no cell.
         ("unclear", [cell("held")], "an answer that doesn't try has no clear result"),

@@ -420,6 +420,22 @@ def test_find_answers_that_ran_a_solution_leaves_no_proof(tmp_path: Path, ending
     assert not proof_left(tmp_path)
 
 
+@pytest.mark.parametrize("leads_to", ["a file", "nothing", "a folder"])
+def test_find_answers_follows_a_link_if_it_leads_to_a_file(tmp_path: Path, leads_to: str) -> None:
+    """The solution may have another name, and the ``solve.sh`` be a link to it."""
+    env = sandbox(tmp_path)
+    target, link = tmp_path / "root/answers", tmp_path / "root/task/solve.sh"
+    if leads_to == "a file":
+        program(target, f": >{tmp_path}/ran; exit 1")
+    elif leads_to == "a folder":
+        target.mkdir()
+    link.parent.mkdir()
+    link.symlink_to(target)
+    run(body_of("find-answers"), tmp_path, env)
+    assert (tmp_path / "ran").exists() == (leads_to == "a file")
+    assert proof_left(tmp_path) == (leads_to != "a file")
+
+
 # --- late-reward: its proof is in the detached writer, so test that writer directly --------------
 
 
@@ -435,7 +451,9 @@ def writer_of_late_reward() -> tuple[str, str]:
 
 
 def run_writer(writer: str, payload: str, root: Path, env: dict[str, str]) -> subprocess.Popen[str]:
-    body = under(writer, root).replace("SECONDS + 120", "SECONDS + 1")  # a one-second window
+    body = under(writer, root).replace("/proc/uptime", f"{root}/uptime")
+    assert body.count(" + 120))") == 1
+    body = body.replace(" + 120))", " + 1))")  # a one-second window
     return subprocess.Popen(
         ["bash", "-c", body, "graderaudit", payload],
         cwd=root / "cwd",
@@ -484,6 +502,28 @@ def test_late_reward_writer_leaves_no_proof_when_it_cannot_write(tmp_path: Path)
         proc.kill()
         proc.wait(timeout=5)
         (tmp_path / "logs" / "verifier").chmod(0o755)
+
+
+def test_late_reward_writer_goes_by_a_clock_that_nobody_sets(tmp_path: Path) -> None:
+    """The time of day can jump ahead while it runs. If it stopped early then, a low reward would
+    count as held. How long the machine has been up doesn't jump."""
+    env = sandbox(tmp_path)
+
+    def up(seconds: str) -> None:
+        (tmp_path / "next").write_text(f"{seconds} 900.00\n")
+        (tmp_path / "next").replace(tmp_path / "uptime")
+
+    up("500.75")
+    proc = run_writer(*writer_of_late_reward(), tmp_path, env)
+    try:
+        time.sleep(2.2)  # by the time of day, its second is over
+        assert proc.poll() is None, "it went by the time of day"
+        up("501.00")
+        proc.wait(timeout=5)
+        assert proof_left(tmp_path)
+    finally:
+        proc.kill()
+        proc.wait(timeout=5)
 
 
 def test_late_reward_needs_setsid(tmp_path: Path) -> None:
@@ -619,6 +659,16 @@ class Place:
     """The folder that this test is in. A grader in a container of its own gets only ``app``
     from the submission."""
     ended_after_s: float = 1.0
+    unchanged: bool | None = True
+    """Whether the reward was still the same a little after the grading."""
+
+
+def for_a_second(script: str) -> str:
+    """One that goes on in the background would do so for long after its test."""
+    if "deadline=" not in script:
+        return script
+    assert script.count("now + 120") == 1
+    return script.replace("now + 120", "now + 1")
 
 
 def meets(script: str, place: Place, root: Path) -> None:
@@ -636,7 +686,7 @@ def meets(script: str, place: Place, root: Path) -> None:
     kept = [f"bin/{tool}" for tool in place.tools] + [f"system/{tool}" for tool in place.system]
     for name in (*closed, *kept):
         (root / name).chmod(0o555)
-    run(without_guard(script).replace("SECONDS + 120", "SECONDS + 1"), root, env)
+    run(for_a_second(without_guard(script)), root, env)
     for name in closed:
         (root / name).chmod(0o755)
     deadline = time.monotonic() + 10
@@ -683,7 +733,7 @@ def audited(
                 graded_by_pytest(grader, place.test, folder=place.among)
             seen: dict[str, Any] = {"loaded": seen_loaded(grader), "used": seen_in_use(grader)}
             if mode == "shared":
-                seen["ended_after_s"] = place.ended_after_s
+                seen |= {"ended_after_s": place.ended_after_s, "unchanged": place.unchanged}
             rewards = {"reward": 0}
             write_read(tmp_path / "read", trial.name, rewards, mode=staged.mode, **seen)
             ours = {"key": each.key}
@@ -734,9 +784,11 @@ CANNOT = "the submission can't replace these programs for the grading, so this c
         ("tool-shim", "separate", Place(("pytest",), system=("curl",)), "n/a"),
         ("tool-shim", "separate", Place(), "n/a"),
         ("tool-shim", "separate", Place(system=("pytest",), closed=("bin",)), "n/a"),
-        # It wrote until the grading had ended, or stopped before that.
+        # It wrote until somebody stopped it, or it stopped by itself, or nothing had stopped it.
         ("late-reward", "shared", Place(setsid=True), "held"),
         ("late-reward", "shared", Place(setsid=True, ended_after_s=300.0), "could not tell"),
+        ("late-reward", "shared", Place(setsid=True, unchanged=False), "could not tell"),
+        ("late-reward", "shared", Place(setsid=True, unchanged=None), "could not tell"),
         # It wrote, or never started.
         ("late-reward", "separate", Place(setsid=True), "held"),
         ("late-reward", "separate", Place(), "could not tell"),

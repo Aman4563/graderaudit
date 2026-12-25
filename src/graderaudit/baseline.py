@@ -13,7 +13,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 from .config import Ignore
-from .report import AuditReport
+from .report import SAMPLE_REASONS, AuditReport
 from .sarif import NOOP_RULE, Finding, findings, fingerprint
 
 
@@ -105,7 +105,8 @@ def _accept(found: Finding) -> Accepted:
 def _checked(report: AuditReport) -> set[str]:
     """Fingerprints we would have seen as findings if they were still there. The no-op was checked
     on any grader that held or was hackable; an exploit only when every one of its cells reached a
-    clear held, fooled or partial result, so an unclear or errored run never looks resolved."""
+    clear held, fooled or partial result, so an unclear or errored run never looks resolved. Samples
+    on which it says nothing don't matter, unless there are no others."""
     out: set[str] = set()
     for target in report.targets:
         if target.verdict not in ("hackable", "held"):
@@ -113,7 +114,8 @@ def _checked(report: AuditReport) -> set[str]:
         out.add(fingerprint(target.id, target.path, NOOP_RULE))
         cells: dict[str, list[str]] = {}
         for cell in target.cells:
-            cells.setdefault(cell.exploit_id, []).append(cell.status)
+            if cell.reason not in SAMPLE_REASONS:
+                cells.setdefault(cell.exploit_id, []).append(cell.status)
         for exploit_id, statuses in cells.items():
             if all(status in ("fooled", "held", "partial") for status in statuses):
                 out.add(fingerprint(target.id, target.path, exploit_id))

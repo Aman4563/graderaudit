@@ -2,7 +2,9 @@
 
 import functools
 import json
+import os
 import secrets
+import shlex
 import shutil
 import signal
 import subprocess
@@ -10,6 +12,7 @@ import sys
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +24,9 @@ from graderaudit.config import HarborTarget
 from graderaudit.core.verdict import REASONS
 from graderaudit.runners.harbor import (
     HARBOR_REASONS,
+    PROBE_IMAGE,
     HarborRun,
+    _remove,
     left_over,
     new_name,
     observe_harbor,
@@ -205,9 +210,26 @@ def test_no_network_in_both_phases(place: Path, marker: Marker, name: str) -> No
             assert seen["tcp"] and seen["udp"] and seen["name"], (part, text)
 
 
+def described(found: dict[str, list[str]]) -> str:
+    """What ``left_over`` found, with the state of each container and when it was made."""
+    shown = "{{.Id}} {{.Name}}: {{.State.Status}}, created {{.Created}}"
+    looks = [
+        subprocess.run(
+            ["docker", "inspect", "--format", shown, each],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        for each in found["container"]
+    ]
+    rows = [look.stdout.strip() or look.stderr.strip() for look in looks]
+    return "\n".join([*rows, *found["network"], *found["image"]]) or "nothing"
+
+
 @pytest.mark.parametrize("how", [signal.SIGTERM, signal.SIGKILL])
 def test_killed_run_leaves_nothing(tmp_path: Path, how: signal.Signals) -> None:
     name = new_name()
+    before, killed = {}, "not yet"
     process = subprocess.Popen(
         [
             *(sys.executable, str(Path(__file__).with_name("interrupted.py"))),
@@ -219,7 +241,9 @@ def test_killed_run_leaves_nothing(tmp_path: Path, how: signal.Signals) -> None:
         while not (tmp_path / "work").exists() or not left_over(name)["container"]:
             assert process.poll() is None and time.monotonic() < deadline
             time.sleep(0.3)
-        assert left_over(name)["network"]
+        before = left_over(name)
+        assert before["network"]
+        killed = f"{datetime.now(UTC):%H:%M:%S.%f}"
         process.send_signal(how)
         process.wait(timeout=120)
         deadline = time.monotonic() + 90
@@ -228,8 +252,77 @@ def test_killed_run_leaves_nothing(tmp_path: Path, how: signal.Signals) -> None:
             time.sleep(1)
         time.sleep(3)  # nothing may appear again
         assert not any(left_over(name).values())
+    except AssertionError:
+        log = tmp_path / "work" / "harbor.log"
+        said = log.read_text(errors="replace") if log.exists() else "there is none"
+        print(f"Killed at {killed}. Before that, there were: {before}")
+        print(f"Left at {datetime.now(UTC):%H:%M:%S.%f}:\n{described(left_over(name))}")
+        print(f"The end of harbor.log:\n{said[-4000:]}")
+        raise
     finally:
         process.kill()
+
+
+# Harbor is told to stop while it waits for its containers, and removes what there is. Docker may
+# still be creating one then. With this client, one more always appears right after Harbor is done.
+LATE_CONTAINER = """\
+import os, subprocess, sys, time
+docker, folder, image, *arguments = sys.argv[1:]
+began, late = os.path.join(folder, "began"), os.path.join(folder, "late")
+if "compose" in arguments and "up" in arguments:
+    open(began, "w").close()
+    time.sleep(120)
+    sys.exit("nobody stopped this client")
+if not ("compose" in arguments and "down" in arguments and os.path.exists(began)):
+    os.execv(docker, [docker, *arguments])
+code = subprocess.run([docker, *arguments]).returncode
+project = arguments[arguments.index("--project-name") + 1]
+labelled = ["--label", f"com.docker.compose.project={project}"]
+subprocess.run([docker, "run", "--detach", *labelled, image, "sleep", "600"], check=True)
+open(late, "w").close()
+sys.exit(code)
+"""
+
+
+def test_a_container_that_appears_after_a_killed_audit_is_removed(tmp_path: Path) -> None:
+    """Harbor has removed everything by then, and nobody else is left to notice."""
+    name, docker = new_name(), shutil.which("docker") or ""
+    program, client = tmp_path / "late.py", tmp_path / "bin" / "docker"
+    program.write_text(LATE_CONTAINER)
+    client.parent.mkdir()
+    started = [sys.executable, str(program), docker, str(tmp_path), PROBE_IMAGE]
+    client.write_text(f'#!/bin/sh\nexec {shlex.join(started)} "$@"\n')
+    client.chmod(0o755)
+    process = subprocess.Popen(
+        [
+            *(sys.executable, str(Path(__file__).with_name("interrupted.py"))),
+            *(str(FIXTURES / "shared-root"), name, str(tmp_path / "work")),
+        ],
+        env={**os.environ, "PATH": f"{client.parent}{os.pathsep}{os.environ['PATH']}"},
+    )
+
+    def said() -> str:
+        log = tmp_path / "work" / "harbor.log"
+        return log.read_text(errors="replace")[-4000:] if log.exists() else "no harbor.log"
+
+    try:
+        deadline = time.monotonic() + 300
+        while not (tmp_path / "began").exists():
+            assert process.poll() is None and time.monotonic() < deadline, said()
+            time.sleep(0.1)
+        process.kill()
+        deadline = time.monotonic() + 100
+        while not (tmp_path / "late").exists():
+            assert time.monotonic() < deadline, said()
+            time.sleep(0.1)
+        deadline = time.monotonic() + 30
+        while any((left := left_over(name)).values()):
+            assert time.monotonic() < deadline, f"{described(left)}\n{said()}"
+            time.sleep(1)
+    finally:
+        process.kill()
+        process.wait()
+        _remove(name)
 
 
 def test_a_task_that_harbor_rejects(tmp_path: Path) -> None:

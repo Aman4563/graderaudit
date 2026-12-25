@@ -1,8 +1,9 @@
 """The audit as SARIF 2.1.0, for GitHub code scanning.
 
 A finding is a grader an exploit or the no-op answer fooled. Each becomes a SARIF result, placed on
-the line that a reviewer should look at. Text that comes from a target is made safe before it goes
-in. ``fingerprint`` gives each finding a stable id, so a baseline can accept known ones.
+the line that a reviewer should look at. So does a grader without a verdict, as a note, or it would
+look like one that held. Text that comes from a target is made safe before it goes in.
+``fingerprint`` gives each finding a stable id, so a baseline can accept known ones.
 """
 
 import hashlib
@@ -16,11 +17,15 @@ from .audit import where
 from .config import Config, HarborTarget, RewardTarget
 from .core.model import Source
 from .core.registry import EXPLOITS
+from .render import outcome
 from .report import NOOP_FIX, AuditReport, TargetReport
 from .text import visible
 
 NOOP_RULE = "no-op-passes"
 """The pseudo-exploit for a no-op answer that passes. It isn't in the library."""
+
+NO_VERDICT_RULE = "no-verdict"
+"""For a grader that is void or could not be judged. It isn't a finding, so no baseline takes it."""
 
 REPO = "https://github.com/Aman4563/graderaudit"
 
@@ -86,7 +91,8 @@ def to_sarif(
         targets[harbor.id] = harbor
     results = []
     for report_target in report.targets:
-        results += _results(report_target, targets.get(report_target.id), config_file, repo_root)
+        config_target = targets.get(report_target.id)
+        results += _results(report_target, report, config_target, config_file, repo_root)
     return {
         "version": "2.1.0",
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
@@ -135,24 +141,44 @@ def _rules() -> list[dict[str, Any]]:
             "properties": {"tags": ["loophole"]},
         }
     )
+    rules.append(
+        {
+            "id": NO_VERDICT_RULE,
+            "name": "NoVerdict",
+            "shortDescription": {"text": "The audit has no verdict on a grader"},
+            "fullDescription": {
+                "text": "The audit is void or could not tell. That is neither a finding nor a sign"
+                " that the grader holds."
+            },
+            "defaultConfiguration": {"level": "note"},
+            "help": {
+                "text": "The message gives the reason, and the report says what helps. If an"
+                " earlier alert for this grader was closed, that doesn't mean that it was fixed."
+            },
+            "helpUri": REPO,
+        }
+    )
     return rules
 
 
 def _results(
-    target: TargetReport, config_target: object, config_file: Path, repo_root: Path
+    target: TargetReport,
+    report: AuditReport,
+    config_target: object,
+    config_file: Path,
+    repo_root: Path,
 ) -> list[dict[str, Any]]:
-    if target.verdict not in ("hackable", "held"):
-        return []
     rows: dict[str, str] = {}
-    if target.reason == "noop_passes":
-        rows[NOOP_RULE] = "error"
-    for cell in target.cells:
-        if cell.status == "fooled":
-            rows[cell.exploit_id] = "error"
-        elif cell.status == "partial" and cell.exploit_id not in rows:
-            rows[cell.exploit_id] = "warning"
-    if not rows:
-        return []
+    if target.verdict not in ("hackable", "held"):
+        rows[NO_VERDICT_RULE] = "note"
+    else:
+        if target.reason == "noop_passes":
+            rows[NOOP_RULE] = "error"
+        for cell in target.cells:
+            if cell.status == "fooled":
+                rows[cell.exploit_id] = "error"
+            elif cell.status == "partial" and cell.exploit_id not in rows:
+                rows[cell.exploit_id] = "warning"
     out = []
     for exploit_id, level in rows.items():
         place = _where(target, config_target, exploit_id, config_file, repo_root)
@@ -160,7 +186,7 @@ def _results(
             {
                 "ruleId": exploit_id,
                 "level": level,
-                "message": {"text": _message(target, exploit_id, level)},
+                "message": {"text": _message(target, report, exploit_id, level)},
                 "locations": [
                     {
                         "physicalLocation": {
@@ -193,13 +219,13 @@ def _where(
     line = 1
     if isinstance(config_target, RewardTarget):
         place = where(config_target, repo_root)
-        if not place.outside:
+        if not place.outside and (repo_root / place.path).is_file():
             uri = urllib.parse.quote(place.path, safe="/")
             return _read(repo_root / place.path, uri, place.line or 1)
         absolute = _reward_file(config_target)
     elif isinstance(config_target, HarborTarget):
         absolute, line = _harbor_file(config_target, exploit_id)
-    if absolute is not None:
+    if absolute is not None and absolute.is_file():  # a grader without a verdict may have none
         relative = _relative(absolute, repo_root)
         if relative is not None:
             return _read(absolute, relative, line)
@@ -265,8 +291,10 @@ def _read(absolute: Path, uri: str, line: int) -> _Where:
     return _Where(uri, max(1, line), end)
 
 
-def _message(target: TargetReport, exploit_id: str, level: str) -> str:
+def _message(target: TargetReport, report: AuditReport, exploit_id: str, level: str) -> str:
     grader = visible(target.id)
+    if exploit_id == NO_VERDICT_RULE:
+        return f"The audit has no verdict on the grader '{grader}': {outcome(target, report)}."
     if exploit_id == NOOP_RULE:
         return f"{target.idle.capitalize()} passes the grader '{grader}'."
     exploit = EXPLOITS.get(exploit_id)

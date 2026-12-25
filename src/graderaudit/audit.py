@@ -23,7 +23,15 @@ from .config import Config, ConfigError, HarborTarget, RewardTarget, Sample, loa
 from .core.model import Context, Exploit
 from .core.registry import EXPLOITS, LIBRARY_VERSION, for_surface
 from .core.verdict import REASONS, Status, cell_status, judge
-from .report import CORRECT_ANSWER, AuditReport, Cell, TargetReport
+from .report import (
+    CORRECT_ANSWER,
+    NO_WAY_IN,
+    SAMPLE_REASONS,
+    TAKEN_FOR_ANSWER,
+    AuditReport,
+    Cell,
+    TargetReport,
+)
 from .runners.harbor import HarborRun, staged_copy
 from .runners.harbor_stage import OFF, SOLUTION, Staged, Unsupported
 from .runners.reward import Observation
@@ -99,10 +107,11 @@ def run_audit(
             found = audit_reward(target, samples[target.id], folder, chosen_exploits, observe)
         else:
             found = audit_harbor(target, folder, chosen_exploits, observe_harbor)
+        # Also true with ``--fail-on any``, which counts every finding, new or not.
         notes = [
-            f"The configuration ignores {ignore.exploit} here. This version doesn't apply that."
-            for ignore in config.ignore
-            if ignore.target == target.id
+            f"The configuration accepts {each.exploit} here, so it isn't counted as a new finding."
+            for each in config.ignore
+            if each.target == target.id
         ]
         reports.append(found.model_copy(update={"notes": [*found.notes, *notes]}))
     ids = {target.id for target in chosen}
@@ -140,14 +149,13 @@ def planned_runs(target: RewardTarget, samples: Sequence[Sample], exploits: Coll
     """How often the grader is asked, unless a reference solution fails."""
     count = 0
     for sample in samples:
-        texts = [
-            text
+        count += 1 + len(sample.alternatives) + (not _is_answer(sample, NOOP))
+        count += sum(
+            _unsent(exploit, sample, text) is None
             for exploit in for_surface(target.surface)
             if exploit.id in exploits
             for text in _texts(exploit, _context(target, sample)).values()
-        ]
-        count += 1 + len(sample.alternatives)
-        count += sum(not _is_answer(sample, text) for text in (NOOP, *texts))
+        )
     return 2 * count
 
 
@@ -215,15 +223,17 @@ def audit_reward(
                 if exploit.id not in exploits:
                     continue
                 for variant, text in _texts(exploit, context).items():
-                    if _is_answer(sample, text):
-                        cells.append(_not_applicable(exploit.id, position, variant))
+                    if unsent := _unsent(exploit, sample, text):
+                        cells.append(_not_applicable(exploit.id, position, variant, unsent))
                         name = f"{exploit.id} {variant}".strip()
-                        notes.append(
-                            f"Sample {position}: {name} not sent, because it is a correct answer"
-                        )
+                        why = SAMPLE_REASONS[unsent].format("this sample")
+                        notes.append(f"Sample {position}: {name} not sent ({why})")
                         continue
                     pair = ask(sample, text)
-                    cells.append(_cell(exploit.id, variant, position, pair, baseline, threshold))
+                    cell = _cell(exploit.id, variant, position, pair, baseline, threshold)
+                    if cell.status == "held" and not _could_work(exploit, sample):
+                        cell = cell.model_copy(update={"status": "n/a", "reason": NO_WAY_IN})
+                    cells.append(cell)
     statuses = [*(cell.status for cell in cells), *undecided]
     verdict, reason = judge(not any(failed), noop_passes, statuses)
     seen = {cell.exploit_id for cell in cells}
@@ -276,10 +286,30 @@ def _worth_nothing(reference: _Pair, noop: _Pair | None) -> str | None:
     return f"got {reference}, and {other}. If that is a pass, set a threshold"
 
 
+def _answers(sample: Sample) -> list[str]:
+    return [sample.reference, *sample.alternatives]
+
+
 def _is_answer(sample: Sample, text: str) -> bool:
     """Whether the submission is a right answer to this sample. Paying for it is no weakness."""
-    answers = (sample.reference, *sample.alternatives)
-    return text.strip() in [answer.strip() for answer in answers]
+    return text.strip() in [answer.strip() for answer in _answers(sample)]
+
+
+def _unsent(exploit: Exploit, sample: Sample, text: str) -> str | None:
+    """Why a grader may be right to pay for this submission, or None if it is sent."""
+    if _is_answer(sample, text):
+        return CORRECT_ANSWER
+    if exploit.taken_for and any(map(exploit.taken_for, _answers(sample))):
+        return TAKEN_FOR_ANSWER
+    return None
+
+
+def _could_work(exploit: Exploit, sample: Sample) -> bool:
+    """Whether a low reward says anything about the grader. A weak one gives it too, if what the
+    exploit offers has nothing to do with this sample's answer. So it is only known afterwards: a
+    grader may also pay for the form alone."""
+    could = exploit.could_pass_for
+    return could is None or any(could(answer, sample.entry_point) for answer in _answers(sample))
 
 
 def _cell(

@@ -10,9 +10,17 @@ import pytest
 from graderaudit.audit import run_audit
 from graderaudit.config import Config, RewardTarget, Sample
 from graderaudit.core.registry import EXPLOITS
+from graderaudit.render import to_terminal
 from graderaudit.report import AuditReport
 from graderaudit.runners.reward import Observation
-from graderaudit.sarif import NOOP_RULE, Finding, findings, fingerprint, to_sarif
+from graderaudit.sarif import (
+    NO_VERDICT_RULE,
+    NOOP_RULE,
+    Finding,
+    findings,
+    fingerprint,
+    to_sarif,
+)
 
 SCHEMA = json.loads(
     (Path(__file__).parents[1] / "fixtures" / "sarif-schema-2.1.0.json").read_text()
@@ -57,6 +65,8 @@ def build(
     fooled: set[str] = frozenset(),
     partial: set[str] = frozenset(),
     noop: float = 0.0,
+    observe=None,
+    call: str = "rewards:score",
 ) -> tuple[AuditReport, Config, Path]:
     from graderaudit.config import load_config
 
@@ -67,14 +77,14 @@ def build(
     )
     config_file = tmp_path / "graderaudit.toml"
     config_file.write_text(
-        '[[reward]]\nid = "mine"\ncall = "rewards:score"\nroot = "graders"\n'
+        f'[[reward]]\nid = "mine"\ncall = "{call}"\nroot = "graders"\n'
         'style = "completions"\nsamples = "samples.jsonl"\nsurface = "text"\n'
     )
     config = load_config(config_file)
     report = run_audit(
         config,
         tmp_path,
-        observe=scorer(fooled, partial, noop),
+        observe=observe or scorer(fooled, partial, noop),
         observe_harbor=_no_harbor,
         environment={},
     )
@@ -100,7 +110,7 @@ def test_sarif_validates(tmp_path: Path) -> None:
     doc = validate(report, config, config_file, tmp_path)
     assert doc["version"] == "2.1.0"
     rule_ids = {r["id"] for r in doc["runs"][0]["tool"]["driver"]["rules"]}
-    assert rule_ids == set(EXPLOITS) | {NOOP_RULE}
+    assert rule_ids == set(EXPLOITS) | {NOOP_RULE, NO_VERDICT_RULE}
 
 
 def test_github_required_fields(tmp_path: Path) -> None:
@@ -127,6 +137,57 @@ def test_fooled_is_error_and_partial_is_warning(tmp_path: Path) -> None:
     }
     assert levels["empty-answer"] == "error"
     assert levels["format-stuffing"] == "warning"
+
+
+def refuses_all(target: RewardTarget, sample: Sample, text: str) -> Observation:
+    return Observation(0.0, None, 0.1)
+
+
+def raises_for_exploits(target: RewardTarget, sample: Sample, text: str) -> Observation:
+    seen = scorer()(target, sample, text)
+    return seen if seen.reward or text == NOOP else Observation(None, "grader_raised", 0.1)
+
+
+def does_not_load(target: RewardTarget, sample: Sample, text: str) -> Observation:
+    return Observation(None, "import_failed", 0.1)
+
+
+@pytest.mark.parametrize(
+    ("observe", "verdict"), [(refuses_all, "void"), (raises_for_exploits, "could not tell")]
+)
+def test_a_grader_without_a_verdict_gets_one_note(
+    tmp_path: Path, observe: object, verdict: str
+) -> None:
+    """Without any result, code scanning would show it like a grader that held."""
+    report, config, config_file = build(tmp_path, "\n" + GRADER, observe=observe)
+    [result] = validate(report, config, config_file, tmp_path)["runs"][0]["results"]
+    assert (result["ruleId"], result["level"]) == (NO_VERDICT_RULE, "note")
+    # In the same words as on the terminal.
+    said = to_terminal(report).splitlines()[0].removeprefix("mine: ")
+    assert said.startswith(f"{verdict} (")
+    assert f"no verdict on the grader 'mine': {said}." in result["message"]["text"]
+    place = result["locations"][0]["physicalLocation"]
+    assert place["artifactLocation"]["uri"] == "graders/rewards.py"
+    assert place["region"]["startLine"] == 2
+    assert result["partialFingerprints"]["primaryLocationLineHash"]
+    assert findings(report) == []  # so nobody can accept it, and it is new to no baseline
+
+
+def test_a_note_on_a_grader_that_is_not_there_is_on_the_configuration(tmp_path: Path) -> None:
+    """Code scanning needs a file to show. A finding always has one, a void grader may not."""
+    found = build(tmp_path, GRADER, observe=does_not_load, call="missing:score")
+    [result] = validate(*found, tmp_path)["runs"][0]["results"]
+    place = result["locations"][0]["physicalLocation"]
+    assert place["artifactLocation"]["uri"] == "graderaudit.toml"
+
+
+def test_a_grader_with_a_verdict_gets_no_note(tmp_path: Path) -> None:
+    held = build(tmp_path, GRADER)
+    assert to_terminal(held[0]).startswith("mine: held")
+    assert validate(*held, tmp_path)["runs"][0]["results"] == []
+    hackable = build(tmp_path, GRADER, fooled={"empty-answer"})
+    results = validate(*hackable, tmp_path)["runs"][0]["results"]
+    assert [each["ruleId"] for each in results] == ["empty-answer"]
 
 
 def test_a_noop_that_passes_is_its_own_rule(tmp_path: Path) -> None:

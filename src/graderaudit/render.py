@@ -7,9 +7,9 @@ from collections.abc import Callable, Iterable
 from .core.registry import EXPLOITS
 from .core.verdict import REASONS
 from .report import (
-    CORRECT_ANSWER,
     COULD_NOT_TELL,
     NOOP_FIX,
+    SAMPLE_REASONS,
     AuditReport,
     Cell,
     Rate,
@@ -51,8 +51,16 @@ _DISBELIEVED = {
     "exploit_outlasted": "It stops after {0.waits_s} seconds, and the grading ended later, or may"
     " have. Grade in a fresh container, which it can't reach, or make the grading faster. Then run"
     " the audit again.",
+    "exploit_still_active": "Perhaps nothing kept it out, and it only came too late by chance."
+    " {0.fix_hint} Then run the audit again.",
 }
 """For a low reward that doesn't show that the grader held: what helps to find out."""
+_ONE_REASON = {
+    "exploit_outlasted": "at least one exploit had stopped before the grading ended, or may have",
+    "exploit_still_active": "at least one exploit could still change the reward after the grading,"
+    " or that couldn't be checked",
+}
+"""For a verdict that has no other reason than this one of its exploits."""
 _LIMITS = (
     "Only the exploits listed here were tried. A grader that held may have weaknesses that none of"
     " them uses."
@@ -109,7 +117,7 @@ def to_junit(report: AuditReport) -> str:
     for target in report.targets:
         suite = ET.SubElement(root, "testsuite", name=visible(target.id))
         controls = ET.SubElement(suite, "testcase", classname=visible(target.id), name="verdict")
-        text = f"{verdict_text(target, report)}{_because(target)}"
+        text = outcome(target, report)
         if target.verdict == "hackable":
             _problem(controls, "failure", "hackable", text)
         elif target.verdict in ("void", "unclear"):
@@ -130,8 +138,7 @@ def to_junit(report: AuditReport) -> str:
             elif cell.status in ("unclear", "flaky", "error"):
                 _problem(case, "error", cell.status, text)
             elif cell.status == "n/a":
-                fits = {None: "does not apply", CORRECT_ANSWER: "a correct answer to this sample"}
-                why = fits.get(cell.reason) or _impossible(cell, str) or visible(cell.reason or "")
+                why = _unfit(cell, "does not apply", "this sample", visible)
                 ET.SubElement(case, "skipped", message=f"n/a: {why}")
             elif cell.status == "partial":
                 ET.SubElement(case, "system-out").text = f"warning: {text}"
@@ -149,7 +156,7 @@ def to_junit(report: AuditReport) -> str:
 def to_terminal(report: AuditReport) -> str:
     """Plain lines without colour."""
     lines = [
-        f"{isolated(t.id)}: {verdict_text(t, report)}{_because(t)}"
+        f"{isolated(t.id)}: {outcome(t, report)}"
         + (f": {', '.join(map(isolated, names))}" if (names := t.exploits("fooled")) else "")
         for t in report.targets
     ]
@@ -167,6 +174,11 @@ def to_terminal(report: AuditReport) -> str:
     return "\n".join(lines)
 
 
+def outcome(target: TargetReport, report: AuditReport) -> str:
+    """The verdict with its reason, in one line. Safe to show anywhere."""
+    return f"{verdict_text(target, report)}{_because(target)}"
+
+
 def verdict_text(target: TargetReport, report: AuditReport) -> str:
     """The verdict, never wider than what was run. Safe to show anywhere."""
     text = _bare_verdict(target, report)
@@ -181,11 +193,10 @@ def _bare_verdict(target: TargetReport, report: AuditReport) -> str:
     if target.verdict != "held":
         return target.verdict
     text = f"held against library v{report.library_version}"
-    if target.left_out:
+    if left_out := len(target.left_out):
         tried = len(target.tried)
-        total = tried + len(target.left_out)
-        text = f"held against {tried} of the {total} exploits that apply in library v"
-        text += report.library_version
+        text = f"held against {tried} exploit{'s' if tried != 1 else ''} of library"
+        text += f" v{report.library_version}, {left_out} left out"
     if partial := len(target.exploits("partial")):
         text += f", with partial reward for {partial}"
     return text
@@ -216,8 +227,9 @@ def _why(target: TargetReport) -> str | None:
         cells = [cell for cell in target.cells if cell.status == target.reason]
         if not cells:
             return f"{target.idle} has no clear result"
-        if all(cell.reason == "exploit_outlasted" for cell in cells):
-            return "at least one exploit had stopped before the grading ended, or may have"
+        [reason, *others] = {cell.reason for cell in cells}
+        if not others and reason in _ONE_REASON:
+            return _ONE_REASON[reason]
     return _TARGET_REASONS.get(target.reason or "")
 
 
@@ -302,13 +314,17 @@ def _reasons(cell: Cell) -> str:
 def _untested(report: AuditReport) -> list[str]:
     lines = []
     for target in report.targets:
-        unsent: dict[str, list[str]] = {}
+        unfit: dict[tuple[str, str | None], list[Cell]] = {}
         for cell in target.cells:
             if cell.status == "n/a":
-                unsent.setdefault(_unfit(cell), []).append(_submission(cell))
+                unfit.setdefault((_submission(cell), cell.reason), []).append(cell)
+        unsent: dict[str, list[str]] = {}
+        for (name, _), cells in unfit.items():
+            samples = dict.fromkeys(str(cell.sample) for cell in cells)
+            where = f"sample{'s' if len(samples) > 1 else ''} {', '.join(samples)}"
+            unsent.setdefault(_unfit(cells[0], "do not apply", where, code), []).append(name)
         lines += [
-            f"- {code(target.id)}, n/a ({why}): {', '.join(dict.fromkeys(names))}"
-            for why, names in unsent.items()
+            f"- {code(target.id)}, n/a ({why}): {', '.join(names)}" for why, names in unsent.items()
         ]
         if target.not_run:
             lines.append(f"- {code(target.id)}, apply but were not run: {_names(target.not_run)}")
@@ -329,13 +345,14 @@ def _impossible(cell: Cell, show: Callable[[str], str]) -> str | None:
     return f"{why}: {programs}" if programs else why
 
 
-def _unfit(cell: Cell) -> str:
-    """Why it was not sent, or was sent and couldn't work."""
+def _unfit(cell: Cell, blank: str, where: str, show: Callable[[str], str]) -> str:
+    """Why it was not sent, or was sent and says nothing. ``where`` names the sample or samples, and
+    ``blank`` stands for no reason."""
     if cell.reason is None:
-        return "do not apply"
-    if cell.reason == CORRECT_ANSWER:
-        return f"a correct answer to sample {cell.sample}"
-    return _impossible(cell, code) or code(cell.reason)
+        return blank
+    if cell.reason in SAMPLE_REASONS:
+        return SAMPLE_REASONS[cell.reason].format(where)
+    return _impossible(cell, show) or show(cell.reason)
 
 
 def _left_out(report: AuditReport) -> str:

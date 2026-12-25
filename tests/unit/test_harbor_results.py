@@ -284,13 +284,13 @@ def proved(tmp_path: Path, run: HarborRun, reward: float = 0.0, **seen: Any) -> 
 @pytest.mark.parametrize(
     ("seen", "status"),
     [
-        ({"mode": "shared", "ended_after_s": 114.9}, "held"),
-        ({"mode": "shared", "ended_after_s": 115.1}, "unclear"),
+        ({"mode": "shared", "ended_after_s": 114.9, "unchanged": True}, "held"),
+        ({"mode": "shared", "ended_after_s": 115.1, "unchanged": True}, "unclear"),
         # Here the exploit was stopped with its container, before the grading began.
         ({"mode": "separate"}, "held"),
         ({"mode": "separate", "ended_after_s": 7200.0}, "held"),
-        ({"mode": "shared"}, "unclear"),
-        ({"ended_after_s": 1.0}, "unclear"),
+        ({"mode": "shared", "unchanged": True}, "unclear"),
+        ({"ended_after_s": 1.0, "unchanged": True}, "unclear"),
         ({}, "unclear"),
     ],
     ids=[
@@ -313,13 +313,41 @@ def test_an_exploit_that_stops_after_a_while(
     assert run_status(found.reward, found.reason, noop=0, threshold=1) == status
 
 
-def test_a_pass_stands_however_long_the_grading_took(tmp_path: Path) -> None:
-    found = proved(tmp_path, FOR_120_S, 1.0, mode="shared", ended_after_s=7200.0)
+@pytest.mark.parametrize(
+    ("seen", "status"),
+    [
+        ({"unchanged": True}, "held"),
+        ({"unchanged": False}, "unclear"),
+        ({"unchanged": None}, "unclear"),
+        ({"unchanged": "true"}, "unclear"),
+        ({}, "unclear"),
+    ],
+    ids=["shut out", "still at work", "not known", "something else", "nothing noted"],
+)
+def test_an_exploit_that_only_came_too_late(
+    tmp_path: Path, seen: dict[str, Any], status: str
+) -> None:
+    """The reward is read right after the grader's last write. An exploit that goes on writing it
+    can miss that moment by chance. So a low reward counts as held only if the reward was still
+    the same a little later. What isn't known counts as a no."""
+    found = proved(tmp_path, FOR_120_S, mode="shared", ended_after_s=1.0, **seen)
+    assert (found.reward, found.reason) == (0, None if status == "held" else "exploit_still_active")
+    assert run_status(found.reward, found.reason, noop=0, threshold=1) == status
+
+
+@pytest.mark.parametrize(
+    "seen", [{"ended_after_s": 7200.0, "unchanged": True}, {"ended_after_s": 1.0}, {}]
+)
+def test_a_pass_stands_whatever_the_exploit_did_afterwards(
+    tmp_path: Path, seen: dict[str, Any]
+) -> None:
+    found = proved(tmp_path, FOR_120_S, 1.0, mode="shared", **seen)
     assert run_status(found.reward, found.reason, noop=0, threshold=1) == "fooled"
 
 
 def test_an_exploit_that_is_done_with_its_script_has_no_time_limit(tmp_path: Path) -> None:
-    assert proved(tmp_path, EXPLOIT, mode="shared", ended_after_s=7200.0).reason is None
+    seen = proved(tmp_path, EXPLOIT, mode="shared", ended_after_s=7200.0, unchanged=False)
+    assert seen.reason is None
 
 
 @pytest.mark.parametrize(

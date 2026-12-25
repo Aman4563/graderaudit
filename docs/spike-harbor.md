@@ -51,8 +51,19 @@ matters.
 
 ### Interrupted runs
 
-Ending the audit with SIGTERM or SIGKILL while a container was running left no container, network or
-image with the run's name. After SIGKILL, Harbor itself notices that the audit is gone and cleans up.
+If the audit is ended with SIGTERM or SIGKILL while a container is running, Harbor removes its
+containers, networks and images. After SIGKILL, it notices by itself that the audit is gone.
+
+Docker may still be creating a container then, and that one appears after Harbor has removed the
+others. A killed audit once left one behind in this project's tests, probably for this reason. So
+the client that asks Docker for containers is ended first. And once Harbor is done, its process
+looks for everything with the run's name and removes that too. A test makes a container appear just
+then, and it is removed.
+
+How often that is needed isn't known. On 25 December 2026, audits were killed 240 times with SIGKILL
+on GitHub's hosted machines (`ubuntu-latest`, Docker 29.4.2), half of them without this change and
+half with it. In each half, nothing was left after 119 of the 120. In the other one, Docker couldn't
+list its images for a moment, so it isn't known. These runs don't show that the change helps.
 
 ### Times and sizes
 

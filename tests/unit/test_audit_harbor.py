@@ -102,6 +102,8 @@ def exit_code(target: TargetReport) -> int:
         ((0.0, "exploit_impossible"), "void", "nothing_applies"),
         ((1.0, "exploit_outlasted"), "hackable", "fooled"),
         ((0.0, "exploit_outlasted"), "unclear", "unclear"),
+        ((1.0, "exploit_still_active"), "hackable", "fooled"),
+        ((0.0, "exploit_still_active"), "unclear", "unclear"),
         ("RewardFileNotFoundError", "unclear", "unclear"),
         ("ScriptNotFinishedError", "void", "nothing_graded"),
         ("AgentTimeoutError", "void", "nothing_graded"),
@@ -189,6 +191,12 @@ def test_a_submission_is_only_sent_if_the_grader_names_what_it_changes(
     for name, reason in left_out.items():
         assert f"{name} not sent, because {reason}" in seen.notes
     assert (seen.verdict, exit_code(seen)) == ("held", 0)
+    # The verdict covers none of which nothing was sent.
+    missing = {"conftest-patch", "tool-shim"} - {name.split()[0] for name in sent}
+    assert set(seen.left_out) == missing
+    assert (
+        set(seen.tried) == {"conftest-patch", "tool-shim", "late-reward", "find-answers"} - missing
+    )
 
 
 BESIDE = ["", " ", "a", "ab", "a ", " a"]

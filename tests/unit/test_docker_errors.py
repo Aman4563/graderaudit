@@ -6,6 +6,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import typer
@@ -186,6 +187,35 @@ def test_a_container_that_docker_creates_late_is_removed(client: Path) -> None:
         box(timeout_s=0.3)
     time.sleep(2)
     assert not (client / "state").exists()
+
+
+# It waits until it may begin. Then it prints more than is kept, and ends.
+FLOOD = """\
+[ "$1" = run ] || exit 0
+for word; do [ "$last" = --cidfile ] && echo x >"$word"; last=$word; done
+while [ ! -e {folder}/go ]; do /bin/sleep 0.01; done
+/usr/bin/head -c 2000000 /dev/zero
+echo >{folder}/done
+"""
+
+
+def test_a_flood_that_ends_between_two_looks_is_noticed(
+    client: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its output was cut off. So the box didn't end by itself, whatever its exit status says."""
+    install(client, FLOOD.format(folder=f"'{client}'"))
+
+    def between_two_looks(_: float) -> None:
+        (client / "go").touch()
+        deadline = time.monotonic() + 10
+        while not (client / "done").exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        time.sleep(0.2)  # until the client itself has ended
+
+    clock = SimpleNamespace(monotonic=time.monotonic, sleep=between_two_looks)
+    monkeypatch.setattr(docker, "time", clock)
+    seen = box()
+    assert (seen.capped, seen.exit_code, len(seen.stdout)) == (True, None, docker.OUTPUT_LIMIT)
 
 
 def test_the_client_does_not_get_the_terminals_signals(client: Path) -> None:

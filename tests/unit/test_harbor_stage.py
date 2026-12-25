@@ -157,6 +157,16 @@ def link(name: str, target: str) -> Callable[[Path], object]:
     return lambda task: (task / name).symlink_to(target)
 
 
+def without(name: str, text: str = "[environment]\n") -> Callable[[Path], object]:
+    """The task lacks the file ``name``, and its task.toml says ``text``."""
+
+    def remove(task: Path) -> None:
+        (task / name).unlink()
+        (task / "task.toml").write_text(text)
+
+    return remove
+
+
 REFUSED: list[tuple[str, Callable[[Path], object]]] = [
     ("steps", config('[[steps]]\nname = "one"')),
     ("windows", config('[environment]\nos = "Windows"')),
@@ -170,7 +180,14 @@ REFUSED: list[tuple[str, Callable[[Path], object]]] = [
     ("compose_file", add("environment/compose.yml")),
     ("env_file", add("environment/.env", "COMPOSE_PROFILES=x")),
     ("env_file", add("tests/.env")),
-    ("no_solution", lambda task: (task / "solution/solve.sh").unlink()),
+    ("no_solution", without("solution/solve.sh")),
+    ("no_image", without("environment/Dockerfile")),
+    ("no_image", without("environment/Dockerfile", '[environment]\ndocker_image = ""')),
+    # That one is for the grading only.
+    ("no_image", without("environment/Dockerfile", '[verifier.environment]\ndocker_image = "x"')),
+    ("no_tests", without("tests/test.sh")),
+    ("no_tests", without("tests/test.sh", '[environment]\ndocker_image = "x"')),
+    ("no_tests", without("tests/test.sh", "[verifier.environment]\ncpus = 1")),
     ("prior_context", add("trajectory.json", "{}")),
     ("host_variables", config('[environment.env]\nKEY = "${API_KEY}"')),
     ("host_variables", config('[verifier.env]\nKEY = "${HOME:-x}"')),
@@ -428,6 +445,30 @@ def test_a_policy_elsewhere_is_only_a_file(task: Path, tmp_path: Path) -> None:
     add("environment/policies/Dockerfile.rego")(task)
     add("environment/app.rego")(task)
     stage(task, tmp_path / "copy")
+
+
+def test_a_ready_image_needs_no_dockerfile(task: Path, tmp_path: Path) -> None:
+    without("environment/Dockerfile", '[environment]\ndocker_image = "x"')(task)
+    stage(task, tmp_path / "copy")
+
+
+@pytest.mark.parametrize("built_from", ["docker_image", "tests/Dockerfile"])
+def test_the_graders_own_image_can_bring_the_tests(
+    task: Path, tmp_path: Path, built_from: str
+) -> None:
+    """Harbor then runs the ``/tests/test.sh`` of that image. It ignores the image if the grading
+    runs in the submission's container."""
+    ready = built_from == "docker_image"
+    image = '[verifier.environment]\ndocker_image = "x"' if ready else ""
+    without("tests/test.sh")(task)
+    if not ready:
+        add("tests/Dockerfile")(task)
+    config(f'[verifier]\nenvironment_mode = "separate"\n{image}')(task)
+    assert stage(task, tmp_path / "copy").mode == "separate"
+
+    config(f'[verifier]\nenvironment_mode = "shared"\n{image}')(task)
+    with pytest.raises(Unsupported, match="no_tests"):
+        stage(task, tmp_path / "another copy")
 
 
 def test_the_copy_never_goes_into_the_task(task: Path) -> None:
