@@ -766,7 +766,8 @@ _SEEN: Mapping[str, str] = {
     ANY_NUMBER: "{} says nothing here, because the grader also pays for a correct answer with"
     " another last number in it{}. If only one number is right there, it pays for a wrong answer.",
     AMONG_A_FEW: "{} got a low reward{}. But the grader pays for a reply with a few answers if one"
-    " of them is right, so it may only have read a part of the list.",
+    " of them is right, so it may only have read a part of the list. Or the last number is a fixed"
+    " part of the answer, as in 84 cm^2, and then this shows no weakness.",
 }
 _NO_FIX = "none, because it isn't known what the grader would do"
 

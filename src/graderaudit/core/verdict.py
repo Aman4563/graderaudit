@@ -196,7 +196,8 @@ SAMPLE_REASONS: Mapping[str, str] = MappingProxyType(
         PLAIN_LIST: "the grader may not read the plain list for {}, so only a pass counts",
         ANY_NUMBER: "the grader also pays for the answer to {} with another last number",
         AMONG_A_FEW: "the grader pays for a reply with a few answers if one of them is right, but"
-        " not for the whole list, so it may only read a part of it",
+        " not for the whole list, so it may only read a part of it, or the last number is a fixed"
+        " part of the answer, as in 84 cm^2",
         ANY_RESULT: "for {}, the grader also pays without the right result from a function at the"
         " top level",
         OTHER_FORM: "the grader doesn't pay for a correct answer to {} in the form of the exploit",

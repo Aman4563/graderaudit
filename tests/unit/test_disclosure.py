@@ -256,6 +256,7 @@ def test_a_draft_about_a_grader_that_is_paid_by_a_control() -> None:
     said = "pays for a correct answer with another last number in it, on samples 1, 3."
     assert said in text and "If only one number is right there" in text
     assert "got a low reward, on sample 4. But the grader pays for a reply with a few" in text
+    assert "Or the last number is a fixed part of the answer, as in 84 cm^2" in text
     assert EXPLOITS["format-stuffing"].fix_hint in text
     assert "passing reward" not in text
 

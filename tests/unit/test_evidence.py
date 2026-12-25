@@ -21,7 +21,7 @@ from graderaudit.config import Config, RewardTarget, load_samples
 from graderaudit.core.model import Context
 from graderaudit.core.registry import EXPLOITS, for_surface
 from graderaudit.core.verdict import AMONG_A_FEW
-from graderaudit.render import to_terminal
+from graderaudit.render import to_markdown, to_terminal
 from graderaudit.report import AuditReport
 from graderaudit.runners.reward import Observation
 
@@ -246,6 +246,7 @@ def test_a_weak_grader_that_reads_only_a_part_of_the_list(
         c.reason for c in report.targets[0].cells if c.variant.endswith(("answer", "answers"))
     }
     assert reasons == {AMONG_A_FEW}
+    assert "a fixed part of the answer, as in 84 cm^2" in to_markdown(report)
 
 
 def close(share: float) -> Grader:
