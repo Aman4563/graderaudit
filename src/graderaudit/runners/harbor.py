@@ -775,8 +775,12 @@ def left_over(name: str) -> dict[str, list[str]]:
         "network": ("network", "ls", "--no-trunc", "--format", project),
         "image": ("image", "ls", "--format", "{{.Repository}}:{{.Tag}}\t{{.Repository}}"),
     }.items():
-        listed = control(*arguments)
-        if listed.returncode != 0:
+        for _ in range(5):  # it can fail for a moment while Docker removes something in the list
+            listed = control(*arguments)
+            if listed.returncode == 0:
+                break
+            time.sleep(0.5)
+        else:
             raise fail(f"Docker could not list each {kind}", listed)
         lines = [line.split("\t") for line in listed.stdout.decode("utf-8", "replace").splitlines()]
         found[kind] = [line[0] for line in lines if len(line) == 2 and line[1].startswith(name)]

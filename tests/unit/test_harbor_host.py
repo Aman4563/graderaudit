@@ -24,6 +24,7 @@ from graderaudit.runners.harbor import (
     docker_folder,
     environment,
     job,
+    left_over,
     limit_containers,
     new_name,
     observe_harbor,
@@ -738,6 +739,38 @@ def test_a_failing_docker_does_not_keep_files_on_this_machine(
         "repo/config",
     ]
     assert not [name for name in ("docker", "scripts", "tmp") if (tmp_path / name).exists()]
+
+
+SOMETIMES = """\
+cd {folder}
+[ "$1" = image ] || exit 0
+echo >> asked
+[ $(wc -l < asked) -gt {fails} ] || {{ echo "content digest not found" >&2; exit 1; }}
+printf '{name}:latest\\t{name}\\n'
+"""
+
+
+@pytest.mark.parametrize("fails", [0, 1, 3])
+def test_a_list_that_fails_for_a_moment_is_asked_for_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fails: int
+) -> None:
+    """Docker's list of images fails while one of them is being removed, also by somebody else."""
+    name = new_name()
+    text = SOMETIMES.format(folder=tmp_path, fails=fails, name=name)
+    client = script(tmp_path / "bin/docker", text)
+    monkeypatch.setenv("PATH", f"{client.parent}:/usr/bin:/bin")
+    assert left_over(name) == {"container": [], "network": [], "image": [f"{name}:latest"]}
+    assert (tmp_path / "asked").read_text().count("\n") == fails + 1
+
+
+def test_a_list_that_goes_on_failing_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Otherwise it would look as if nothing was left."""
+    client = script(tmp_path / "bin/docker", SOMETIMES.format(folder=tmp_path, fails=99, name="x"))
+    monkeypatch.setenv("PATH", f"{client.parent}:/usr/bin:/bin")
+    with pytest.raises(DockerError, match="could not list each image: content digest not found"):
+        left_over(new_name())
 
 
 # --- the reason when the audit stopped Harbor
