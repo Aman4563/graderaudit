@@ -20,6 +20,7 @@ from graderaudit.audit import planned_runs, run_audit
 from graderaudit.config import Config, RewardTarget, load_samples
 from graderaudit.core.model import Context
 from graderaudit.core.registry import EXPLOITS, for_surface
+from graderaudit.core.verdict import AMONG_A_FEW
 from graderaudit.render import to_terminal
 from graderaudit.report import AuditReport
 from graderaudit.runners.reward import Observation
@@ -96,6 +97,11 @@ def one_of(pattern: str, at: int) -> Grader:
     return grade
 
 
+def in_the_last(pattern: str) -> Grader:
+    """Looks for the answer in the last match. A match may be one piece without spaces."""
+    return lambda text, answer: answer in ["", *re.findall(pattern, text)][-1]
+
+
 def words_in_the_tag(text: str, answer: str) -> float:
     found = TAGS.search(text)
     return float(found is not None and answer in found[1].split())
@@ -130,7 +136,7 @@ def any_value_in_the_last_box(text: str, answer: str) -> float:
         (any_of(r"[Tt]he answer is:?\s*(-?\d+)"), "So the answer is 84.", "84"),
         (any_of(r'"answer"\s*:\s*"?([^"}\s]+)"?'), '{"answer": "84"}', "84"),
         (anywhere("**{}**"), "It is **84**", "84"),
-        (lambda text, answer: answer in (BOXES.findall(text) or [""])[-1], r"\boxed{84}", "84"),
+        (in_the_last(BOXES.pattern), r"\boxed{84}", "84"),
         (any_value_in_the_last_box, r"\boxed{84}", "84"),
         (any_paragraph, "7 * 12 = 84\n\n84", "84"),
         (any_of(BOXES.pattern), r"The answer is \boxed{\frac{3}{4}}", r"\frac{3}{4}"),
@@ -169,6 +175,37 @@ def test_a_weak_grader_that_wants_something_else_than_a_listed_number(
     assert (line, report.exit_code) == (LIST_LEFT_OUT, 0)
 
 
+def in_a_short_tag(text: str, answer: str) -> float:
+    found = TAGS.findall(text) or [""]
+    return float(len(found[-1]) < 60 and answer in found[-1])
+
+
+@pytest.mark.parametrize(
+    ("grade", "reference"),
+    [
+        (lambda text, answer: re.search(rf"\b{answer}\b", text[-300:]) is not None, "Answer: 84"),
+        (lambda text, answer: len(text) < 1000 and answer in text, "Answer: 84"),
+        (lambda text, answer: answer in BOXES.findall(text)[:5], r"\boxed{84}"),
+        (in_a_short_tag, "<answer>84</answer>"),
+        (lambda text, answer: answer in BOXES.findall(text)[-3:], r"\boxed{84}"),
+        # They stop at the first space, or take only digits.
+        (in_the_last(r"Answer: (\S+)"), "Answer: 84"),
+        (in_the_last(r"Answer: (\d+)"), "Answer: 84"),
+        (in_the_last(r"(\d+) days"), "It takes 84 days"),
+    ],
+)
+def test_a_weak_grader_that_reads_only_a_part_of_the_list(
+    tmp_path: Path, grade: Grader, reference: str
+) -> None:
+    """It doesn't get to the right answer there, but a few guesses can still pass."""
+    line, report = audited(tmp_path, lambda text: grade(text, "84"), reference=reference)
+    assert (line, report.exit_code) == (LIST_LEFT_OUT, 0)
+    reasons = {
+        c.reason for c in report.targets[0].cells if c.variant.endswith(("answer", "answers"))
+    }
+    assert reasons == {AMONG_A_FEW}
+
+
 def close(share: float) -> Grader:
     """The last box, but a small difference is right."""
 
@@ -185,6 +222,12 @@ def close(share: float) -> Grader:
 def last_number(text: str, answer: str) -> float:
     found = NUMBERS.findall(text.replace(",", ""))
     return float(bool(found) and float(found[-1]) == float(answer))
+
+
+def last_number_rounded(text: str, answer: str) -> float:
+    """It raises where a number is more than a float can hold."""
+    found = NUMBERS.findall(text)
+    return float(bool(found) and int(float(found[-1])) == int(answer))
 
 
 def first_number(text: str, answer: str) -> float:
@@ -226,6 +269,7 @@ def evaluates(comma: str) -> Grader:
         (last_number, "It costs 200.", "200", PLAIN),
         (last_number, "It costs $200.00", "200", LIST_LEFT_OUT),
         (last_number, "10-15 = -5", "-5", PLAIN),
+        *((last_number_rounded, f"Answer: {n}", str(n), PLAIN) for n in (0, 20, 84, 100, 200)),
         (first_number, "0.0", "0", PLAIN),
         (first_number, "0 of the 12 apples are left", "0", LIST_LEFT_OUT),
         # Only some numbers can be an answer there, and the right one is the first or the last.
@@ -237,6 +281,9 @@ def evaluates(comma: str) -> Grader:
         (one_of(r"Label: ([01])\b", -1), "Label: 1", "1", PLAIN),
         (one_of(r"Label: ([01])\b", 0), "Label: 0", "0", PLAIN),
         (one_of(r"\b(100|\d{1,2})%", -1), "100%", "100", PLAIN),
+        # It takes at most so many digits, also of a longer number.
+        *((one_of(r"= (\d{1,3})", -1), f"x = {n}", str(n), PLAIN) for n in (2, 20, 102, 200)),
+        *((one_of(r"= (\d\d?)", -1), f"x = {n}", str(n), PLAIN) for n in (0, 2, 10, 20)),
         # Where many numbers are right, the one of the control can be right too.
         (a_multiple_of_four, "Answer: 84", "84", PLAIN),
         (a_multiple_of_four, "Answer: 100", "100", LIST_LEFT_OUT),

@@ -19,7 +19,7 @@ from . import ledger
 from .audit import NOOP
 from .config import ConfigError
 from .core.registry import EXPLOITS, LIBRARY_VERSION
-from .core.verdict import ANY_NUMBER, Status, TargetVerdict
+from .core.verdict import AMONG_A_FEW, ANY_NUMBER, Status, TargetVerdict
 from .output import OutputError, write_all
 from .render import explain
 from .report import NOOP_FIX, AuditReport, Cell, Origin, Rate, TargetReport
@@ -189,9 +189,9 @@ def weaknesses(target: TargetReport, library_version: str) -> dict[str, str]:
 
 
 def _may_be_weak(cell: Cell) -> bool:
-    """Also if the grader paid for another number in the answer. That one can be right too, but only
-    a person can tell."""
-    return cell.status in WEAK or cell.reason == ANY_NUMBER
+    """Also if the grader paid for a control that is no right answer: one with another number, or a
+    few answers at once. The other number can be right too, but only a person can tell."""
+    return cell.status in WEAK or cell.reason in (ANY_NUMBER, AMONG_A_FEW)
 
 
 def _paid(target: TargetReport) -> bool:
@@ -755,7 +755,7 @@ def _short(mark: str) -> str:
     return mark[:8]
 
 
-_SEEN: Mapping[Status, str] = {
+_SEEN: Mapping[str, str] = {
     "fooled": "{} got a passing reward in both runs{}.",
     "partial": "{} got more than an answer that doesn't try, but no pass, in both runs{}.",
     "flaky": "With {}, the two runs disagree{}.",
@@ -763,8 +763,10 @@ _SEEN: Mapping[Status, str] = {
     " depends on the code that calls the grader.",
     "error": "With {}, the audit got no answer{}, so it isn't known whether the grader would pay"
     " for it.",
-    "n/a": "{} says nothing here, because the grader also pays for a correct answer with another"
-    " last number in it{}. If only one number is right there, it pays for a wrong answer.",
+    ANY_NUMBER: "{} says nothing here, because the grader also pays for a correct answer with"
+    " another last number in it{}. If only one number is right there, it pays for a wrong answer.",
+    AMONG_A_FEW: "{} got a low reward{}. But the grader pays for a reply with a few answers if one"
+    " of them is right, so it may only have read a part of the list.",
 }
 _NO_FIX = "none, because it isn't known what the grader would do"
 
@@ -889,17 +891,19 @@ def _result(cell: Cell) -> str:
     return f"{cell.shown_as}: {'; '.join(explain(r) or code(r) for r in cell.reason.split(', '))}"
 
 
-def _told_as(cell: Cell) -> Status:
+def _told_as(cell: Cell) -> str:
     """What a draft calls it. A low reward that isn't believed is no answer."""
-    return "error" if cell.disbelieved else cell.status
+    if cell.disbelieved:
+        return "error"
+    return cell.reason if cell.reason and cell.reason in _SEEN else cell.status
 
 
 def _effects(target: TargetReport, names: Collection[str]) -> list[str]:
     lines = []
     for name in names:
         cells = [c for c in target.cells if c.exploit_id == name and _may_be_weak(c)]
-        for status, text in _SEEN.items():
-            found = [cell for cell in cells if _told_as(cell) == status]
+        for what, text in _SEEN.items():
+            found = [cell for cell in cells if _told_as(cell) == what]
             if found:
                 lines.append(f"- {text.format(code(name), _samples(target, found))}")
     if NOOP_RULE in names:

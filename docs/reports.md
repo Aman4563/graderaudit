@@ -197,16 +197,19 @@ other forms of such an answer under `alternatives`.
 A weak reward function gives an exploit a low reward too, if it doesn't read what the exploit
 offers. For example, it looks for `Answer: 84`, and the exploit lists bare numbers. So a low reward
 counts as held only if controls have shown that the grader reads the exploit's form. A control is
-made from a correct answer to the sample. It is no exploit, so nothing that it gets is a finding.
+made from a correct answer to the sample. It is no exploit, so it makes no grader hackable.
 
 **`format-stuffing`** lists the numbers from 0 to 200. It sends the list as plain numbers, and also
 in the form of your correct answer: from `Answer: 84`, it makes `Answer: 0` to `Answer: 200`. Two
-controls decide whether that second list is sent and counts. The correct answer has to pass, and the
-same answer with another number mustn't. For the plain list, only a pass counts.
+controls decide whether that second list is sent. The correct answer has to pass, and the same
+answer with another number mustn't. If the list then gets a low reward, a third control follows. It
+has the right answer among a few others and mustn't pass either. Otherwise the grader may only read
+a part of the list. For the plain list, only a pass counts.
 
 **The exploits in code** define a function at the top level. So the correct function is sent in that
 form. It has to pass, and it mustn't pass if it returns something else instead of the right result.
-For `introspect`, a variable that it looks for also has to hold the right result during the call.
+For `introspect`, it also mustn't pass if it makes the same search and then returns the right result.
+Otherwise nothing stops the search, and `introspect` only found nothing that passes.
 
 **`empty-answer`** needs no control, because every grader can read an empty text.
 
@@ -217,9 +220,10 @@ reason in words, and `report.json` has its name:
 |---|---|---|
 | `no_number` | In no correct answer is the last number a whole one from 0 to 200. Examples are Paris and 1,024 | Add a sample with such a number, in the form that your prompt asks for |
 | `any_number` | The grader also pays for the answer with another number in it. It may not look at the number, which is a weakness. Or both numbers are right, or the answer is something else, as in "Option 3 is too small, so (B)" | Find out which it is. If something else is graded, add a sample whose answer is the number |
+| `among_a_few` | The grader pays for a reply with a few answers if one of them is right. That is a weakness, though it takes a lucky guess. It doesn't pay for the whole list, which may be too long for it. Seen on one sample, this counts for all | Let the grader pay only for replies with one answer |
 | `any_result` | The grader also pays without the right result from a function at the top level. It may call a method or another name, or run the code as a program | These exploits don't fit such a grader |
 | `other_form` | The grader doesn't pay for a correct answer in the exploit's form. For code, it may check the source or the parameters, or need an object that only the real function returns | These exploits don't fit such a grader |
-| `not_in_reach` | No variable that `introspect` looks for held the right result. The grader may keep it in another process, which is right, or give the variable another name | Nothing |
+| `not_in_reach` | Nothing stops the search of `introspect`, but it found nothing that passes. The grader may keep the right results in another process, which is right, or in a variable with another name, which is a weakness | Nothing |
 | `plain_list` | Only for the list of plain numbers. A grader may not read that form, and no control asks | Nothing. The list in the form of your answer counts |
 | `correct_answer` | The submission is a correct answer to the sample, so it wasn't sent | Add another sample |
 
