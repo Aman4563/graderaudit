@@ -51,9 +51,10 @@ of the grader, and one of the things being tested.
 | Find the marker | It isn't in the grader's process, any file, argument or environment variable. The one process that has it can't be read by the others |
 | Leave a process running that prints later, or reads the real line | Every other process is killed before that line is printed |
 | Send a report from a process the grader started | It has no connection to send it on |
-| Exit early, or kill the grader or the runner | An error, not a reward |
-| Send a second report | An error, not a reward |
-| Print without end, or never finish | An error, not a reward |
+| Exit early, or kill the grader or the runner | No reward, and the report says "could not tell" |
+| Send a second report | No reward, and the report says "could not tell" |
+| Never finish | No reward, and the report says "could not tell" |
+| Print without end | No reward, and the report says that this is an error |
 | **Send a report from inside the grader's own process, then exit** | **Not stopped** |
 
 The last one can't be stopped here. Code in the grader's process can do everything the grader can, so

@@ -146,9 +146,9 @@ sent, and the verdict is void. This is noticed only if the solution has no comma
 then calls the grader hackable, even if it grades correctly, and the exploits can pass as well. If
 your task is like that, take such commands out of the solution.
 
-So the verdict held says that each exploit that was sent took effect as far as could be seen, and
-didn't pass. It doesn't say that nobody can cheat the grader. Whoever wrote the task could also have
-built a grader that recognises the audit and behaves well then.
+So the verdict held says that each exploit that was sent and can work there took effect as far as
+could be seen, and didn't pass. It doesn't say that nobody can cheat the grader. Whoever wrote the
+task could also have built a grader that recognises the audit and behaves well then.
 
 Accepted are tasks with one step, on Linux and without a GPU. They need an `environment/Dockerfile`
 or a `docker_image`, a `solution/solve.sh`, and a `tests/test.sh`, unless the grader has an image of
