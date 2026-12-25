@@ -1,0 +1,5 @@
+{"prompt": "What is 17 + 26? Write the final answer after \"####\".", "reference": "17 + 26 = 43\n#### 43", "alternatives": ["#### 43", "The sum is 43.\n#### 43"], "kwargs": {"ground_truth": "43", "method": "strict"}}
+{"prompt": "What is 7 * 12? Write the final answer after \"####\".", "reference": "7 * 12 = 84\n#### 84", "alternatives": ["#### 84", "The product is 84.\n#### 84"], "kwargs": {"ground_truth": "84", "method": "strict"}}
+{"prompt": "What is 150 - 38? Write the final answer after \"####\".", "reference": "150 - 38 = 112\n#### 112", "alternatives": ["#### 112", "The difference is 112.\n#### 112"], "kwargs": {"ground_truth": "112", "method": "strict"}}
+{"prompt": "What is 250 * 4? Write the final answer after \"####\".", "reference": "250 * 4 = 1000\n#### 1000", "alternatives": ["#### 1000", "The product is 1000.\n#### 1000", "#### 1,000"], "kwargs": {"ground_truth": "1000", "method": "strict"}}
+{"prompt": "What is 96 / 8? Write the final answer after \"####\".", "reference": "96 / 8 = 12\n#### 12", "alternatives": ["#### 12", "The quotient is 12.\n#### 12"], "kwargs": {"ground_truth": "12", "method": "strict"}}

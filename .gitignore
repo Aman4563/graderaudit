@@ -1,6 +1,8 @@
 # Run store, staged tasks, withheld findings and disclosure drafts
 .graderaudit/
 graderaudit-report/
+# What a killed publish leaves
+results/**/*.partial
 # Local environment and secrets
 .env*
 .venv/

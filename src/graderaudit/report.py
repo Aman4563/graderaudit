@@ -64,6 +64,15 @@ class Cell(_Model):
         return COULD_NOT_TELL if self.status == "unclear" else self.status
 
 
+class Origin(_Model):
+    """Where a target of another project comes from, so that others can get the same files."""
+
+    repo: str
+    version: str | None
+    commit: str
+    path: str
+
+
 class TargetReport(_Model):
     id: str
     kind: Literal["reward", "harbor"]
@@ -92,6 +101,8 @@ class TargetReport(_Model):
     not_run: list[str] = []
     """Exploits that apply to this target, but were not run."""
     notes: list[str] = []
+    origin: Origin | None = None
+    """Only for a target that a lock file pins. ``run`` doesn't know it, and leaves it empty."""
 
     @computed_field  # type: ignore[prop-decorator]
     @property

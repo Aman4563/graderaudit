@@ -12,6 +12,7 @@ import traceback
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -43,13 +44,25 @@ from graderaudit.config import (
     load_config,
     load_samples,
 )
-from graderaudit.output import NAMES, OutputError, ReportFolder
+from graderaudit.disclosure import disclose as write_drafts
+from graderaudit.disclosure import publish as write_public
+from graderaudit.output import (
+    NAMES,
+    PRIVATE,
+    RESULTS,
+    OutputError,
+    ReportFolder,
+    private_folder,
+    refuse_results,
+)
 from graderaudit.render import explain, to_json, to_junit, to_markdown, to_terminal
 from graderaudit.report import AuditReport
 from graderaudit.runners.harbor import RUNS, HarborRun, installed_version, observe_harbor
 from graderaudit.runners.harbor_stage import Staged
 from graderaudit.runners.reward import Observation, observe
 from graderaudit.sarif import findings, to_sarif
+from graderaudit.targets import fetch as fetch_pinned
+from graderaudit.targets import load_lock
 from graderaudit.text import isolated, visible
 
 # The runner logs what a grader raised. Without a handler, Python would print that as it is.
@@ -525,6 +538,7 @@ def baseline_write(
     baseline holds the findings you reviewed. Merging keeps accepted entries for graders this run
     didn't reach, and drops ones that are now resolved.
     """
+    refuse_results(out)  # an accepted finding names its target
     try:
         audited = AuditReport.model_validate_json(report.read_text(encoding="utf-8"))
     except OSError as error:
@@ -537,3 +551,107 @@ def baseline_write(
     except OSError as error:
         raise OutputError(f"can't write {visible(str(out))}: {error}") from error
     typer.echo(f"Wrote {len(merged.accepted)} accepted finding(s) to {visible(str(out))}.")
+
+
+LockFile = Annotated[Path, typer.Argument(help="The lock file with the pinned targets.")]
+LOCK = Path("audits/targets.lock.json")
+
+
+@app.command()
+def fetch(lock: LockFile = LOCK) -> None:
+    """Download graders of other projects, each at the commit that the lock file pins.
+
+    They go to .graderaudit/targets/, which git ignores. Nothing of them is run.
+    """
+    pinned = load_lock(lock)
+    store = private_folder() / "targets"
+    for name, count in fetch_pinned(pinned, lock.absolute().parent, store).items():
+        typer.echo(f"{name}: {count} files at {pinned.sources[name].commit[:12]}")
+
+
+@app.command()
+def publish(
+    lock: LockFile = LOCK,
+    release: Annotated[
+        list[str] | None,
+        typer.Option(
+            help="Make withheld findings public: a group's name, or a finding's fingerprint. Can"
+            " be repeated."
+        ),
+    ] = None,
+    start_ledger: Annotated[
+        bool,
+        typer.Option(
+            "--start-ledger",
+            help="Start the private record of what was public. Only the very first time.",
+        ),
+    ] = False,
+) -> None:
+    """Write what the public may see of finished audits to results/.
+
+    While a finding is withheld, its whole group is shown as counts, and not even that before every
+    finding is noted as reported. A finding stays withheld until --release names it, also when it is
+    due. Exit status: 2 if any group of the lock file wasn't written. The reason is given here, and
+    in .graderaudit/not-published.txt.
+    """
+    pinned = load_lock(lock)
+    today = datetime.now(UTC).date()
+    if release:  # what is due depends on the day, and a clock can be wrong
+        typer.echo(f"Today is {today} (UTC).")
+    done = write_public(
+        lock,
+        pinned,
+        private_folder(),
+        Path(RESULTS),
+        today,
+        release=release or (),
+        start_ledger=start_ledger,
+    )
+    for name in done.written:
+        first = " (the counts as first published)" if name in done.unchanged else ""
+        typer.echo(f"{name}: {RESULTS}/audits/{name}.json{first}")
+    for name, why in done.kept_back.items():
+        _say(f"{name}: not written: {why}")
+    for line in done.older:
+        _say(line)
+    if done.released:
+        typer.echo("Released just now:")
+        for line in done.released:
+            typer.echo(f"  {visible(line, limit=None)}")
+    if done.waiting:
+        typer.echo("Withheld:")
+        for line in done.waiting:
+            typer.echo(f"  {visible(line, limit=None)}")
+    if done.kept_back or done.older or done.waiting or done.released:
+        _say("Keep what is said here to yourself, unless it is in results/.")
+    if done.kept_back:
+        raise typer.Exit(2)
+
+
+@app.command()
+def disclose(lock: LockFile = LOCK) -> None:
+    """Write a draft of a private report for each target with a finding. Sends nothing.
+
+    The drafts go to .graderaudit/disclosures/, which git ignores.
+    """
+    drafts = write_drafts(lock, load_lock(lock), private_folder())
+    for name, why in drafts.skipped.items():
+        _say(f"{name}: no drafts: {why}")
+    for name in drafts.kept:
+        _say(
+            f"{name}: kept as it is. It was edited, or is about an earlier audit with the same"
+            " findings. Remove it to get a new one"
+        )
+    count = len(drafts.written)
+    typer.echo(
+        f"{count} draft{'' if count == 1 else 's'} in {PRIVATE}/disclosures. Nothing was sent."
+    )
+    if count:
+        typer.echo(
+            f"After sending one, note it in {PRIVATE}/releases.json. docs/DISCLOSURE.md says how."
+        )
+    if drafts.undrafted:
+        typer.echo(
+            f"Findings without a draft: {drafts.undrafted}. The complete audits don't have them."
+            f" See {PRIVATE}/disclosures/index.json"
+        )

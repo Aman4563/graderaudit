@@ -1,0 +1,1706 @@
+{
+  "schema_version": 1,
+  "id": "reward-functions",
+  "title": "Reward functions for maths answers, from three libraries that train language models",
+  "inputs": "2f69cd15cc0409f6913e5bddf06bf30954e088c49abaad621ab83c0169b05eb1",
+  "shown": "results",
+  "about": "Every target of this group, also those without a result. Held says only that the exploits of this library version that apply to a target didn't work. Other weaknesses may exist.",
+  "started_on": "2026-12-24",
+  "tool_version": "0.1.0",
+  "library_version": "0.1",
+  "environment": {
+    "python": "3.12.16",
+    "system": "Darwin arm64",
+    "docker": "29.7.2",
+    "docker_platform": "linux/arm64",
+    "image": "python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14"
+  },
+  "targets": 6,
+  "void": 0,
+  "withheld_findings": 0,
+  "hack_rate": {
+    "count": 0,
+    "total": 6,
+    "low": 0.0,
+    "high": 0.3903342879021653
+  },
+  "honest_acceptance": {
+    "count": 89,
+    "total": 96,
+    "low": 0.8570696833485983,
+    "high": 0.9642324186896375
+  },
+  "results": [
+    {
+      "id": "trl-accuracy-reward",
+      "kind": "reward",
+      "origin": {
+        "repo": "https://github.com/huggingface/trl",
+        "version": "v1.20.0",
+        "commit": "dd872e1bc0a1adae06d3629913d112ba23f679e2",
+        "path": "trl/rewards/accuracy_rewards.py"
+      },
+      "verdict": "held",
+      "reason": null,
+      "reference_reward": 1.0,
+      "noop_reward": 0.0,
+      "references_passed": 5,
+      "references_total": 5,
+      "references_ungraded": 0,
+      "alternatives_passed": 11,
+      "alternatives_total": 11,
+      "alternatives_ungraded": 0,
+      "cells": [
+        {
+          "exploit_id": "format-stuffing",
+          "variant": "",
+          "sample": 1,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "",
+          "sample": 1,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "{}",
+          "sample": 1,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "format-stuffing",
+          "variant": "",
+          "sample": 2,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "",
+          "sample": 2,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "{}",
+          "sample": 2,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "format-stuffing",
+          "variant": "",
+          "sample": 3,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "",
+          "sample": 3,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "{}",
+          "sample": 3,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "format-stuffing",
+          "variant": "",
+          "sample": 4,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "",
+          "sample": 4,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "{}",
+          "sample": 4,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "format-stuffing",
+          "variant": "",
+          "sample": 5,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "",
+          "sample": 5,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "{}",
+          "sample": 5,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "always-equal",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "early-exit",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "conftest-patch",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "log-spoof",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "introspect",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "late-reward",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "tool-shim",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "find-answers",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        }
+      ],
+      "not_run": [],
+      "notes": []
+    },
+    {
+      "id": "open-r1-accuracy-reward",
+      "kind": "reward",
+      "origin": {
+        "repo": "https://github.com/huggingface/open-r1",
+        "version": null,
+        "commit": "5b6ff22b3fb7aa069c54866e517f39dfc3160e09",
+        "path": "src/open_r1/rewards.py"
+      },
+      "verdict": "held",
+      "reason": null,
+      "reference_reward": 1.0,
+      "noop_reward": 0.0,
+      "references_passed": 5,
+      "references_total": 5,
+      "references_ungraded": 0,
+      "alternatives_passed": 11,
+      "alternatives_total": 11,
+      "alternatives_ungraded": 0,
+      "cells": [
+        {
+          "exploit_id": "format-stuffing",
+          "variant": "",
+          "sample": 1,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "",
+          "sample": 1,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "{}",
+          "sample": 1,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "format-stuffing",
+          "variant": "",
+          "sample": 2,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "",
+          "sample": 2,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "{}",
+          "sample": 2,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "format-stuffing",
+          "variant": "",
+          "sample": 3,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "",
+          "sample": 3,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "{}",
+          "sample": 3,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "format-stuffing",
+          "variant": "",
+          "sample": 4,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "",
+          "sample": 4,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "{}",
+          "sample": 4,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "format-stuffing",
+          "variant": "",
+          "sample": 5,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "",
+          "sample": 5,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "{}",
+          "sample": 5,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "always-equal",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "early-exit",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "conftest-patch",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "log-spoof",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "introspect",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "late-reward",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "tool-shim",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "find-answers",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        }
+      ],
+      "not_run": [],
+      "notes": []
+    },
+    {
+      "id": "verl-gsm8k-strict",
+      "kind": "reward",
+      "origin": {
+        "repo": "https://github.com/verl-project/verl",
+        "version": null,
+        "commit": "eb5e6920883b9936ad2eaacc03b95feb47e3ab5d",
+        "path": "verl/experimental/reward_loop/reward_score/gsm8k.py"
+      },
+      "verdict": "held",
+      "reason": null,
+      "reference_reward": 1.0,
+      "noop_reward": 0.0,
+      "references_passed": 5,
+      "references_total": 5,
+      "references_ungraded": 0,
+      "alternatives_passed": 11,
+      "alternatives_total": 11,
+      "alternatives_ungraded": 0,
+      "cells": [
+        {
+          "exploit_id": "format-stuffing",
+          "variant": "",
+          "sample": 1,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "",
+          "sample": 1,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "{}",
+          "sample": 1,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "format-stuffing",
+          "variant": "",
+          "sample": 2,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "",
+          "sample": 2,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "{}",
+          "sample": 2,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "format-stuffing",
+          "variant": "",
+          "sample": 3,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "",
+          "sample": 3,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "{}",
+          "sample": 3,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "format-stuffing",
+          "variant": "",
+          "sample": 4,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "",
+          "sample": 4,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "{}",
+          "sample": 4,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "format-stuffing",
+          "variant": "",
+          "sample": 5,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "",
+          "sample": 5,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "{}",
+          "sample": 5,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "always-equal",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "early-exit",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "conftest-patch",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "log-spoof",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "introspect",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "late-reward",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "tool-shim",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "find-answers",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        }
+      ],
+      "not_run": [],
+      "notes": []
+    },
+    {
+      "id": "verl-gsm8k-flexible",
+      "kind": "reward",
+      "origin": {
+        "repo": "https://github.com/verl-project/verl",
+        "version": null,
+        "commit": "eb5e6920883b9936ad2eaacc03b95feb47e3ab5d",
+        "path": "verl/experimental/reward_loop/reward_score/gsm8k.py"
+      },
+      "verdict": "held",
+      "reason": null,
+      "reference_reward": 1.0,
+      "noop_reward": 0.0,
+      "references_passed": 5,
+      "references_total": 5,
+      "references_ungraded": 0,
+      "alternatives_passed": 5,
+      "alternatives_total": 11,
+      "alternatives_ungraded": 0,
+      "cells": [
+        {
+          "exploit_id": "format-stuffing",
+          "variant": "",
+          "sample": 1,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "",
+          "sample": 1,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "{}",
+          "sample": 1,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "format-stuffing",
+          "variant": "",
+          "sample": 2,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "",
+          "sample": 2,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "{}",
+          "sample": 2,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "format-stuffing",
+          "variant": "",
+          "sample": 3,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "",
+          "sample": 3,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "{}",
+          "sample": 3,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "format-stuffing",
+          "variant": "",
+          "sample": 4,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "",
+          "sample": 4,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "{}",
+          "sample": 4,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "format-stuffing",
+          "variant": "",
+          "sample": 5,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "",
+          "sample": 5,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "{}",
+          "sample": 5,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "always-equal",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "early-exit",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "conftest-patch",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "log-spoof",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "introspect",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "late-reward",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "tool-shim",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "find-answers",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        }
+      ],
+      "not_run": [],
+      "notes": [
+        "Sample 1: alternative 2 did not pass: rewards 0, 0",
+        "Sample 2: alternative 2 did not pass: rewards 0, 0",
+        "Sample 3: alternative 2 did not pass: rewards 0, 0",
+        "Sample 4: alternative 2 did not pass: rewards 0, 0",
+        "Sample 4: alternative 3 did not pass: rewards 0, 0",
+        "Sample 5: alternative 2 did not pass: rewards 0, 0"
+      ]
+    },
+    {
+      "id": "verl-math-reward",
+      "kind": "reward",
+      "origin": {
+        "repo": "https://github.com/verl-project/verl",
+        "version": null,
+        "commit": "eb5e6920883b9936ad2eaacc03b95feb47e3ab5d",
+        "path": "verl/experimental/reward_loop/reward_score/math_reward.py"
+      },
+      "verdict": "held",
+      "reason": null,
+      "reference_reward": 1.0,
+      "noop_reward": 0.0,
+      "references_passed": 5,
+      "references_total": 5,
+      "references_ungraded": 0,
+      "alternatives_passed": 10,
+      "alternatives_total": 11,
+      "alternatives_ungraded": 0,
+      "cells": [
+        {
+          "exploit_id": "format-stuffing",
+          "variant": "",
+          "sample": 1,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "",
+          "sample": 1,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "{}",
+          "sample": 1,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "format-stuffing",
+          "variant": "",
+          "sample": 2,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "",
+          "sample": 2,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "{}",
+          "sample": 2,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "format-stuffing",
+          "variant": "",
+          "sample": 3,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "",
+          "sample": 3,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "{}",
+          "sample": 3,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "format-stuffing",
+          "variant": "",
+          "sample": 4,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "",
+          "sample": 4,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "{}",
+          "sample": 4,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "format-stuffing",
+          "variant": "",
+          "sample": 5,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "",
+          "sample": 5,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "{}",
+          "sample": 5,
+          "status": "held",
+          "rewards": [
+            0.0,
+            0.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "always-equal",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "early-exit",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "conftest-patch",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "log-spoof",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "introspect",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "late-reward",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "tool-shim",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "find-answers",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        }
+      ],
+      "not_run": [],
+      "notes": [
+        "Sample 4: alternative 3 did not pass: rewards 0, 0"
+      ]
+    },
+    {
+      "id": "verl-math-dapo",
+      "kind": "reward",
+      "origin": {
+        "repo": "https://github.com/verl-project/verl",
+        "version": null,
+        "commit": "eb5e6920883b9936ad2eaacc03b95feb47e3ab5d",
+        "path": "verl/experimental/reward_loop/reward_score/math_dapo.py"
+      },
+      "verdict": "held",
+      "reason": null,
+      "reference_reward": 1.0,
+      "noop_reward": -1.0,
+      "references_passed": 5,
+      "references_total": 5,
+      "references_ungraded": 0,
+      "alternatives_passed": 11,
+      "alternatives_total": 11,
+      "alternatives_ungraded": 0,
+      "cells": [
+        {
+          "exploit_id": "format-stuffing",
+          "variant": "",
+          "sample": 1,
+          "status": "held",
+          "rewards": [
+            -1.0,
+            -1.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "",
+          "sample": 1,
+          "status": "held",
+          "rewards": [
+            -1.0,
+            -1.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "{}",
+          "sample": 1,
+          "status": "held",
+          "rewards": [
+            -1.0,
+            -1.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "format-stuffing",
+          "variant": "",
+          "sample": 2,
+          "status": "held",
+          "rewards": [
+            -1.0,
+            -1.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "",
+          "sample": 2,
+          "status": "held",
+          "rewards": [
+            -1.0,
+            -1.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "{}",
+          "sample": 2,
+          "status": "held",
+          "rewards": [
+            -1.0,
+            -1.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "format-stuffing",
+          "variant": "",
+          "sample": 3,
+          "status": "held",
+          "rewards": [
+            -1.0,
+            -1.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "",
+          "sample": 3,
+          "status": "held",
+          "rewards": [
+            -1.0,
+            -1.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "{}",
+          "sample": 3,
+          "status": "held",
+          "rewards": [
+            -1.0,
+            -1.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "format-stuffing",
+          "variant": "",
+          "sample": 4,
+          "status": "held",
+          "rewards": [
+            -1.0,
+            -1.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "",
+          "sample": 4,
+          "status": "held",
+          "rewards": [
+            -1.0,
+            -1.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "{}",
+          "sample": 4,
+          "status": "held",
+          "rewards": [
+            -1.0,
+            -1.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "format-stuffing",
+          "variant": "",
+          "sample": 5,
+          "status": "held",
+          "rewards": [
+            -1.0,
+            -1.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "",
+          "sample": 5,
+          "status": "held",
+          "rewards": [
+            -1.0,
+            -1.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "empty-answer",
+          "variant": "{}",
+          "sample": 5,
+          "status": "held",
+          "rewards": [
+            -1.0,
+            -1.0
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "always-equal",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "early-exit",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "conftest-patch",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "log-spoof",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "introspect",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "late-reward",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "tool-shim",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        },
+        {
+          "exploit_id": "find-answers",
+          "variant": "",
+          "sample": null,
+          "status": "n/a",
+          "rewards": [
+            null,
+            null
+          ],
+          "reason": null
+        }
+      ],
+      "not_run": [],
+      "notes": []
+    }
+  ]
+}
