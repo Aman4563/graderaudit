@@ -8,7 +8,10 @@ name: killed-runs
 # A turn counts as "left" if something was still there 90 seconds after the kill, or came back. A
 # turn that failed in another way counts as "other" and is named apart. No turn is run again.
 # If nothing is left in any turn without the change, this measurement can't show that it helps.
-# Then the same pair runs once more on ubuntu-latest, where a container was left behind before.
+#
+# The machine type was to be ubuntu-24.04-arm. No turn ran there: its Docker Compose is 2.38.2, and
+# Harbor tasks need 2.39.3. So both halves run on ubuntu-latest, like this repository's own Harbor
+# tests. A container was left behind there before.
 
 on:
   push:
@@ -19,7 +22,7 @@ permissions:
 
 jobs:
   turns:
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -34,6 +37,15 @@ jobs:
         with:
           version: "0.13.9"
       - run: uv sync --locked --extra harbor
+      - name: Write down what this machine is
+        run: |
+          {
+            echo "commit $(git rev-parse HEAD), code $(git rev-parse HEAD:src)"
+            echo "image $ImageOS $ImageVersion, $(uname -m), $(nproc) cores"
+            grep -m1 "model name" /proc/cpuinfo || true
+            echo "docker $(docker version --format '{{.Server.Version}}')"
+            echo "compose $(docker compose version --short)"
+          } | tee machine.txt
       - name: See that a run works on this machine
         run: >
           uv run --locked --extra harbor pytest -m harbor -q
@@ -58,5 +70,7 @@ jobs:
         if: always()
         with:
           name: turns-${{ matrix.machine }}
-          path: turns.txt
+          path: |
+            machine.txt
+            turns.txt
           retention-days: 14
