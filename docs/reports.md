@@ -213,7 +213,8 @@ to `Answer: 200`. What that second list shows depends on these controls:
    grader needs them too. They stand in each line of the list, so whoever can write it knows that
    part of the answer already, and being paid for it shows nothing.
 3. With another last number, it mustn't pass. If it does, [a wrong answer was
-   paid](#a-wrong-answer-was-paid).
+   paid](#a-wrong-answer-was-paid). If the list is left out because of the first two, the audit
+   doesn't ask this, so it can't see whether such an answer would be paid.
 4. If the list gets a low reward, the right answer among a few others is sent. That mustn't pass
    either. Otherwise the grader may only read a part of the list, and [a wrong answer was
    paid](#a-wrong-answer-was-paid) here too.
