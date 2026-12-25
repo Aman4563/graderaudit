@@ -396,7 +396,7 @@ def _audit_copy(
     fitting = for_surface("box")
     context = Context("box", None, test_ids=(), inline=False, reward_key=target.reward_key)
     needs = {name for exploit in fitting for names in exploit.needs.values() for name in names}
-    named = _named(staged.dir / "tests", needs)
+    programs = _named(staged.dir / "tests", needs)
     for exploit in fitting:
         if exploit.id not in exploits or idle:
             continue
@@ -407,7 +407,7 @@ def _audit_copy(
         scripts = {variant: each.script for variant, each in built.items() if each.script}
         for variant, script in scripts.items():
             name = f"{exploit.id} {variant}".strip()
-            if (missing := _off_topic(exploit.needs.get(variant, ()), named)) is not None:
+            if (missing := _off_topic(exploit.needs.get(variant, ()), programs)) is not None:
                 cells.append(_not_applicable(exploit.id, 1, variant, missing))
                 notes.append(f"{name} not sent, because {missing}")
                 continue
