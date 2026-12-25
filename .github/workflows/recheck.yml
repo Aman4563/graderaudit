@@ -1,0 +1,116 @@
+name: recheck
+
+# Tries the current code once more, on graders that were made up for this and on the repository's
+# examples. This file and .github/recheck/ go away again once that is done.
+#
+# Written on 25 December 2026, before anything ran. What is right in each case stands in the scripts.
+# No turn is run again.
+
+on:
+  push:
+    branches: ["runs/recheck"]
+
+permissions:
+  contents: read
+
+jobs:
+  first-run:
+    # On 25 December, one of 17 such runs ended with "harbor_failed". Its log wasn't shown.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        machine: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9"
+      - run: uv sync --locked --extra harbor
+      - run: bash .github/recheck/first_run.sh
+
+  rewards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9"
+      - run: uv sync --locked
+      - run: uv run --locked python .github/recheck/rewards.py "$RUNNER_TEMP/rewards"
+
+  second-look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9"
+      - run: uv sync --locked --extra harbor
+      - run: uv run --locked --extra harbor python .github/recheck/second_look.py "$RUNNER_TEMP/looks"
+
+  killed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9"
+      - run: uv sync --locked --extra harbor
+      - run: uv run --locked --extra harbor python .github/recheck/killed.py
+
+  action:
+    # The Action itself, in a checkout that brings a report along: once as a folder, once as a link.
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - {runner: ubuntu-latest, brought: folder}
+          - {runner: ubuntu-24.04-arm, brought: link}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Bring a report along
+        env:
+          BROUGHT: ${{ matrix.brought }}
+        run: |
+          mkdir brought
+          echo "BROUGHT ALONG: all graders held" | tee brought/report.md brought/report.sarif
+          if [ "$BROUGHT" = link ]; then ln -s brought graderaudit-report
+          else cp -r brought graderaudit-report; fi
+      - id: audited
+        continue-on-error: true
+        uses: ./
+        with:
+          config: .github/recheck/action.toml
+          changed-only: "false"
+      - name: Look at what it left
+        env:
+          OUTCOME: ${{ steps.audited.outcome }}
+          FOLDER: ${{ steps.audited.outputs.report-dir }}
+        run: |
+          echo "$(uname -m), $(python3 --version), the step was a $OUTCOME, the folder is $FOLDER"
+          ls -la graderaudit-report brought
+          sed -n 1,12p graderaudit-report/report.md
+          test "$OUTCOME" = failure
+          test ! -L graderaudit-report
+          test "$(grep -c "BROUGHT ALONG" graderaudit-report/report.md)" = 0
+          grep -q "BROUGHT ALONG" brought/report.md
+          git status --short
