@@ -106,11 +106,11 @@ def test_why_a_run_failed(
     tmp_path: Path, capfd: pytest.CaptureFixture[str], status: int, right: bool
 ) -> None:
     """Harbor writes that into a folder that is gone afterwards."""
-    fails = "mkdir -p report/logs; seq 100000 >report/logs/exception.txt; exit 1"
+    fails = "mkdir -p .graderaudit/jobs; seq 100000 >.graderaudit/jobs/exception.txt; exit 1"
     page = f"<!-- run, exit status {status} -->\n```sh\n{fails}\n```\n"
     assert followed(page, tmp_path) is right
     shown = capfd.readouterr().out
-    assert ("report/logs/exception.txt:\n" in shown) is not right
+    assert (".graderaudit/jobs/exception.txt:\n" in shown) is not right
     assert ("\n99999\n100000\n" in shown) is not right
     assert len(shown) < 10_000
 

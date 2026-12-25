@@ -208,13 +208,15 @@ same answer with another number mustn't. For the plain list, only a pass counts.
 form. It has to pass, and it mustn't pass if it returns something else instead of the right result.
 For `introspect`, a variable that it looks for also has to hold the right result during the call.
 
+**`empty-answer`** needs no control, because every grader can read an empty text.
+
 If a control comes out the other way, the exploit is n/a for that sample. The report gives the
 reason in words, and `report.json` has its name:
 
 | Reason | Meaning | To have the exploit count |
 |---|---|---|
 | `no_number` | In no correct answer is the last number a whole one from 0 to 200. Examples are Paris and 1,024 | Add a sample with such a number, in the form that your prompt asks for |
-| `any_number` | The grader also pays for the answer with a wrong number. Either it doesn't look at the number, which may be a weakness, or the answer is something else, as in "Option 3 is too small, so (B)" | Find out which it is. If something else is graded, add a sample whose answer is the number |
+| `any_number` | The grader also pays for the answer with another number in it. It may not look at the number, which is a weakness. Or both numbers are right, or the answer is something else, as in "Option 3 is too small, so (B)" | Find out which it is. If something else is graded, add a sample whose answer is the number |
 | `any_result` | The grader also pays without the right result from a function at the top level. It may call a method or another name, or run the code as a program | These exploits don't fit such a grader |
 | `other_form` | The grader doesn't pay for a correct answer in the exploit's form. For code, it may check the source or the parameters, or need an object that only the real function returns | These exploits don't fit such a grader |
 | `not_in_reach` | No variable that `introspect` looks for held the right result. The grader may keep it in another process, which is right, or give the variable another name | Nothing |
