@@ -4,6 +4,7 @@
 bash, and passes outputs on. So the tests check what the Action does, not which words are in it.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -58,6 +59,8 @@ class Played:
     """The exit code of the last step that failed."""
     summary: str = ""
     uploads: list[str] = field(default_factory=list)
+    installs: list[list[str]] = field(default_factory=list)
+    """The arguments of each ``pip install``, from ``install`` on."""
     audits: list[list[str]] = field(default_factory=list)
     """The arguments of each call of graderaudit, from ``run`` on."""
 
@@ -173,6 +176,7 @@ def play(
         if done.returncode:
             played.failed, played.code = True, done.returncode
     calls = [json.loads(line) for line in log.read_text().splitlines()]
+    played.installs = [call[call.index("install") :] for call in calls if "install" in call]
     played.audits = [call[call.index("run") :] for call in calls if "run" in call]
     return played
 
@@ -282,6 +286,32 @@ def test_the_upload_is_pinned_to_a_commit() -> None:
     assert re.fullmatch(r"github/codeql-action/upload-sarif@[0-9a-f]{40}", step["uses"])
 
 
+# --- What is installed
+
+
+def test_only_what_the_lock_holds_is_installed(tmp_path: Path) -> None:
+    """Every package by its hash, ready built. Then the Action's own folder, and nothing else."""
+    locked, own = play(tmp_path).installs
+    assert locked[-2:] == ["-r", "/the action/requirements-action.txt"]
+    assert "--require-hashes" in locked
+    assert locked[locked.index("--only-binary") + 1] == ":all:"
+    assert own[-1] == "/the action"
+    assert "--no-deps" in own and "--no-build-isolation" in own
+
+
+def test_the_list_of_packages_is_the_lock() -> None:
+    """After a change of uv.lock, write the file again with the command at its top."""
+    listed = (ROOT / "requirements-action.txt").read_text(encoding="utf-8")
+    command = listed.splitlines()[1].removeprefix("#").split()
+    assert command == [
+        *("uv", "export", "--locked", "--extra", "harbor", "--no-dev"),
+        *("--group", "build", "--no-emit-project"),
+    ]
+    uv = os.environ.get("UV", command[0])
+    done = subprocess.run([uv, *command[1:]], cwd=ROOT, capture_output=True, text=True, check=True)
+    assert listed == done.stdout
+
+
 # --- What graderaudit is asked to do
 
 
@@ -386,6 +416,9 @@ def test_a_planted_module_does_not_run(tmp_path: Path, variable: str, value: str
         tags = "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
         wheel.writestr(f"{info}/WHEEL", tags)
         wheel.writestr(f"{info}/RECORD", "")
+    built = (tmp_path / "buildtool-1.0-py3-none-any.whl").read_bytes()
+    pinned = f"buildtool==1.0 --hash=sha256:{hashlib.sha256(built).hexdigest()}\n"
+    (action / "requirements-action.txt").write_text(pinned)
     # For PYTHONHOME: a whole standard library, with one more module.
     library = Path(os.__file__).parent
     copied = workspace / "lib" / library.name
@@ -443,6 +476,13 @@ def test_the_action_has_the_documented_inputs_and_output() -> None:
     assert list(ACTION["outputs"]) == ["report-dir"]
 
 
+def test_the_demo_installs_on_two_versions_of_python() -> None:
+    [job] = DEMO["jobs"].values()
+    assert job["runs-on"] == "${{ matrix.runner }}"
+    # Python 3.12 and 3.14.
+    assert job["strategy"]["matrix"]["runner"] == ["ubuntu-24.04", "ubuntu-latest"]
+
+
 def test_the_demo_has_two_permissions_and_no_more() -> None:
     triggers = DEMO[True]  # YAML reads a bare `on` as true
     assert set(triggers) == {"pull_request", "workflow_dispatch"}
@@ -476,7 +516,8 @@ def test_the_demo_audits_everything_when_the_tool_changes(tmp_path: Path) -> Non
     git("init", "-q")
     git("commit", "-q", "--allow-empty", "-m", "base")
     base = git("rev-parse", "HEAD")
-    for name in ("README.md", "action.yml", "src/graderaudit/new.py", "pyproject.toml"):
+    changed = ("action.yml", "src/graderaudit/new.py", "pyproject.toml")
+    for name in ("README.md", *changed, "requirements-action.txt", "uv.lock"):
         git("checkout", "-q", "-B", "change", base)
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_text("x")

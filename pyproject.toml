@@ -68,6 +68,8 @@ module = "graderaudit.runners.harbor_agent"
 disallow_subclassing_any = false
 
 [dependency-groups]
+# What builds the package. The Action installs it from the lock too: see requirements-action.txt.
+build = ["hatchling"]
 dev = [
     "hypothesis>=6.177.1",
     "jsonschema>=4.26",

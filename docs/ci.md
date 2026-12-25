@@ -7,7 +7,8 @@ before each commit.
 
 The Action is a composite action in this repository (`action.yml`). It runs the audit, writes the
 Markdown report to the job summary, uploads the SARIF report to GitHub code scanning so findings show
-as annotations on the changed lines, and then fails the job with the audit's exit code.
+as annotations on the changed lines, and then fails the job with the audit's exit code. A grader
+whose verdict is *void* or *could not tell* is a result of level `note` there.
 
 ```yaml
 name: graderaudit
@@ -15,6 +16,7 @@ on: pull_request            # never pull_request_target, see below
 permissions:
   contents: read            # read the repository
   security-events: write    # upload SARIF to code scanning
+  # actions: read           # private repositories need this too
 jobs:
   audit:
     runs-on: ubuntu-latest
@@ -22,6 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0     # changed-only compares with the pull request's base
+          persist-credentials: false   # leaves no token in the checkout
       - uses: Aman4563/graderaudit@<full commit SHA>
         with:
           config: graderaudit.toml
@@ -31,6 +34,19 @@ jobs:
 **v0.1.0 is not released yet**, so there is no tag to use. Pin a commit of this repository by its
 full SHA. That stays the safer choice after a release too: a tag can be moved to other code, a commit
 can't.
+
+Pinning the commit also fixes the Python packages that the Action installs. They are the versions in
+that commit's `uv.lock`, each checked by its hash (`requirements-action.txt`). The pre-commit hook and
+`uv tool install` don't use the lock: they take the newest versions that the package allows.
+
+In a private repository, the upload also needs `actions: read` among the workflow's `permissions`.
+It also needs GitHub Code Security turned on for the repository
+([GitHub's page](https://docs.github.com/en/code-security/code-scanning/integrating-with-code-scanning/uploading-a-sarif-file-to-github)).
+Without both, set `upload-sarif: false`: the audit still runs, writes the job summary and fails the
+check.
+
+The runner needs Python 3.12 or newer as `python3`. `ubuntu-latest` and `ubuntu-24.04` have it,
+`ubuntu-22.04` has 3.10.
 
 ### Inputs
 
@@ -58,8 +74,8 @@ that was `ubuntu-26.04`, whose image lists Compose 5.1.3.
   write token, which is a well-known way to leak secrets to code from a fork. The audit would also be
   worthless there: the default checkout is the base branch, so `changed-only` compares the base with
   itself, finds no change, and always passes.
-- **`contents: read` and `security-events: write`** are the least privilege it needs: read the code,
-  and upload the SARIF.
+- **`contents: read` and `security-events: write`** are the least privilege it needs in a public
+  repository: read the code, and upload the SARIF.
 - **`fetch-depth: 0`.** `changed-only` runs `git diff base...HEAD`, which needs the history back to
   the base commit. A shallow checkout has no merge base, and the audit exits 2 with a message rather
   than silently auditing nothing.
@@ -74,6 +90,13 @@ that was `ubuntu-26.04`, whose image lists Compose 5.1.3.
   Pythons without `-I`. pip does follow the job's own `PIP_*` variables and pip configuration: don't
   point those at files in the checkout.
 - **The upload action is pinned by commit SHA**, so a moved tag can't change what runs.
+- **A report that is already in the checkout isn't used.** The Action removes `graderaudit-report`
+  before the audit, so the job summary and the upload show only what this run wrote.
+
+### A pull request can accept its own finding
+
+The audit reads the baseline, the configuration with its `[[ignore]]` entries, and the workflow from
+the pull request. A change to any of them can make the check pass, so review such changes like code.
 
 ### What `changed-only` doesn't notice
 

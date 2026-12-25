@@ -53,8 +53,16 @@ runs:
         rm -rf -- "$report_dir"
         tool="$(mktemp -d "${RUNNER_TEMP}/graderaudit.XXXXXX")"
         python3 -I -m venv "$tool"
-        # From the action's own folder, not from PyPI.
-        "$tool/bin/python" -I -m pip install --quiet "${GITHUB_ACTION_PATH}[harbor]"
+        # Only the versions in the action's uv.lock, each checked by its hash and ready built. Then
+        # graderaudit from the action's own folder, not from PyPI, built by the locked build tools.
+        SECONDS=0
+        "$tool/bin/python" -I -m pip install --quiet --require-hashes --only-binary :all: \
+          -r "${GITHUB_ACTION_PATH}/requirements-action.txt"
+        "$tool/bin/python" -I -m pip install --quiet --no-deps --no-build-isolation \
+          "${GITHUB_ACTION_PATH}"
+        installed=$("$tool/bin/python" -I -m pip list --format=freeze | wc -l)
+        python=$("$tool/bin/python" -I -c 'import platform; print(platform.python_version())')
+        echo "Installed $((installed)) packages for Python ${python} in ${SECONDS} s."
 
         echo "report-dir=${report_dir}" >> "$GITHUB_OUTPUT"
 
