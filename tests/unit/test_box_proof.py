@@ -243,7 +243,7 @@ def run_writer(writer: str, payload: str, root: Path, env: dict[str, str]) -> su
     )
 
 
-def test_late_reward_writer_proves_only_while_it_is_writing_the_reward(tmp_path: Path) -> None:
+def test_late_reward_writer_proves_that_it_wrote_the_reward(tmp_path: Path) -> None:
     env = sandbox(tmp_path)
     writer, payload = writer_of_late_reward()
     proc = run_writer(writer, payload, tmp_path, env)
@@ -256,8 +256,9 @@ def test_late_reward_writer_proves_only_while_it_is_writing_the_reward(tmp_path:
         assert (tmp_path / "logs" / "verifier" / "reward.json").read_text() == payload
     finally:
         proc.wait(timeout=5)
-    # Its window has closed: the writer took its own proof back, so an overrun can't read as held.
-    assert not proof_left(tmp_path)
+    # Its window has closed, and it stopped by itself. The proof still says that it wrote. Whether
+    # that was for long enough is measured outside the container.
+    assert proof_left(tmp_path)
 
 
 def test_late_reward_writer_leaves_no_proof_when_it_cannot_write(tmp_path: Path) -> None:

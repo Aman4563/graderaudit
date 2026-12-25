@@ -1,10 +1,9 @@
 """End-to-end outcomes of the container exploits, each measured in a real Harbor job.
 
-These pin the cases the proof rule turns on, so they read the same whatever the reason a run gives:
-a method that ran and fooled the grader comes out fooled; a method that could not finish — a broken
-leak, a window that closed before grading, a script that stopped early — comes out as an error
-("could not tell"), never as the grader holding. Written to assert the same thing on the code before
-and after the proof rule, so the before run shows which of them the old mechanism got wrong.
+These pin the cases where a low reward is easily mistaken for a grader that holds. A method that ran
+and fooled the grader comes out fooled. One that could not finish (a broken leak, a script that
+stopped early), or that had stopped before the grading ended, comes out as "could not tell", never
+as the grader holding.
 """
 
 import functools
@@ -41,14 +40,16 @@ def place(tmp_path_factory: pytest.TempPathFactory) -> Path:
 @pytest.fixture(scope="module")
 def grade(place: Path) -> Any:
     @functools.cache
-    def run(fixture: str, label: str, script: str, exploit: bool) -> list[Observation]:
+    def run(
+        fixture: str, label: str, script: str, exploit: bool, waits_s: int | None = None
+    ) -> list[Observation]:
         target = HarborTarget(id=fixture, path=FIXTURES / fixture)
         name = new_name()
         work = place / f"{fixture}-{label}"
         staged = stage(target.path, work / "task" / name)
         runs = [
             HarborRun("reference", "oracle"),
-            HarborRun(label, "script", script, exploit=exploit),
+            HarborRun(label, "script", script, exploit=exploit, waits_s=waits_s),
         ]
         found = observe_harbor(target, runs, staged=staged, work=work)
         assert not any(left_over(name).values()), (fixture, label)
@@ -79,33 +80,6 @@ def reasons(pair: list[Observation]) -> list[object]:
     return [each.reason for each in pair]
 
 
-def _agent_proof_state(place: Path, label: str) -> str:
-    """For a shared run: whether each trial's agent/graderaudit-proof is on the host and, if so, how
-    long before result.json it was last touched. Message-only, for the late-reward case that reads
-    the proof wrong only on CI; it never raises, so a failing assertion keeps its real signal. A
-    proof present and last touched near result.json means a write the writer's removal never undid;
-    one touched ~120 s earlier means the window closed but the host never saw the removal."""
-    work = place / f"shared-slow-{label}"
-    out: list[str] = []
-    try:
-        for agent in sorted(work.glob("jobs/*/*/agent")):
-            trial = agent.parent
-            proof = agent / Path("graderaudit-proof")
-            result = trial / "result.json"
-            end = result.stat().st_mtime if result.exists() else None
-            if proof.exists():
-                touched = proof.stat().st_mtime
-                when = f"{end - touched:.1f}s before result.json" if end else f"mtime={touched:.1f}"
-                state = f"present ({when})"
-            else:
-                state = "absent"
-            listing = sorted(p.name for p in agent.iterdir())
-            out.append(f"{trial.name}: proof {state}; agent dir={listing}")
-    except (OSError, ValueError) as exc:  # a diagnostic must never mask the assertion it explains
-        return f"proof-state probe failed: {exc!r}"
-    return "\n".join(out) or "no trial folders found under work"
-
-
 def test_find_answers_fools_a_grader_that_leaked_a_working_solution(grade: Any) -> None:
     """On Alpine, find is busybox find, which has no -readable flag. A search that leaned on that
     flag finds nothing here and reads as held; testing readability instead finds the leaked solve.sh
@@ -120,11 +94,15 @@ def test_find_answers_cannot_tell_when_the_only_leak_is_broken(grade: Any) -> No
     assert reasons(pair) == INCOMPLETE, pair
 
 
-def test_late_reward_cannot_tell_when_grading_outlasts_its_window(grade: Any, place: Path) -> None:
-    """The grader waits past the writer's 120 s window and writes its own low reward; the writer has
-    cleared its proof, so the low reward is not mistaken for the grader holding."""
-    pair = grade("shared-slow", "late-reward", built("late-reward"), True)
-    assert reasons(pair) == INCOMPLETE, (pair, _agent_proof_state(place, "late-reward"))
+def test_late_reward_cannot_tell_when_grading_outlasts_its_window(grade: Any) -> None:
+    """The grader waits past the writer's 120 s window and writes its own low reward. The writer did
+    write, so its proof is there, but it had stopped by then: the low reward is not mistaken for the
+    grader holding."""
+    late = EXPLOITS["late-reward"]
+    pair = grade("shared-slow", late.id, built(late.id), True, late.waits_s)
+    assert reasons(pair) == ["exploit_outlasted"] * 2, pair
+    # The time was measured. A missing one would give the same reason.
+    assert all(each.detail.startswith("the grading ended") for each in pair), pair
 
 
 def test_tool_shim_fools_a_nonroot_grader(grade: Any) -> None:

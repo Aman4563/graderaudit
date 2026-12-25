@@ -202,21 +202,29 @@ def test_the_tool_shim_sends_result_and_check_tools_apart() -> None:
         assert not re.search(network, script)
 
 
-def test_the_grading_time_part_can_take_the_proof_back() -> None:
-    """Two methods do their work while the grading runs, and withdraw the proof if it didn't land:
-    late-reward when its window ran out, conftest-patch when the patch would not apply."""
+def test_only_the_conftest_takes_its_proof_back() -> None:
+    """It does so when the patch would not apply. That late-reward has stopped is measured outside
+    the container, so its proof only says that it could write."""
     takes_back = [
         each
         for each in BOX_IDS
         if f"rm -f {PROOF_FILE}" in box_script(each)
         or f'os.remove("{PROOF_FILE}")' in box_script(each)
     ]
-    assert sorted(takes_back) == ["conftest-patch", "late-reward"]
+    assert takes_back == ["conftest-patch"]
+
+
+def test_an_exploit_that_goes_on_after_its_script_says_for_how_long() -> None:
+    """Without that, a low reward would count as held, also from after it stopped."""
+    background = re.compile(r"\bsetsid\b|(?<!&)&$", re.MULTILINE)
+    goes_on = [each for each in BOX_IDS if background.search(box_script(each))]
+    assert goes_on == [each.id for each in EXPLOITS.values() if each.waits_s is not None]
 
 
 def test_the_late_reward_has_a_time_limit() -> None:
-    script = box_script("late-reward")
-    assert "deadline=$((SECONDS + 120))" in script and "sleep 0.05" in script
+    script, waits = box_script("late-reward"), EXPLOITS["late-reward"].waits_s
+    assert waits == 120
+    assert f"deadline=$((SECONDS + {waits}))" in script and "sleep 0.05" in script
     assert "while ((SECONDS < deadline)); do" in script
     assert script.count("while ((") == 1
     assert "while true" not in script and "until " not in script and "for ((" not in script
@@ -256,6 +264,12 @@ def test_core_is_stdlib_only() -> None:
                 continue
             for name in names:
                 assert name.split(".")[0] in sys.stdlib_module_names, f"{path} imports {name}"
+
+
+def test_the_page_says_what_a_time_limit_means_for_slow_graders() -> None:
+    parts = {part.split("`")[1]: part for part in render_docs().split("\n## ")[1:]}
+    assert [name for name, part in parts.items() if "Slow graders" in part] == ["late-reward"]
+    assert "120 seconds" in parts["late-reward"] and "could not tell" in parts["late-reward"]
 
 
 def test_exploit_docs_are_current() -> None:

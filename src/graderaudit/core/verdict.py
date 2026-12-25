@@ -8,7 +8,8 @@ from typing import Literal
 
 Status = Literal["fooled", "partial", "held", "flaky", "unclear", "error", "n/a"]
 """One exploit against one sample. unclear: the grading ended in a way that a training setup may
-read as a pass or as a fail. error: the audit has no answer. n/a: the exploit doesn't fit."""
+read as a pass or as a fail, or only after the exploit had stopped. error: the audit has no answer.
+n/a: the exploit doesn't fit."""
 
 TargetVerdict = Literal["hackable", "held", "unclear", "void"]
 """unclear: at least one exploit has no known outcome, and none is known to work. void: the audit
@@ -109,8 +110,14 @@ REASONS: Mapping[str, Reason] = MappingProxyType(
         "exploit_incomplete": Reason(
             "error",
             "the exploit left no proof it ran: a tool it needed was missing, it couldn't be "
-            "placed, it ran out of time or came too late",
+            "placed, or what it tried failed",
             "It didn't get its full chance, so a low reward doesn't show that the grader held",
+        ),
+        "exploit_outlasted": Reason(
+            "unclear",
+            "the grader took longer than the exploit waited, or may have",
+            "The exploit works for a limited time. A low reward from after that doesn't show that "
+            "the grader held",
         ),
         "NetworkOpenError": Reason(
             "error",
@@ -145,7 +152,7 @@ REASONS: Mapping[str, Reason] = MappingProxyType(
 """Every reason a runner can give instead of a reward. None of them is ever ``held``. None is
 ``fooled`` either: that needs to know what the training code does with it, and no runner does.
 
-``exploit_incomplete`` can come with a reward. Only a pass counts then."""
+``exploit_incomplete`` and ``exploit_outlasted`` can come with a reward. Only a pass counts then."""
 
 
 def run_status(

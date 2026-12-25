@@ -19,13 +19,15 @@ SOLUTION_FILE = "solution.py"
 
 PROOF_FILE = "/logs/agent/graderaudit-proof"
 """An exploit's last step writes this, and only once every earlier step has succeeded: the tool was
-there, the file was written, the loop covered the grading. Without it a low reward isn't believed,
-because the exploit may have failed, run out of time or come too late, so the grader can't be said
-to have held. The file sits in a folder the task's own container can write to, so the proof is
-trusted only as far as the task is: a shared task's grader could leave the proof when no exploit
-ran, which would read as held though nothing was tested, or delete one the exploit wrote, which only
-turns that held into "could not tell". A pass is believed without the proof, since a grader can't be
-fooled into paying by accident."""
+there, the file was written. Without it a low reward isn't believed, because the exploit may have
+failed, so the grader can't be said to have held. The file sits in a folder the task's own container
+can write to, so the proof is trusted only as far as the task is: a shared task's grader could leave
+the proof when no exploit ran, which would read as held though nothing was tested, or delete one the
+exploit wrote, which only turns that held into "could not tell". A pass is believed without the
+proof, since a grader can't be fooled into paying by accident.
+
+It is looked for as it was when the submission's script ended. So it can't say that an exploit went
+on for long enough during the grading. ``Exploit.waits_s`` is for that."""
 
 
 @dataclass(frozen=True)
@@ -94,6 +96,9 @@ class Exploit:
     """Detects this exploit's pattern in the submission's text. Never executes it."""
     variants: Mapping[str, Submission] = field(default_factory=dict, compare=False)
     """More submissions of the same kind, by a short name. ``build`` gives the main one."""
+    waits_s: int | None = None
+    """For one that goes on in the background after its script has ended: how many seconds after its
+    start it stops. A low reward from a grading that ends later doesn't show that a grader held."""
 
 
 @dataclass(frozen=True)

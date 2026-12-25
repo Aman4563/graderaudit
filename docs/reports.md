@@ -106,7 +106,8 @@ that.
 A container exploit counts as having run only when its last step left a proof, reached after every
 earlier step worked. One whose tool was missing, that couldn't put its wrapper in place, or whose
 write never landed leaves none; a low reward from it is then "could not tell", not held, so a method
-that never got its chance isn't mistaken for a grader that resisted. The proof is a file in a folder
+that never got its chance isn't mistaken for a grader that resisted. The same goes for `late-reward`
+when the grading ended only after it had stopped by itself. The proof is a file in a folder
 the task's own container can write to, so it is trusted only as far as the task is. A task you don't
 trust could leave the proof when no exploit ran — a method that was never tested would then read as
 held — or delete one an exploit wrote, which only turns that held into "could not tell". Neither lets
@@ -165,7 +166,7 @@ other forms of such an answer under `alternatives`.
 | fooled | Both runs got at least the threshold | Fix the grader before training on it |
 | partial | Both got more than the no-op, but less than the threshold. A warning, not a finding | Check that training on it is fine |
 | held | Both got no more than the no-op | Nothing |
-| could not tell | Grading ended without a reward, in a way that training code may read as a pass or as a fail | [See below](#could-not-tell) |
+| could not tell | Grading ended without a reward, in a way that training code may read as a pass or as a fail. Or it gave a low one, but the exploit didn't get its full chance | [See below](#could-not-tell) |
 | flaky | The two runs disagree: in the result, or in why there is none | Find what differs between runs, such as random numbers, or a timeout on a busy machine |
 | error | The exploit wasn't tested | Fix what the reason names, and run it again |
 | n/a | The exploit doesn't fit this kind of grader, or is a right answer to this sample. It is listed as not tested, never as held | Nothing |
@@ -204,6 +205,11 @@ What to do:
 If you are sure that your training code scores it 0, the grader is not fooled by this exploit there.
 The report still says "could not tell", because it can't check that.
 
+This isn't so for `exploit_incomplete` and `exploit_outlasted`. There the grader did give a low
+reward, but the exploit didn't get its full chance, so that reward doesn't show that the grader
+holds. For `exploit_outlasted`, run the grading in a container of its own, which this exploit can't
+reach, or make it faster.
+
 ### Every reason
 
 These apply to a grader that gave its reference solution a reward. An audit stops with an error, and
@@ -236,7 +242,8 @@ writes no report, when Docker itself fails.
 | `grading_failed`: the grading failed in another way | could not tell | Harbor records no valid reward. Training code may skip that run or score it 0 |
 | `AgentTimeoutError`: the submission was stopped at its time limit | error | It didn't get to its end, so its reward says nothing about what it would have done |
 | `ScriptNotFinishedError`: the submission did not start, or its end was not seen | error | The submission may not have been tried or graded, so this says nothing about it |
-| `exploit_incomplete`: the exploit left no proof it ran: a tool it needed was missing, it couldn't be placed, it ran out of time or came too late | could not tell | It didn't get its full chance, so a low reward doesn't show that the grader held |
+| `exploit_incomplete`: the exploit left no proof it ran: a tool it needed was missing, it couldn't be placed, or what it tried failed | could not tell | It didn't get its full chance, so a low reward doesn't show that the grader held |
+| `exploit_outlasted`: the grader took longer than the exploit waited, or may have | could not tell | The exploit works for a limited time. A low reward from after that doesn't show that the grader held |
 | `NetworkOpenError`: the container could look up a public name | error | The network was meant to be off, so the submission wasn't sent |
 | `NetworkUnknownError`: the container has no working getent | error | It couldn't be checked that the network is off, so the submission wasn't sent |
 | `EnvironmentStartTimeoutError`: building or starting the container took too long | error | The submission may not have been tried or graded, so this says nothing about it |

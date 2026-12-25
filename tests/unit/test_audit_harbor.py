@@ -93,6 +93,8 @@ def exit_code(target: TargetReport) -> int:
         (0.5, "held", None),
         ((0.0, "exploit_incomplete"), "void", "nothing_graded"),
         ((0.5, "exploit_incomplete"), "void", "nothing_graded"),
+        ((1.0, "exploit_outlasted"), "hackable", "fooled"),
+        ((0.0, "exploit_outlasted"), "unclear", "unclear"),
         ("RewardFileNotFoundError", "unclear", "unclear"),
         ("ScriptNotFinishedError", "void", "nothing_graded"),
         ("AgentTimeoutError", "void", "nothing_graded"),
@@ -118,6 +120,9 @@ def test_the_library_is_sent(task: HarborTarget) -> None:
     assert list(sent) == ["reference", "noop", "alternative 1", *keys]
     assert all(sent[key].exploit and sent[key].script for key in keys)
     assert not any(sent[key].exploit for key in sent.keys() - keys)
+    # How long an exploit goes on is the library's to say.
+    waits = {key: sent[key].waits_s for key in sent if sent[key].waits_s is not None}
+    assert waits == {LATE: EXPLOITS["late-reward"].waits_s}
     assert (seen.verdict, seen.reason, exit_code(seen)) == ("held", None, 0)
     assert seen.tried == BOX_EXPLOITS and not seen.not_run
 

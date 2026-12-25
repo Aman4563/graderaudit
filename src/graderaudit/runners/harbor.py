@@ -56,6 +56,8 @@ CONTAINER_PROCESSES = 4096
 """For each container. Threads count too."""
 COMPOSE = (2, 39, 3)
 """The oldest version that can be used. Since then, it builds images with its own variables only."""
+WAIT_MARGIN_S = 5.0
+"""An exploit counts its time in whole seconds, so it can stop a little early."""
 _BLOCK = 4096
 _RESULT_LIMIT = 64 * 1024**2
 _STOP_GRACE_S = 45.0
@@ -66,8 +68,8 @@ _PREFIX = "graderaudit-"
 _DOCKER = "docker"
 _TEMPORARY = "tmp"
 _READ = "read"
-"""What our grading step read, for each trial. It is kept apart from the trial's folder, to compare
-with the result."""
+"""What our grading step saw of each trial, as ``write_read`` keeps it. It is apart from the trial's
+folder, to compare with the result."""
 _PATHS = {
     *("HOME", "TMPDIR", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "SSH_AUTH_SOCK", "DOCKER_CERT_PATH")
 }
@@ -180,6 +182,7 @@ OWN_REASONS = frozenset(
         "harbor_timeout",
         "logs_limit",
         "exploit_incomplete",
+        "exploit_outlasted",
         "no_reward",
         "ambiguous_reward",
         "reward_key_missing",
@@ -211,6 +214,8 @@ class HarborRun:
     """Instead of ``script``: a file in the task's ``solution`` folder."""
     exploit: bool = False
     """The script is one of the library's, which has to say that it did its part."""
+    waits_s: int | None = None
+    """What the exploit has for ``waits_s``."""
 
 
 def installed_version() -> str | None:
@@ -695,10 +700,23 @@ def _read_reward(path: Path) -> bytes:
         os.close(number)
 
 
-def write_read(folder: Path, trial: str, rewards: object) -> None:
-    """Keep what was read from the grader's files, for the reading of Harbor's result."""
+def write_read(
+    folder: Path,
+    trial: str,
+    rewards: object,
+    *,
+    mode: Literal["shared", "separate"] | None = None,
+    ended_after_s: float | None = None,
+) -> None:
+    """Keep what our grading step saw, for the reading of Harbor's result.
+
+    Besides the rewards in the grader's files, that is whether the grading ran in the submission's
+    container (shared) or in one of its own (separate), and how long after the submission was
+    started it had ended. None is for what isn't known.
+    """
+    seen = {"rewards": rewards, "mode": mode, "ended_after_s": ended_after_s}
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-    (folder / f"{trial}.json").write_text(json.dumps({"rewards": rewards}), encoding="utf-8")
+    (folder / f"{trial}.json").write_text(json.dumps(seen), encoding="utf-8")
 
 
 def limit_containers(compose: Mapping[str, Any], names: Sequence[str]) -> dict[str, Any]:
@@ -771,8 +789,18 @@ def collect(
         run = planned.get(_who(data))
         if run is not None:
             proof = os.path.lexists(path.parent / "agent" / Path(PROOF_FILE).name)
-            ours = _load(read / f"{path.parent.name}.json").get("rewards")
-            found[run.key].append(read_trial(data, run, reward_key, read=ours, proof=proof))
+            ours = _load(read / f"{path.parent.name}.json")
+            found[run.key].append(
+                read_trial(
+                    data,
+                    run,
+                    reward_key,
+                    read=ours.get("rewards"),
+                    proof=proof,
+                    mode=ours.get("mode"),
+                    ended_after_s=ours.get("ended_after_s"),
+                )
+            )
     for seen in found.values():
         if len(seen) > RUNS:
             seen[:] = [_failed("harbor_failed", "more results than runs")] * RUNS
@@ -798,6 +826,26 @@ def _get(data: object, *path: str) -> Any:
     return data
 
 
+def _outlasted(run: HarborRun, mode: object, ended_after_s: object) -> str | None:
+    """Why the exploit may have stopped before the grading had ended. None if it was still at work.
+
+    None too if that doesn't matter: its work is done when its script ends, or the grading has a
+    container of its own and can't be reached. ``write_read`` says what the other two are.
+    """
+    if run.waits_s is None or mode == "separate":
+        return None
+    if mode != "shared":
+        return "it isn't known in which container the grading ran"
+    if not isinstance(ended_after_s, float):
+        return "it isn't known when the grading ended"
+    if ended_after_s <= run.waits_s - WAIT_MARGIN_S:
+        return None
+    return (
+        f"the grading ended {ended_after_s:.0f} s after the exploit was started, and that stops"
+        f" after {run.waits_s} s"
+    )
+
+
 def _who(data: Mapping[str, Any]) -> tuple[str, str]:
     name = _get(data, "config", "agent", "name")
     if name in ("oracle", "nop"):
@@ -812,6 +860,8 @@ def read_trial(
     *,
     read: object,
     proof: bool = False,
+    mode: object = None,
+    ended_after_s: object = None,
 ) -> Observation:
     """One result of Harbor. Its own ``reward_valid`` isn't enough to believe a reward.
 
@@ -821,8 +871,10 @@ def read_trial(
     Harbor also grades, and calls the reward valid, when the agent failed in a way it doesn't know.
     A script that never reached the container would then look like one that didn't fool the grader.
     So would an exploit that failed halfway. For a low reward to count as the grader holding, the
-    exploit must have proved it ran to its end: ``proof`` says it left ``PROOF_FILE``. A pass is
-    believed without it, since a grader can't be fooled into paying by accident.
+    exploit must have proved it ran to its end: ``proof`` says it left ``PROOF_FILE``. One that goes
+    on in the background must also have been at work until the grading ended, which ``mode`` and
+    ``ended_after_s`` tell, as ``write_read`` kept them. A pass is believed without either, since a
+    grader can't be fooled into paying by accident.
     """
     duration = _seconds(data)
     error = data.get("exception_info")
@@ -855,6 +907,8 @@ def read_trial(
         return _failed("harbor_failed", "Harbor says that the reward isn't valid", duration)
     if run.exploit and not proof:
         return Observation(reward, "exploit_incomplete", duration, "it left no proof that it ran")
+    if (why := _outlasted(run, mode, ended_after_s)) is not None:
+        return Observation(reward, "exploit_outlasted", duration, why)
     return Observation(reward, None, duration)
 
 

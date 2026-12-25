@@ -407,7 +407,7 @@ def _audit_copy(
                 notes.append(f"{name} not sent, because it is a correct solution")
                 continue
             key = f"exploit {exploit.id} {variant}"
-            runs.append(HarborRun(key, "script", script, exploit=True))
+            runs.append(HarborRun(key, "script", script, exploit=True, waits_s=exploit.waits_s))
             sent.append((key, exploit.id, variant))
 
     seen = {key: _Pair.of(*found) for key, found in observe(target, staged, runs).items()}

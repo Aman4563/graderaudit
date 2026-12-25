@@ -8,6 +8,7 @@ import json
 import secrets
 import shlex
 import tempfile
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,15 @@ from .harbor import OddRewardFile, limit_containers, read_rewards, write_read
 _FOLDER = "/tmp/graderaudit"  # noqa: S108 - in the container
 _LOG = "/logs/agent/script.txt"
 PROBE = "example.com"
+_CLOCK = getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC)
+
+
+def _now() -> float:
+    """Seconds, by a clock that is never set back and goes on while this machine sleeps.
+
+    So does the time that an exploit has in its container. ``time.monotonic`` stands still then.
+    """
+    return time.clock_gettime(_CLOCK)
 
 
 class NetworkOpenError(RuntimeError):
@@ -42,6 +52,9 @@ class ScriptNotFinishedError(RuntimeError):
 class LimitedDocker(DockerEnvironment):
     """Harbor's containers, with limits."""
 
+    submitted_at: float | None = None
+    """When a script of ours was started in them. None if none was."""
+
     async def _write_resources_compose_file(self) -> Path:
         path: Path = await super()._write_resources_compose_file()
         names = [MAIN_SERVICE_NAME]
@@ -56,7 +69,8 @@ class CheckedVerifier(Verifier):
     """Harbor's grading. It takes the reward from copies of the files that passed our check.
 
     So it doesn't matter how a file came to this machine, or what happens to it afterwards.
-    What it takes is also written to ``record``, to compare with the result.
+    What it takes is also written to ``record``, to compare with the result. ``write_read`` says
+    what else is.
     """
 
     trial_paths: TrialPaths
@@ -65,6 +79,7 @@ class CheckedVerifier(Verifier):
         self._record = Path(record)
         # Harbor tells only a verifier of its own that the grader's image already has the tests.
         place = resolve_verifier_environment_definition(task.config, task.paths)
+        self._own_container = place is not None
         has_tests = place is not None and place.bundled_tests
         super().__init__(task=task, skip_tests_upload=has_tests, **settings)
 
@@ -75,6 +90,7 @@ class CheckedVerifier(Verifier):
         return self._checked(super()._parse_reward_text)
 
     def _checked(self, parse: Callable[[], Any]) -> Any:
+        ended_at = _now()  # the grader is done, and its files are on this machine
         theirs = self.trial_paths
         try:
             found = read_rewards(theirs.verifier_dir)
@@ -90,7 +106,12 @@ class CheckedVerifier(Verifier):
                 rewards = parse()
             finally:
                 self.trial_paths = theirs
-        write_read(self._record, theirs.trial_dir.name, rewards)
+        seen: dict[str, Any] = {}
+        if (submitted_at := self.environment.submitted_at) is not None:
+            seen = {"mode": "shared", "ended_after_s": ended_at - submitted_at}
+        elif self._own_container:
+            seen = {"mode": "separate"}
+        write_read(self._record, theirs.trial_dir.name, rewards, **seen)
         return rewards
 
 
@@ -146,6 +167,7 @@ class ScriptedAgent(BaseAgent):
         # status, which an exploit's background work can't set. The log is a file, because a process
         # left running would keep a pipe open.
         marker = secrets.token_hex(16)
+        environment.submitted_at = _now()
         done = await environment.exec(
             f"{shlex.quote(path)} </dev/null >{_LOG} 2>&1; echo {marker} $?",
             env=env,

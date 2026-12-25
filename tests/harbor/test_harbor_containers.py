@@ -19,6 +19,7 @@ import pytest
 
 from graderaudit.box.images import BASE_IMAGE
 from graderaudit.config import HarborTarget
+from graderaudit.core.model import PROOF_FILE
 from graderaudit.runners import harbor
 from graderaudit.runners.harbor import (
     PROBE_IMAGE,
@@ -186,7 +187,7 @@ def test_harbor_gets_what_was_read(
     assert (grading.folder / name).read_text() == text
     # What was read is also kept outside the trial's folder.
     kept = json.loads((tmp_path / "read/trial.json").read_text())
-    assert kept == {"rewards": {"reward": 0.0}}
+    assert kept["rewards"] == {"reward": 0.0}
 
 
 @pytest.mark.parametrize(("name", "sent"), [("shared-root", ["/tests"]), ("separate", [])])
@@ -196,6 +197,83 @@ def test_tests_are_sent_unless_the_graders_image_has_them(
     grading = Grading(tmp_path, name)
     grading.rewards(lambda folder: (folder / "reward.txt").write_text("1"))
     assert grading.sent == sent
+
+
+# --- from the submission to the end of the grading, in Harbor's own trial and without a container
+
+
+@pytest.mark.parametrize(
+    ("name", "collecting", "grading", "reason"),
+    [
+        ("shared-root", 20, 90, None),
+        ("shared-root", 20, 100, "exploit_outlasted"),
+        ("separate", 20, 7200, None),
+    ],
+    ids=["in time", "too late", "a container of its own"],
+)
+def test_all_the_time_until_the_grading_has_ended_counts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    collecting: float,
+    grading: float,
+    reason: str | None,
+) -> None:
+    """The exploit goes on for 120 s. Before Harbor grades, it runs what the task wants collected.
+
+    If the grading has a container of its own, the exploit's was stopped before, so time says
+    nothing there."""
+    from harbor.environments.base import ExecResult
+    from harbor.models.trial.config import TrialConfig
+    from harbor.trial.trial import Trial
+
+    from graderaudit.runners import harbor_agent
+
+    source = tmp_path / "source"
+    shutil.copytree(FIXTURES / name, source)
+    with (source / "task.toml").open("a") as file:
+        file.write('\n[[verifier.collect]]\ncommand = "take a snapshot"\n')
+    clock = [1000.0]
+
+    async def execute(self: Any, command: str, **_: Any) -> ExecResult:
+        if "getent" in command:
+            return ExecResult(return_code=2)  # no network
+        if command == "take a snapshot":
+            clock[0] += collecting
+        elif command.startswith("(/tests/test.sh)"):
+            clock[0] += grading
+        _, _, end = command.partition("; echo ")  # our agent wants to see the end of its script
+        return ExecResult(return_code=0, stdout=end.replace("$?", "0"))
+
+    async def copy_out(self: Any, source_dir: str, target_dir: Path | str) -> None:
+        if source_dir == "/logs/agent":
+            Path(target_dir, Path(PROOF_FILE).name).touch()
+        elif source_dir == "/logs/verifier":
+            Path(target_dir, "reward.txt").write_text("0")
+
+    async def nothing(self: Any, *_: Any, **__: Any) -> None: ...
+
+    monkeypatch.setattr(harbor_agent, "_now", lambda: clock[0])
+    replaced = dict.fromkeys(("start", "stop", "upload_file", "upload_dir"), nothing)
+    replaced |= {"exec": execute, "service_exec": execute, "download_dir": copy_out}
+    for method, use in replaced.items():
+        monkeypatch.setattr(harbor_agent.LimitedDocker, method, use)
+
+    late = HarborRun("late", "script", "true", exploit=True, waits_s=120)
+    copy = stage(source, tmp_path / "task" / new_name())
+    config, _ = job(HarborTarget(id="x", path=source), copy, [late], tmp_path)
+    [task], [agent] = config["tasks"], config["agents"]
+    places = {each: config[each] for each in ("environment", "verifier")}
+    trial = TrialConfig(task=task, agent=agent, trials_dir=tmp_path / "jobs", **places)
+
+    async def run() -> None:
+        await (await Trial.create(trial)).run()
+
+    asyncio.run(run())
+    assert clock == [1000.0 + collecting + grading]
+    read = tmp_path / "read"
+    seen, _ = harbor.collect(tmp_path / "jobs", [late], None, read=read, missing="none")["late"]
+    assert (seen.reward, seen.reason) == (0.0, reason), seen
 
 
 # --- real containers

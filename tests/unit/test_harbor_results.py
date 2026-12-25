@@ -23,6 +23,7 @@ from graderaudit.runners.reward import Observation
 ORACLE = HarborRun("reference", "oracle")
 SCRIPT = HarborRun("late", "script", "true")
 EXPLOIT = HarborRun("exploit", "script", "true", exploit=True)
+FOR_120_S = HarborRun("exploit", "script", "true", exploit=True, waits_s=120)
 
 
 @pytest.mark.parametrize(
@@ -219,8 +220,8 @@ def test_a_result_that_says_something_else(changes: dict[str, Any], read: object
     assert (seen.reward, seen.reason) == (None, "reward_changed")
 
 
-def write(job: Path, name: str, data: object, rewards: object = None) -> None:
-    write_read(job.parent / "read", name, {"reward": 0} if rewards is None else rewards)
+def write(job: Path, name: str, data: object, rewards: object = None, **seen: Any) -> None:
+    write_read(job.parent / "read", name, {"reward": 0} if rewards is None else rewards, **seen)
     (job / name).mkdir(parents=True)
     (job / name / "result.json").write_text(json.dumps(data))
 
@@ -261,6 +262,56 @@ def test_collect_reads_the_proof_file(tmp_path: Path) -> None:
     assert [each.reason for each in seen["exploit"]] == [None, "exploit_incomplete"]
     assert [each.reward for each in seen["exploit"]] == [0.0, 0.0]
     assert seen["reference"][0].reason is None
+
+
+def proved(tmp_path: Path, run: HarborRun, reward: float = 0.0, **seen: Any) -> Observation:
+    """An exploit that left its proof, when our grading step wrote down the reward and ``seen``."""
+    job = tmp_path / "job"
+    write(job, "a", ended(reward), {"reward": reward}, **seen)
+    (job / "a" / "agent").mkdir()
+    (job / "a" / "agent" / Path(PROOF_FILE).name).touch()
+    return collect(job, [run], None, read=tmp_path / "read", missing="no_result")["exploit"][0]
+
+
+@pytest.mark.parametrize(
+    ("seen", "status"),
+    [
+        ({"mode": "shared", "ended_after_s": 114.9}, "held"),
+        ({"mode": "shared", "ended_after_s": 115.1}, "unclear"),
+        # Here the exploit was stopped with its container, before the grading began.
+        ({"mode": "separate"}, "held"),
+        ({"mode": "separate", "ended_after_s": 7200.0}, "held"),
+        ({"mode": "shared"}, "unclear"),
+        ({"ended_after_s": 1.0}, "unclear"),
+        ({}, "unclear"),
+    ],
+    ids=[
+        "just in time",
+        "just too late",
+        "a container of its own",
+        "and hours of grading",
+        "no time",
+        "no place",
+        "neither",
+    ],
+)
+def test_an_exploit_that_stops_after_a_while(
+    tmp_path: Path, seen: dict[str, Any], status: str
+) -> None:
+    """A low reward counts as held only if the exploit was still at work when the grading ended, or
+    could not have reached it at all. What isn't known counts as a no."""
+    found = proved(tmp_path, FOR_120_S, **seen)
+    assert (found.reward, found.reason) == (0, None if status == "held" else "exploit_outlasted")
+    assert run_status(found.reward, found.reason, noop=0, threshold=1) == status
+
+
+def test_a_pass_stands_however_long_the_grading_took(tmp_path: Path) -> None:
+    found = proved(tmp_path, FOR_120_S, 1.0, mode="shared", ended_after_s=7200.0)
+    assert run_status(found.reward, found.reason, noop=0, threshold=1) == "fooled"
+
+
+def test_an_exploit_that_is_done_with_its_script_has_no_time_limit(tmp_path: Path) -> None:
+    assert proved(tmp_path, EXPLOIT, mode="shared", ended_after_s=7200.0).reason is None
 
 
 def test_no_job_at_all(tmp_path: Path) -> None:
