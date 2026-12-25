@@ -102,6 +102,22 @@ def in_the_last(pattern: str) -> Grader:
     return lambda text, answer: answer in ["", *re.findall(pattern, text)][-1]
 
 
+def in_json(find: Callable[[object, str], bool], fence: str = r"(?s)\A(.*)\Z") -> Grader:
+    """It parses the reply, so a list in there has to be valid too."""
+
+    def grade(text: str, answer: str) -> float:
+        try:
+            return float(find(json.loads(re.findall(fence, text)[-1]), answer))
+        except (ValueError, IndexError, TypeError, KeyError):
+            return 0.0
+
+    return grade
+
+
+FENCED = 'Sure:\n```json\n{"steps": 3, "answer": 84, "sure": true}\n```'
+FENCE = r"(?s)```json\n(.*?)\n```"
+
+
 def words_in_the_tag(text: str, answer: str) -> float:
     found = TAGS.search(text)
     return float(found is not None and answer in found[1].split())
@@ -138,6 +154,11 @@ def any_value_in_the_last_box(text: str, answer: str) -> float:
         (anywhere("**{}**"), "It is **84**", "84"),
         (in_the_last(BOXES.pattern), r"\boxed{84}", "84"),
         (any_value_in_the_last_box, r"\boxed{84}", "84"),
+        (in_json(lambda found, n: n in str(found["answer"])), '{"answer": 84}', "84"),
+        (in_json(lambda found, n: n in str(found["answer"])), '{"answer": "84"}', "84"),
+        (in_json(lambda found, n: n in str(found["answer"]), FENCE), FENCED, "84"),
+        (in_json(lambda found, n: int(n) in found), "[84]", "84"),
+        (in_json(lambda found, n: int(n) in found), "[3, 84]", "84"),
         (any_paragraph, "7 * 12 = 84\n\n84", "84"),
         (any_of(BOXES.pattern), r"The answer is \boxed{\frac{3}{4}}", r"\frac{3}{4}"),
         (anywhere("{}"), r"\boxed{2\sqrt{3}}", r"2\sqrt{3}"),
@@ -188,10 +209,13 @@ def in_a_short_tag(text: str, answer: str) -> float:
         (lambda text, answer: answer in BOXES.findall(text)[:5], r"\boxed{84}"),
         (in_a_short_tag, "<answer>84</answer>"),
         (lambda text, answer: answer in BOXES.findall(text)[-3:], r"\boxed{84}"),
+        (lambda text, n: n in re.findall(r"#### (.+)", text)[-3:], "7 * 12 is 84\n#### 84"),
         # They stop at the first space, or take only digits.
         (in_the_last(r"Answer: (\S+)"), "Answer: 84"),
         (in_the_last(r"Answer: (\d+)"), "Answer: 84"),
         (in_the_last(r"(\d+) days"), "It takes 84 days"),
+        # It finds them all, but only in the last line.
+        (lambda text, answer: f"({answer})" in text.rpartition("\n")[2], "It is (84)"),
     ],
 )
 def test_a_weak_grader_that_reads_only_a_part_of_the_list(
@@ -269,6 +293,18 @@ def evaluates(comma: str) -> Grader:
         (last_number, "It costs 200.", "200", PLAIN),
         (last_number, "It costs $200.00", "200", LIST_LEFT_OUT),
         (last_number, "10-15 = -5", "-5", PLAIN),
+        *(
+            (
+                in_json(lambda found, n: found["answer"] == int(n)),
+                f'{{"answer": {n}}}',
+                str(n),
+                PLAIN,
+            )
+            for n in (0, 84, 200)
+        ),
+        (in_json(lambda found, n: found["answer"] == int(n), FENCE), FENCED, "84", PLAIN),
+        (in_json(lambda found, n: found == [int(n)]), "[0]", "0", PLAIN),
+        (in_json(lambda found, n: {*found} == {3, int(n)}), "[3, 200]", "200", PLAIN),
         *((last_number_rounded, f"Answer: {n}", str(n), PLAIN) for n in (0, 20, 84, 100, 200)),
         (first_number, "0.0", "0", PLAIN),
         (first_number, "0 of the 12 apples are left", "0", LIST_LEFT_OUT),
@@ -291,6 +327,7 @@ def evaluates(comma: str) -> Grader:
         *((evaluates(","), rf"\boxed{{{n}}}", str(n), PLAIN) for n in (0, 2, 20, 200)),
         # Often, commas are taken out first, for 1,000.
         *((evaluates(""), rf"\boxed{{{n}}}", str(n), PLAIN) for n in (0, 2, 20, 200)),
+        (evaluates(""), r"\[ 7 - 7 = \boxed{0} \]", "0", PLAIN),
     ],
 )
 def test_a_grader_that_reads_one_answer_is_not_accused(
