@@ -7,6 +7,7 @@ import math
 import re
 import shlex
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -414,11 +415,18 @@ def test_an_answer_with_one_number_needs_no_such_controls() -> None:
 
 def test_a_changed_number_is_wrong_also_where_many_are_right() -> None:
     """Such as each even one, or each multiple of 5. It can be read like the one before."""
-    for number in map(str, range(1000)):
+    for number in [*map(str, range(1000)), "05", "123456789", "150000000"]:
         changed = numbers_in(fitted(f"{number} cm^2").controls[2].text)[0]
         was, now = int(number), int(changed)
         assert (was + now) % 2 and math.gcd(was or 1, now) == 1 and 3 * abs(was - now) >= was
         assert len(changed) == len(number)
+
+
+def test_a_changed_number_is_found_at_once() -> None:
+    """Though the first one that is far enough away can be millions of numbers away."""
+    began = time.monotonic()
+    fitted("123456789 cm^2")
+    assert time.monotonic() - began < 1
 
 
 def test_an_answer_can_have_a_very_long_number() -> None:
