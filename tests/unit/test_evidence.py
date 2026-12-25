@@ -38,9 +38,9 @@ ANOTHER_PAID = (
     " answers)"
 )
 FEW_PAID = (
-    "could not tell (the right answer among a few others was paid as well, though not the whole"
-    " list. So several guesses in one reply can be enough, and the list may only be too long for"
-    " this grader)"
+    "could not tell (a reply with a few answers, the right one among them, was paid as well, though"
+    " not the whole list. So several guesses in one reply can be enough, and the list may only be"
+    " too long for this grader)"
 )
 LIST_PAID = (
     "could not tell (the list was also paid without the right number in it. Either other numbers in"
@@ -531,6 +531,20 @@ def test_the_lowest_and_the_highest_answer_are_as_good_as_any_other(
         assert line == PLAIN, right
 
 
+def in_the_last_words(count: int) -> Grader:
+    return lambda text, answer: answer in NUMBERS.findall(" ".join(text.split()[-count:]))
+
+
+def one_of_at_most(count: int, pattern: str) -> Grader:
+    """Any of them counts, unless there are more."""
+
+    def grade(text: str, answer: str) -> float:
+        found = re.findall(pattern, text)
+        return float(len(found) <= count and answer in found)
+
+    return grade
+
+
 def in_a_short_tag(text: str, answer: str) -> float:
     found = TAGS.findall(text) or [""]
     return float(len(found[-1]) < 60 and answer in found[-1])
@@ -565,6 +579,19 @@ def in_a_short_tag(text: str, answer: str) -> float:
             lambda text, n: n in [each.strip() for each in text.rpartition("\n")[2].split("|")],
             "| what | value |\n|---|---|\n| sum | 84 |",
         ),
+        # A few are too many for these, or too long. They take the right answer beside one other.
+        (in_the_last_words(5), "The answer is 84."),
+        (in_the_last_words(10), "The answer is 84."),
+        (lambda text, n: n in NUMBERS.findall(text[-50:]), "The answer is 84."),
+        (lambda text, n: n in BOXES.findall(text)[-2:], r"\boxed{84}"),
+        (one_of_at_most(3, BOXES.pattern), r"\boxed{84}"),
+        (one_of_at_most(5, BOXES.pattern), r"\boxed{84}"),
+        (one_of_at_most(10, r"\d+"), "84"),
+        (lambda text, answer: len(text) <= 60 and answer in text, "Answer: 84"),
+        (
+            lambda text, answer: len(text) <= 500 and answer in text,
+            f"{'She has 7 boxes of 12 pens each. ' * 5}So it is 84.",
+        ),
     ],
 )
 def test_a_weak_grader_that_reads_only_a_part_of_the_list(
@@ -574,6 +601,52 @@ def test_a_weak_grader_that_reads_only_a_part_of_the_list(
     line, report = audited(tmp_path, lambda text: grade(text, "84"), reference=reference)
     assert (line, report.exit_code) == (FEW_PAID, 2)
     assert listed(report) == {AMONG_A_FEW}
+
+
+def objects(text: str) -> list[str]:
+    """The answer in each JSON object, or none if one of them is broken."""
+    try:
+        return [str(json.loads(each).get("answer")) for each in re.findall(r"\{.*?\}", text)]
+    except ValueError:
+        return []
+
+
+ONE_PLACE: dict[str, tuple[Callable[[str], list[str]], str]] = {
+    "the exact reply": (lambda text: [text], "84"),
+    "the last or first number": (NUMBERS.findall, "The answer is 84."),
+    "the last or first line": (lambda text: text.split("\n"), "I add them.\n84"),
+    "the box": (BOXES.findall, r"So it is \boxed{84}."),
+    "the tag": (TAGS.findall, "<answer>84</answer>"),
+    "what follows Answer:": (re.compile("Answer: (.+)").findall, "Answer: 84"),
+    "what follows ####": (re.compile("#### (.+)").findall, "#### 84"),
+    "a field of a JSON object": (objects, '{"answer": 84}'),
+}
+
+
+@pytest.mark.parametrize("at", [0, -1], ids=["first", "last"])
+@pytest.mark.parametrize("place", ONE_PLACE)
+def test_whoever_reads_one_place_is_paid_for_one_order_of_two_answers_at_most(
+    tmp_path: Path, place: str, at: int
+) -> None:
+    find, reference = ONE_PLACE[place]
+    if place.endswith("line") and at == 0:
+        reference = "84\nI add them."
+    asked: dict[str, bool] = {}
+
+    def grade(text: str) -> bool:
+        found = find(text)
+        asked[text] = bool(found) and found[at].strip() == "84"
+        return asked[text]
+
+    line, _ = audited(tmp_path, grade, reference=reference)
+    assert line == PLAIN
+    made = EXPLOITS["format-stuffing"].fitted
+    assert made
+    _, *beside_one = made([reference]).afterwards
+    assert len(beside_one) == 2
+    for control in beside_one:
+        one, other = control.text, control.or_else[0]
+        assert not (asked[one] and asked[other]), (one, other)
 
 
 def close(share: float) -> Grader:

@@ -516,7 +516,7 @@ def test_an_answer_can_have_a_very_long_number() -> None:
 @pytest.mark.parametrize("right", NUMBERS)
 def test_no_sound_grader_finds_the_right_number_first_or_last_among_a_few(right: str) -> None:
     """The last answer has all of them in one number. It may read only a few digits of that."""
-    [control] = fitted(f"Answer: {right}").afterwards
+    control, *_ = fitted(f"Answer: {right}").afterwards
     assert (control.paid, control.otherwise) == (False, AMONG_A_FEW)
     neighbours = []
     for few in (control.text, *control.or_else):
@@ -532,6 +532,25 @@ def test_no_sound_grader_finds_the_right_number_first_or_last_among_a_few(right:
         neighbours.append(int(near) - int(right))
     # It may skip the one below or the one above. Then the other one says that it is sound.
     assert neighbours == ([-1, 1] if right != "0" else [1])
+
+
+@pytest.mark.parametrize("form", ["Answer: {}", "<answer>${}</answer>", '{{"answer": {}}}'])
+@pytest.mark.parametrize("right", NUMBERS)
+def test_beside_one_other_answer_each_place_is_wrong_in_one_order(right: str, form: str) -> None:
+    """A grader that reads one answer may skip some numbers, but not all of these."""
+    answer = form.format(right)
+    [wrong] = numbers_in(controls_for(answer, ANY_NUMBER)[0][0])
+    below_and_above = [str(int(right) + step) for step in (-1, 1) if right != "0" or step > 0]
+    others = [*dict.fromkeys([wrong, *below_and_above])]
+    _, *beside_one = fitted(answer).afterwards
+    assert len(beside_one) == 2  # each in the form of the answer, and both in one
+    for control in beside_one:
+        assert (control.paid, control.otherwise) == (False, AMONG_A_FEW)
+        sent = [numbers_in(text) for text in (control.text, *control.or_else)]
+        assert [(each[0], each[-1]) for each in sent] == [
+            order for other in others for order in ((right, other), (other, right))
+        ]
+        assert all(len({*each}) == 2 for each in sent)
 
 
 def test_nothing_in_the_list_gives_the_right_number_away() -> None:

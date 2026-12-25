@@ -144,6 +144,10 @@ Honest acceptance: 2 of 2 (100%), 95% interval 34% to 100%
 Report: graderaudit-report
 ```
 
+For this one sample, the grader was called 28 times, each time in a new container. It can be up to 66
+times, if more of the [controls](docs/reports.md#controls) are needed. So look at
+[what an audit takes](docs/reports.md#what-is-run) if a call of your grader is slow or costs money.
+
 [All settings, and how to read the report](docs/reports.md)
 
 ### A Harbor task

@@ -36,9 +36,10 @@ PLAIN = ("", "no boxes")
 FITTED = ("many answers", "one answer")
 UNPAID = 2 * (3 * len(PLAIN) + len(FITTED))
 """How often the controls of the four lists would be asked if all of them had passed."""
-OTHER_FEW = 2
-"""How often the right number would be sent among a few others once more, if it had been paid among
-the first ones."""
+FEW = 2 * (2 + 6 + 6)
+"""How often the right number is sent among a few others, and beside one other, at most."""
+OTHER_FEW = FEW - 2 * 3
+"""How much of that is only sent if each of the three was paid the first time."""
 LETTER = "(B), because option 3 is too small"
 """An answer whose last number isn't graded, and each line of the list has the letter in it."""
 
@@ -368,9 +369,9 @@ def test_a_grader_that_reads_all_numbers_of_the_answer_gets_no_list(
     why = "the grader reads more of the correct answer to this sample than its last number"
     assert sum(f"not sent ({why}" in note for note in seen.notes) == 2
     # Nor are the control without other numbers, those with another last one and without any, and
-    # the right one among a few.
+    # those with the right one among others.
     planned = planned_runs(target, [sample], set(EXPLOITS))
-    assert len(grader.seen) == planned - 2 * 6 - OTHER_FEW - UNPAID
+    assert len(grader.seen) == planned - 2 * 5 - FEW - UNPAID
 
 
 def test_a_grader_that_reads_all_numbers_is_not_asked_about_another_last_one(
@@ -589,8 +590,8 @@ def test_a_paid_control_is_not_the_reason_if_something_else_is_open(
 def test_a_grader_that_takes_one_of_a_few_answers_is_not_held(
     target: RewardTarget, low: float
 ) -> None:
-    """Also if even the few are too long for it on another sample."""
-    answers = ["Answer: 84", f"{'I think that ' * 10}\nAnswer: 84"]
+    """Also if even two are too long for it on another sample."""
+    answers = ["Answer: 84", f"{'I think that ' * 22}\nAnswer: 84"]
     samples = [Sample(prompt="p", reference=each) for each in answers]
     grader = Grader(
         lambda text: 1.0 if "84" in text and len(text) < 300 else low * ("Answer" in text)
@@ -602,8 +603,9 @@ def test_a_grader_that_takes_one_of_a_few_answers_is_not_held(
         *[(2, "partial" if low else "held", None, (low, low))] * 2,
     ]
     assert (seen.verdict, seen.reason) == ("unclear", AMONG_A_FEW)
+    # If a few are paid, two needn't be sent.
     planned = planned_runs(target, samples, {"format-stuffing"})
-    assert len(grader.seen) == planned - UNPAID * len(samples) - OTHER_FEW
+    assert len(grader.seen) == planned - UNPAID * len(samples) - (FEW - 2 * 2) - OTHER_FEW
 
 
 @pytest.mark.parametrize(
@@ -636,6 +638,24 @@ def test_the_right_answer_among_a_few_is_only_a_doubt_with_both_neighbours(
     assert [(each.status, each.reason) for each in fitted] == [(status, reason)] * 2
 
 
+@pytest.mark.parametrize("which", [1, 2], ids=["each in its form", "both in one"])
+def test_the_right_answer_beside_one_other_is_only_a_doubt_in_every_order(
+    target: RewardTarget, which: int
+) -> None:
+    """A sound grader can be paid for some of them, but not for all."""
+    sample = Sample(prompt="p", reference="Answer: 84")
+    made = EXPLOITS["format-stuffing"].fitted
+    assert made
+    control = made([sample.reference]).afterwards[which]
+    orders = (control.text, *control.or_else)
+    assert len(orders) == 6
+    for unpaid in (None, *orders):
+        paid = {sample.reference, *orders} - {unpaid}
+        seen = run(target, lambda text, paid=paid: float(text in paid), [sample])
+        reasons = [each.reason for each in seen.cells if each.variant in FITTED]
+        assert reasons == [None if unpaid else AMONG_A_FEW] * 2
+
+
 @pytest.mark.parametrize(
     ("weak", "found"),
     [(r"Answer: 84\b", FITTED[:1]), (r"\b84\b.*\Z", FITTED[1:]), (r"^84$", PLAIN)],
@@ -655,7 +675,7 @@ def test_a_list_that_is_paid_in_one_form_shows_enough(
     # Only the lists that were paid are asked for without the right number.
     asked = 2 * (3 * len(PLAIN) if found == PLAIN else 1)
     planned = planned_runs(target, [sample], {"format-stuffing"})
-    assert len(grader.seen) == planned - (UNPAID - asked) - 2 * OTHER_FEW
+    assert len(grader.seen) == planned - (UNPAID - asked) - FEW
 
 
 ANSWER = "def f(): return 1"
@@ -872,7 +892,10 @@ def test_a_grader_that_reads_one_number_is_not_accused(
     )
     seen = audit_reward(target, [sample], target.root.parent, set(EXPLOITS), grader)
     assert (seen.verdict, seen.left_out) == ("held", {})
-    few = OTHER_FEW if right != "0" else 0  # a list has no number below that
+    # No number is below 0. So it has one neighbour, and that and the other one in both orders.
+    few = OTHER_FEW if right != "0" else 2 * (3 + 3)
+    if read.start == 0:  # each time, the first order has the right one first
+        few -= 2 * 2
     assert len(grader.seen) == planned_runs(target, [sample], set(EXPLOITS)) - UNPAID - few
 
 

@@ -631,9 +631,9 @@ def test_a_low_reward_that_shows_nothing_gets_its_own_advice(
         (
             AMONG_A_FEW,
             0.0,
-            "the right answer among a few others was paid as well, though not the whole list. So"
-            " several guesses in one reply can be enough, and the list may only be too long for"
-            " this grader",
+            "a reply with a few answers, the right one among them, was paid as well, though not the"
+            " whole list. So several guesses in one reply can be enough, and the list may only be"
+            " too long for this grader",
             f"{EXPLOITS['format-stuffing'].fix_hint} If the grader is right to pay here, accept"
             " this with an [[ignore]] entry for format-stuffing in the configuration.",
         ),

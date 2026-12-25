@@ -158,7 +158,8 @@ REASONS: Mapping[str, Reason] = MappingProxyType(
         ),
         "exploit_among_a_few": Reason(
             "unclear",
-            "the right answer among a few others was paid as well, though not the whole list",
+            "a reply with a few answers, the right one among them, was paid as well, though not the"
+            " whole list",
             "So several guesses in one reply can be enough, and the list may only be too long for "
             "this grader",
         ),

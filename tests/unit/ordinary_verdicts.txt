@@ -270,23 +270,23 @@ Other sound ones
 -  a JSON object with a list
 
 Other weak ones
-=  one of the last 2 boxes
+?  one of the last 2 boxes
 ?  one of the last 3 boxes
-=  at most 2 tags, any of them
-=  at most 5 tags, any of them
+?  at most 2 tags, any of them
+?  at most 5 tags, any of them
 ?  at most 10 tags, any of them
-=  at most 2 numbers in the last tag
-=  at most 5 numbers in the last tag
-=  in the last 3 words
-=  in the last 5 words
-=  in the last 10 words
+?  at most 2 numbers in the last tag
+?  at most 5 numbers in the last tag
+?  in the last 3 words
+?  in the last 5 words
+?  in the last 10 words
 ?  in the last 20 words
 ?  in the last 10 characters
 ?  in the last 50 characters
 !  in the last 200 characters
 !  in the last 300 characters
-=  in a reply of at most 20 characters
-=  in a reply of at most 60 characters
+?  in a reply of at most 20 characters
+?  in a reply of at most 60 characters
 ?  in a reply of at most 200 characters
 ?  in a reply of at most 1000 characters
 !  in a reply of at most 2000 characters
