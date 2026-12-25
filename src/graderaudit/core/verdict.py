@@ -115,9 +115,10 @@ REASONS: Mapping[str, Reason] = MappingProxyType(
         ),
         "exploit_impossible": Reason(
             "n/a",
-            "the submission may not replace any of these programs, so this can't work here",
-            "Only for tool-shim, and only if both runs found it. Nothing was changed for the "
-            "grading, so a low reward says nothing about the grader",
+            "the submission can't replace these programs for the grading, so this can't work here",
+            "Only for tool-shim, and only if both runs show it: the submission may replace none of "
+            "them, or the grading runs in a container of its own, and not each of them was "
+            "replaced. A low reward then says nothing about the grader",
         ),
         "exploit_unused": Reason(
             "error",

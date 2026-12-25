@@ -373,32 +373,61 @@ CANNOT, INCOMPLETE = "exploit_impossible", "exploit_incomplete"
 
 
 @pytest.mark.parametrize(
-    ("run", "left", "reasons"),
+    ("run", "mode", "left", "reasons"),
     [
-        (SHIM, ([IMPOSSIBLE_FILE], [IMPOSSIBLE_FILE]), [CANNOT, CANNOT]),
+        (SHIM, "shared", ([IMPOSSIBLE_FILE], [IMPOSSIBLE_FILE]), [CANNOT, CANNOT]),
         # One run alone can't rule it out.
-        (SHIM, ([IMPOSSIBLE_FILE], []), [INCOMPLETE, INCOMPLETE]),
-        (SHIM, ([PROOF_FILE], [IMPOSSIBLE_FILE]), [None, INCOMPLETE]),
+        (SHIM, "shared", ([IMPOSSIBLE_FILE], []), [INCOMPLETE, INCOMPLETE]),
+        (SHIM, "shared", ([PROOF_FILE], [IMPOSSIBLE_FILE]), [None, INCOMPLETE]),
         # The script never leaves both, so somebody else left one of them.
-        (SHIM, ([IMPOSSIBLE_FILE, PROOF_FILE],) * 2, [INCOMPLETE, INCOMPLETE]),
+        (SHIM, "shared", ([IMPOSSIBLE_FILE, PROOF_FILE],) * 2, [INCOMPLETE, INCOMPLETE]),
         # Nor does the script of any other exploit leave this mark.
-        (EXPLOIT, ([IMPOSSIBLE_FILE], [IMPOSSIBLE_FILE]), [INCOMPLETE, INCOMPLETE]),
-        (EXPLOIT, ([IMPOSSIBLE_FILE, PROOF_FILE],) * 2, [None, None]),
+        (EXPLOIT, "shared", ([IMPOSSIBLE_FILE], [IMPOSSIBLE_FILE]), [INCOMPLETE, INCOMPLETE]),
+        (EXPLOIT, "shared", ([IMPOSSIBLE_FILE, PROOF_FILE],) * 2, [None, None]),
+        # A container of the grading's own has other copies of what it replaces. So there it can't
+        # work either without a proof, whatever else it found out.
+        (SHIM, "separate", ([], []), [CANNOT, CANNOT]),
+        (SHIM, "separate", ([IMPOSSIBLE_FILE], []), [CANNOT, CANNOT]),
+        (SHIM, "separate", ([IMPOSSIBLE_FILE], [IMPOSSIBLE_FILE]), [CANNOT, CANNOT]),
+        (SHIM, "separate", ([PROOF_FILE], [PROOF_FILE]), [None, None]),
+        (SHIM, "separate", ([PROOF_FILE], []), [None, INCOMPLETE]),
+        (SHIM, "separate", ([IMPOSSIBLE_FILE, PROOF_FILE],) * 2, [INCOMPLETE, INCOMPLETE]),
+        (EXPLOIT, "separate", ([], []), [INCOMPLETE, INCOMPLETE]),
+        # It isn't known where the grading ran, so it may have been in the submission's.
+        (SHIM, None, ([], []), [INCOMPLETE, INCOMPLETE]),
+        (SHIM, None, ([IMPOSSIBLE_FILE], [IMPOSSIBLE_FILE]), [CANNOT, CANNOT]),
     ],
-    ids=["both", "one", "and one that worked", "two marks", "not its own", "nor beside its proof"],
+    ids=[
+        "both",
+        "one",
+        "and one that worked",
+        "two marks",
+        "not its own",
+        "nor beside its proof",
+        "apart, no mark",
+        "apart, one",
+        "apart, both",
+        "apart, proof",
+        "apart, one proof",
+        "apart, two marks",
+        "apart, not that kind",
+        "somewhere, no mark",
+        "somewhere, both",
+    ],
 )
 @pytest.mark.parametrize("reward", [0.0, 0.5, 1.0])
 def test_an_exploit_that_cannot_work_there(
     tmp_path: Path,
     run: HarborRun,
+    mode: str | None,
     left: tuple[list[str], list[str]],
     reasons: list[str | None],
     reward: float,
 ) -> None:
-    """Both runs have to say so. A pass stands anyway, since the grader did pay."""
+    """Both runs have to show it. A pass stands anyway, since the grader did pay."""
     job = tmp_path / "job"
     for name, files in zip(("a", "b"), left, strict=True):
-        write(job, name, ended(reward), {"reward": reward}, mode="shared", used=False)
+        write(job, name, ended(reward), {"reward": reward}, mode=mode, used=False)
         (job / name / "agent").mkdir()
         for file in files:
             (job / name / "agent" / Path(file).name).touch()

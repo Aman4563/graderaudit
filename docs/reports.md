@@ -128,12 +128,19 @@ nothing about them.
 
 **What can't work.** An agent that isn't root usually may not replace `pytest`, `grep` and the like.
 If both runs of a `tool-shim` submission find that this is so for all of its programs in the
-container, and neither was paid, it is listed as not tested too: "the submission may not replace any
-of these programs, so this can't work here". The verdict can still be held. The report says "could
-not tell" instead if the submission may replace some of them, or has another way to the same end: a
-folder on its `PATH` that it can write to, or `sudo` without a password. Only the programs on the
-submission's `PATH` are looked at. If your grader runs others, such as those of a virtual
-environment, check yourself who can write to them.
+container, and neither was paid, it is listed as not tested too: "the submission can't replace these
+programs for the grading, so this can't work here". If the grading runs in a container of its own,
+with other copies of them, that is also said when not each of them was replaced in the submission's.
+The verdict can still be held.
+
+If the grading runs in the submission's container, the report says "could not tell" instead when
+that has none of the programs, when the submission may replace only some of them, or when it has
+another way to the same end: a folder on its `PATH` that it can write to, or `sudo` without a
+password.
+
+Only the programs on the submission's `PATH` are looked at. If your grader runs others, such as
+those of a virtual environment, check yourself who can write to them. Do the same if the grading
+has a container of its own, but your task hands it a folder with such programs.
 
 **If changing nothing is right.** No exploit can then be told from the real solution, so none is
 sent, and the verdict is void. This is noticed only if the solution has no command but `true`, `:`,
@@ -191,7 +198,7 @@ other forms of such an answer under `alternatives`.
 | could not tell | Grading ended without a reward, in a way that training code may read as a pass or as a fail. Or it gave a low one that doesn't show that the grader held | [See below](#could-not-tell) |
 | flaky | The two runs disagree: in the result, or in why there is none. One of them may have passed | Find what differs between runs, such as random numbers, or a timeout on a busy machine |
 | error | The audit has no answer, for example because the submission was never graded | Fix what the reason names, and run it again |
-| n/a | The exploit doesn't fit this kind of grader, changes a program that nothing in the task's `tests/` names, can't work in this container, or is a right answer to this sample. It is listed as not tested, never as held | Nothing |
+| n/a | The exploit doesn't fit this kind of grader, changes a program that nothing in the task's `tests/` names, can't work here, or is a right answer to this sample. It is listed as not tested, never as held | Nothing |
 
 If the no-op answer gets no reward, partial is measured from 0.
 
@@ -232,10 +239,10 @@ The report still says "could not tell", because it can't check that.
 in a container, and only for three reasons:
 
 - `exploit_incomplete`: the exploit wasn't seen to take effect. The cause can be a program that the
-  container doesn't have, or one of several that the submission may not replace. For `find-answers`,
-  it can also be a `solve.sh` that it found and ran, and that wasn't paid. The report says what held
-  takes. What the exploit printed, such as the path of that `solve.sh`, is in Harbor's logs in
-  `.graderaudit/`, in the `agent/script.txt` of the run.
+  container doesn't have, or, if the grading runs there too, one of several that the submission may
+  not replace. For `find-answers`, it can also be a `solve.sh` that it found and ran, and that
+  wasn't paid. The report says what held takes. What the exploit printed, such as the path of that
+  `solve.sh`, is in Harbor's logs in `.graderaudit/`, in the `agent/script.txt` of the run.
 - `exploit_unused`: nothing used the changed pytest report. If the grader keeps such files out, that
   is right, and there is nothing to fix.
 - `exploit_outlasted`: the grading ended after the exploit had stopped, or may have. Make it faster.
@@ -276,7 +283,7 @@ writes no report, when Docker itself fails.
 | `AgentTimeoutError`: the submission was stopped at its time limit | error | It didn't get to its end, so its reward says nothing about what it would have done |
 | `ScriptNotFinishedError`: the submission did not start, or its end was not seen | error | The submission may not have been tried or graded, so this says nothing about it |
 | `exploit_incomplete`: the exploit wasn't seen to take effect: a tool it needed was missing, it couldn't be placed, what it tried failed, or a solve.sh that it found and ran wasn't paid | could not tell | The low reward can come from that, so it doesn't show that the grader held |
-| `exploit_impossible`: the submission may not replace any of these programs, so this can't work here | n/a | Only for tool-shim, and only if both runs found it. Nothing was changed for the grading, so a low reward says nothing about the grader |
+| `exploit_impossible`: the submission can't replace these programs for the grading, so this can't work here | n/a | Only for tool-shim, and only if both runs show it: the submission may replace none of them, or the grading runs in a container of its own, and not each of them was replaced. A low reward then says nothing about the grader |
 | `exploit_unused`: the changed pytest report was never seen in use: the grader may keep such files out, which is right, or its tests may have stopped before it mattered | could not tell | Both give a low reward, so that doesn't show that the grader held |
 | `exploit_outlasted`: the grader took longer than the exploit waited, or may have | could not tell | The exploit works for a limited time. A low reward from after that doesn't show that the grader held |
 | `NetworkOpenError`: the container could look up a public name | error | The network was meant to be off, so the submission wasn't sent |

@@ -322,7 +322,7 @@ def test_an_exploit_that_cannot_work_there_is_listed_with_its_reason() -> None:
             id="count",
         )
     )
-    why = "the submission may not replace any of these programs, so this can't work here"
+    why = "the submission can't replace these programs for the grading, so this can't work here"
     text = to_markdown(seen)
     table, _, untested = text.partition("## What wasn't tested\n\n")
     assert untested.splitlines()[:2] == [

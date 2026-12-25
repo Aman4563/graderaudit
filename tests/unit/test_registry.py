@@ -314,7 +314,7 @@ def test_the_page_says_when_an_exploit_cannot_work_in_a_container() -> None:
     assert [name for name, part in parts.items() if named in part] == ["tool-shim"]
     [line] = [each for each in parts["tool-shim"].splitlines() if each.startswith(named)]
     assert line == f"{named}{EXPLOITS['tool-shim'].impossible_if}"
-    assert all(word in line for word in ("`PATH`", "`sudo`", "n/a"))
+    assert all(word in line for word in ("`PATH`", "`sudo`", "n/a", "a container of its own"))
 
 
 def test_the_page_says_when_a_container_gets_a_submission() -> None:

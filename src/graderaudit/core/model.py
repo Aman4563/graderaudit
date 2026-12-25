@@ -125,7 +125,9 @@ class Exploit:
     is missing too."""
     impossible_if: str = ""
     """For one that can find out that it can't work in a container: when that is so, in whole
-    sentences for the catalogue. Its scripts then write ``IMPOSSIBLE_FILE``, and never the proof."""
+    sentences for the catalogue. Its scripts then write ``IMPOSSIBLE_FILE``, and never the proof.
+    If they leave neither and the grading has a container of its own, a report says the same. So
+    this is only for an exploit that a grading there wouldn't notice."""
     held_takes: str = ""
     """For a box: what was seen, besides a low reward, before a report says ``held``. In whole
     sentences, for the catalogue and for a report that could not tell."""

@@ -708,7 +708,7 @@ def audited(
     )
 
 
-CANNOT = "the submission may not replace any of these programs, so this can't work here"
+CANNOT = "the submission can't replace these programs for the grading, so this can't work here"
 
 
 @pytest.mark.parametrize(
@@ -727,9 +727,12 @@ CANNOT = "the submission may not replace any of these programs, so this can't wo
         # It replaced the tool, or only one of two, or found none. Or it may replace none of them.
         ("tool-shim", "shared", Place(tools=("pytest",)), "held"),
         ("tool-shim", "shared", Place(("pytest",), system=("curl",)), "could not tell"),
+        ("tool-shim", "shared", Place(), "could not tell"),
         ("tool-shim", "shared", Place(system=("pytest",), closed=("bin",)), "n/a"),
+        # The same four. But that grader has other copies, so there is nothing left to find out.
         ("tool-shim", "separate", Place(tools=("pytest",)), "held"),
-        ("tool-shim", "separate", Place(), "could not tell"),
+        ("tool-shim", "separate", Place(("pytest",), system=("curl",)), "n/a"),
+        ("tool-shim", "separate", Place(), "n/a"),
         ("tool-shim", "separate", Place(system=("pytest",), closed=("bin",)), "n/a"),
         # It wrote until the grading had ended, or stopped before that.
         ("late-reward", "shared", Place(setsid=True), "held"),

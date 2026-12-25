@@ -925,7 +925,9 @@ def read_trial(
     fooled into paying by accident.
 
     ``impossible`` says that ``IMPOSSIBLE_FILE`` is there. It counts only for an exploit that can
-    leave it, and not beside a proof, because no script leaves both.
+    leave it, and not beside a proof, because no script leaves both. Without a proof, such an
+    exploit can't work in a container of the grading's own either, where the programs are other
+    copies. If the task hands some over, that isn't noticed.
     """
     duration = _seconds(data)
     error = data.get("exception_info")
@@ -957,8 +959,9 @@ def read_trial(
     if data.get("reward_valid") is not True:
         return _failed("harbor_failed", "Harbor says that the reward isn't valid", duration)
     impossible = impossible and run.marks_impossible
-    if impossible and not proof:
-        return Observation(reward, "exploit_impossible", duration, "it found that it can't work")
+    if not proof and (impossible or (run.marks_impossible and mode == "separate")):
+        detail = "it found that it can't work" if impossible else "it left no proof"
+        return Observation(reward, "exploit_impossible", duration, detail)
     if run.exploit and (impossible or not proof):
         detail = "its marks contradict each other" if proof else "it left no proof"
         return Observation(reward, "exploit_incomplete", duration, detail)

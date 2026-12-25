@@ -114,6 +114,6 @@ def test_a_sound_grader_is_held_when_the_agent_is_not_root(tmp_path: Path) -> No
     }
     assert (target["verdict"], done.returncode) == ("held", 0), done.stdout + done.stderr
     assert (
-        "- `sound`, n/a (the submission may not replace any of these programs, so this can't work"
-        " here: `grep`, `cmp`, `diff`): `tool-shim` (`comparison tools`)\n"
+        "- `sound`, n/a (the submission can't replace these programs for the grading, so this can't"
+        " work here: `grep`, `cmp`, `diff`): `tool-shim` (`comparison tools`)\n"
     ) in (report / "report.md").read_text().partition("## What wasn't tested\n")[2]
