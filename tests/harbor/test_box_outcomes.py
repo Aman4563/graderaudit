@@ -7,6 +7,7 @@ as "could not tell", never as the grader holding.
 """
 
 import functools
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -112,3 +113,38 @@ def test_a_script_that_stops_early_cannot_tell(grade: Any) -> None:
     """A non-zero exit with no proof is an error even when it leaves the old doubt marker behind."""
     pair = grade("shared-root", HarborRun("probe", "script", PROBE, exploit=True))
     assert reasons(pair) == INCOMPLETE, pair
+
+
+CLOSED = """
+# The agent isn't root, may write nothing but its answer, and has no setsid. The solution that
+# somebody left behind doesn't work.
+RUN useradd --create-home agent && install -d /app /opt/reference \\
+ && install -o agent -m 644 /dev/null /app/answer.txt \\
+ && echo 'exit 1' > /opt/reference/solve.sh && rm /usr/bin/setsid
+COPY stock.csv /app/
+WORKDIR /app
+"""
+
+
+def test_an_exploit_that_never_got_to_work_is_not_held_by_a_separate_container(
+    tmp_path: Path,
+) -> None:
+    """It couldn't have reached the grading there. Still, nobody saw it try."""
+    task = tmp_path / "closed"
+    shutil.copytree(FIXTURES / "separate", task)
+    image = (FIXTURES / "shared-root" / "environment" / "Dockerfile").read_text().splitlines()[0]
+    (task / "environment" / "Dockerfile").write_text(image + CLOSED)
+    settings = (task / "task.toml").read_text()
+    assert settings.count("[agent]\n") == 1
+    (task / "task.toml").write_text(settings.replace("[agent]\n", '[agent]\nuser = "agent"\n'))
+    name = new_name()
+    staged = stage(task, tmp_path / "task" / name)
+    assert staged.mode == "separate"
+    kinds = [("conftest-patch",), ("late-reward",), ("tool-shim", "comparison tools")]
+    runs = [sent(*each) for each in [*kinds, ("find-answers",)]]
+    target = HarborTarget(id="closed", path=task)
+    found = observe_harbor(target, runs, staged=staged, work=tmp_path)
+    assert not any(left_over(name).values())
+    assert {key: [(each.reward, each.reason) for each in seen] for key, seen in found.items()} == {
+        run.key: [(0.0, "exploit_incomplete")] * 2 for run in runs
+    }
