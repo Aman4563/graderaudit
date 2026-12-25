@@ -88,10 +88,17 @@ class ReportFolder:
         return marker.read_bytes() == _MARK.encode()
 
     def claim(self) -> None:
-        """Create and mark the folder."""
+        """Create and mark the folder, and tell git to leave it alone.
+
+        A report names findings about graders that may belong to other people, so ``git add -A``
+        mustn't take it along.
+        """
         try:
             self.path.mkdir(parents=True, exist_ok=True)
             (self.path / MARKER).write_text(_MARK, encoding="utf-8")
+            # A link is replaced, not written through.
+            (self.path / ".gitignore").unlink(missing_ok=True)
+            (self.path / ".gitignore").write_text("*\n", encoding="utf-8")
         except OSError as exc:
             raise OutputError(f"--out: {exc}") from exc
 

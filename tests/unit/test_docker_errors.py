@@ -3,6 +3,7 @@
 import os
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -84,6 +85,46 @@ def test_failed_build_is_an_error(client: Path, tmp_path: Path) -> None:
     install(client, 'case "$1" in image|build) echo "no matching version" >&2; exit 1;; esac')
     with pytest.raises(images.ImageBuildFailed, match="no matching version"):
         images.image_for(requirements)
+
+
+PULLS = 'case "$1 $2" in "image inspect") exit 1;; "pull -q")'
+SAID = "Downloading the Docker image python:3.12-slim. This happens once.\n"
+
+
+def test_a_download_is_announced_before_it_starts(client: Path) -> None:
+    """Also into a pipe: here the program is killed as soon as the download starts."""
+    install(client, f"{PULLS} kill -9 $PPID;; esac")
+    code = "from graderaudit.box.images import image_for; image_for(None)"
+    done = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        env={"PATH": str(client)},
+        timeout=30,
+    )
+    assert (done.returncode, done.stdout) == (-signal.SIGKILL, SAID)
+
+
+@pytest.mark.parametrize("has_requirements", [False, True])
+def test_an_image_that_is_there_is_not_announced(
+    client: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], has_requirements: bool
+) -> None:
+    requirements = tmp_path / "requirements.txt"
+    requirements.write_text("nothing\n")
+    install(client, "exit 0")
+    images.image_for(requirements if has_requirements else None)
+    assert capsys.readouterr().out == ""
+
+
+def test_a_build_announces_the_image_it_starts_from(
+    client: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A build downloads the base image too, if it isn't there yet."""
+    requirements = tmp_path / "requirements.txt"
+    requirements.write_text("nothing\n")
+    install(client, f"{PULLS} exit 0;; esac")
+    images.image_for(requirements)
+    assert capsys.readouterr().out == SAID
 
 
 @pytest.mark.parametrize("name", ["", "/x", "../x", "a/../../x"])

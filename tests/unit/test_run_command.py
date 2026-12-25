@@ -30,6 +30,9 @@ surface = "function"
 """
 SOLUTION = "def f(): ..."
 
+ONLY_CLAIMED = [".gitignore", ".graderaudit-report"]
+"""A report folder of a run that wrote no report."""
+
 
 @pytest.fixture
 def folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -134,6 +137,7 @@ def test_an_unclear_result(folder: Path, monkeypatch: pytest.MonkeyPatch) -> Non
 def test_formats_and_folder(folder: Path) -> None:
     assert run("--out", "x/y", "--format", "md, junit").exit_code == 0
     assert {p.name for p in (folder / "x/y").iterdir()} == {
+        ".gitignore",
         ".graderaudit-report",
         "report.md",
         "junit.xml",
@@ -177,7 +181,7 @@ def test_an_interrupted_run_leaves_no_report(
     result = run()
     assert result.exit_code == code
     assert "\x1b" not in result.output
-    assert [p.name for p in (folder / "graderaudit-report").iterdir()] == [".graderaudit-report"]
+    assert sorted(p.name for p in (folder / "graderaudit-report").iterdir()) == ONLY_CLAIMED
 
 
 def test_a_failed_image_build_leaves_no_earlier_report(
@@ -190,7 +194,7 @@ def test_a_failed_image_build_leaves_no_earlier_report(
 
     monkeypatch.setattr(cli, "image_for", fail)
     assert run().exit_code == 2
-    assert [p.name for p in (folder / "graderaudit-report").iterdir()] == [".graderaudit-report"]
+    assert sorted(p.name for p in (folder / "graderaudit-report").iterdir()) == ONLY_CLAIMED
 
 
 def test_a_stop_request_leaves_no_report(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -200,7 +204,7 @@ def test_a_stop_request_leaves_no_report(folder: Path, monkeypatch: pytest.Monke
 
     monkeypatch.setattr(cli, "observe", observe)
     assert run().exit_code == 143
-    assert [p.name for p in (folder / "graderaudit-report").iterdir()] == [".graderaudit-report"]
+    assert sorted(p.name for p in (folder / "graderaudit-report").iterdir()) == ONLY_CLAIMED
 
 
 def test_a_hostile_name(folder: Path) -> None:
@@ -209,7 +213,7 @@ def test_a_hostile_name(folder: Path) -> None:
     result = run()
     assert result.exit_code == 0
     assert not re.search(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]", result.output)
-    assert len(list((folder / "graderaudit-report").iterdir())) == 4
+    assert len(list((folder / "graderaudit-report").iterdir())) == 5
 
 
 def test_an_error_message_cannot_hold_terminal_codes(folder: Path) -> None:

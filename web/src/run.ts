@@ -36,6 +36,9 @@ export class SubmissionError extends Error {
   }
 }
 
+/** A failure that may be gone at the next try, such as a lost connection. */
+export class PassingError extends Error {}
+
 export interface Result {
   /** A verdict for "naive" and "judge", a string for "plan" and "solve". */
   value: string | Verdict;
@@ -74,7 +77,7 @@ export function download(path: string): Promise<ArrayBuffer> {
   return data;
 }
 
-class StalledError extends Error {
+class StalledError extends PassingError {
   constructor(path: string) {
     super(`the download stopped (${path})`);
   }
@@ -110,7 +113,8 @@ async function read(path: string): Promise<ArrayBuffer> {
     progress.total -= expected;
     progress.received -= received;
     // Not every browser passes the reason on.
-    throw controller.signal.aborted ? controller.signal.reason : error;
+    if (controller.signal.aborted) throw controller.signal.reason;
+    throw new PassingError((error as Error).message);
   } finally {
     clearTimeout(timer);
   }
@@ -166,16 +170,19 @@ export async function run(op: Op, payload: unknown, pytest = false): Promise<Res
   try {
     return await new Promise<Result>((resolve, reject) => {
       let readyMs: number | undefined;
-      const fail = (message: string, timedOut = false) =>
+      // "passing" says what kind of failure it is if Python hasn't loaded yet.
+      const fail = (message: string, timedOut = false, passing = false) =>
         reject(
-          readyMs === undefined ? new Error(message) : new SubmissionError(message, timedOut),
+          readyMs !== undefined
+            ? new SubmissionError(message, timedOut)
+            : new (passing ? PassingError : Error)(message),
         );
       const limit = (ms: number, what: string) => {
         clearTimeout(timer);
-        timer = setTimeout(() => fail(`${what} time limit reached`, true), ms);
+        timer = setTimeout(() => fail(`${what} time limit reached`, true, true), ms);
       };
       // A script that fails to load gives an event without a message.
-      worker.onerror = (event) => fail(event.message?.slice(0, MESSAGE_LIMIT) || FAILED);
+      worker.onerror = (event) => fail(event.message?.slice(0, MESSAGE_LIMIT) || FAILED, false, true);
       worker.onmessage = ({ data }: MessageEvent<Reply>) => {
         if (data?.id !== id) return;
         if ("ready" in data) {

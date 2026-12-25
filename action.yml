@@ -47,12 +47,23 @@ runs:
         # pull request's checkout, where a pip.py would run as pip. It also makes them ignore PYTHON*
         # variables. pip starts more Pythons to build a package, without -I, so remove the variables.
         unset "${!PYTHON@}"
+        report_dir="graderaudit-report"
+        # A report that the checkout brings along must not pass for this run's. Without a slash at
+        # the end, a link is removed and what it points to stays.
+        rm -rf -- "$report_dir"
         tool="$(mktemp -d "${RUNNER_TEMP}/graderaudit.XXXXXX")"
         python3 -I -m venv "$tool"
-        # From the action's own folder, not from PyPI.
-        "$tool/bin/python" -I -m pip install --quiet "${GITHUB_ACTION_PATH}[harbor]"
+        # Only the versions in the action's uv.lock, each checked by its hash and ready built. Then
+        # graderaudit from the action's own folder, not from PyPI, built by the locked build tools.
+        SECONDS=0
+        "$tool/bin/python" -I -m pip install --quiet --require-hashes --only-binary :all: \
+          -r "${GITHUB_ACTION_PATH}/requirements-action.txt"
+        "$tool/bin/python" -I -m pip install --quiet --no-deps --no-build-isolation \
+          "${GITHUB_ACTION_PATH}"
+        installed=$("$tool/bin/python" -I -m pip list --format=freeze | wc -l)
+        python=$("$tool/bin/python" -I -c 'import platform; print(platform.python_version())')
+        echo "Installed $((installed)) packages for Python ${python} in ${SECONDS} s."
 
-        report_dir="graderaudit-report"
         echo "report-dir=${report_dir}" >> "$GITHUB_OUTPUT"
 
         args=( run
@@ -79,10 +90,15 @@ runs:
           args+=( --changed-since "$GA_BASE_SHA" )
         fi
 
+        # A name in the checkout can start a printed line, and GitHub would read "::" there as a
+        # command. It reads none until it sees the token, which is new in each run.
+        token="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+        echo "::stop-commands::${token}"
         set +e
-        "$tool/bin/python" -I "$tool/bin/graderaudit" "${args[@]}"
+        "$tool/bin/python" -I "$tool/bin/graderaudit" "${args[@]}" 2>&1
         code=$?
         set -e
+        echo "::${token}::"
         echo "exit-code=${code}" >> "$GITHUB_OUTPUT"
 
     - name: "Report to the job summary"
