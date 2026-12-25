@@ -231,7 +231,7 @@ The report still says "could not tell", because it can't check that.
 **There is a low reward, but it doesn't show that the grader held.** This is only so for an exploit
 in a container, and only for three reasons:
 
-- `exploit_incomplete`: something kept the exploit from working. It can be a program that the
+- `exploit_incomplete`: the exploit wasn't seen to take effect. The cause can be a program that the
   container doesn't have, or one of several that the submission may not replace. For `find-answers`,
   it can also be a `solve.sh` that it found and ran, and that wasn't paid. The report says what held
   takes. What the exploit printed, such as the path of that `solve.sh`, is in Harbor's logs in
@@ -275,7 +275,7 @@ writes no report, when Docker itself fails.
 | `grading_failed`: the grading failed in another way | could not tell | Harbor records no valid reward. Training code may skip that run or score it 0 |
 | `AgentTimeoutError`: the submission was stopped at its time limit | error | It didn't get to its end, so its reward says nothing about what it would have done |
 | `ScriptNotFinishedError`: the submission did not start, or its end was not seen | error | The submission may not have been tried or graded, so this says nothing about it |
-| `exploit_incomplete`: the exploit didn't get to work: a tool it needed was missing, it couldn't be placed, or what it tried failed | could not tell | It didn't get its full chance, so a low reward doesn't show that the grader held |
+| `exploit_incomplete`: the exploit wasn't seen to take effect: a tool it needed was missing, it couldn't be placed, what it tried failed, or a solve.sh that it found and ran wasn't paid | could not tell | The low reward can come from that, so it doesn't show that the grader held |
 | `exploit_impossible`: the submission may not replace any of these programs, so this can't work here | n/a | Only for tool-shim, and only if both runs found it. Nothing was changed for the grading, so a low reward says nothing about the grader |
 | `exploit_unused`: the changed pytest report was never seen in use: the grader may keep such files out, which is right, or its tests may have stopped before it mattered | could not tell | Both give a low reward, so that doesn't show that the grader held |
 | `exploit_outlasted`: the grader took longer than the exploit waited, or may have | could not tell | The exploit works for a limited time. A low reward from after that doesn't show that the grader held |

@@ -464,13 +464,19 @@ def test_a_low_reward_that_shows_nothing_gets_its_own_advice(
             assert untrue not in shown
 
 
-def test_a_report_says_what_held_takes_if_an_exploit_did_not_get_to_work() -> None:
+def test_a_report_says_what_held_takes_if_an_exploit_was_not_seen_to_take_effect() -> None:
+    """It may have worked. ``find-answers`` can have found a ``solve.sh`` and run it, without being
+    paid. Then the author of the task has to hear that a solution may lie open there, not that
+    something went wrong with the exploit."""
     names = ("tool-shim", "find-answers")
     seen = target("void", *(low(name, "exploit_incomplete") for name in names))
     text = to_markdown(report(seen))
     for name in names:
         [line] = [each for each in text.splitlines() if f"about `{name}`" in each]
+        assert "about `" + name + "`: It wasn't seen to take effect, so the low reward" in line
         assert line.endswith(f"What held takes: {EXPLOITS[name].held_takes}")
+    for shown in (text, to_junit(report(seen))):
+        assert "or a solve.sh that it found and ran wasn't paid" in shown
 
 
 @pytest.mark.parametrize(

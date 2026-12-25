@@ -960,7 +960,7 @@ def read_trial(
     if impossible and not proof:
         return Observation(reward, "exploit_impossible", duration, "it found that it can't work")
     if run.exploit and (impossible or not proof):
-        detail = "its marks contradict each other" if proof else "it left no proof that it ran"
+        detail = "its marks contradict each other" if proof else "it left no proof"
         return Observation(reward, "exploit_incomplete", duration, detail)
     reached = mode != "separate" or loaded is True
     if run.marks_use and reached and used is not True:

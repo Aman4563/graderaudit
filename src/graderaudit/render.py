@@ -44,8 +44,8 @@ _ADVICE = {
     " audit again.",
 }
 _DISBELIEVED = {
-    "exploit_incomplete": "It didn't get to work, so the low reward doesn't show that the grader"
-    " held. What held takes: {0.held_takes}",
+    "exploit_incomplete": "It wasn't seen to take effect, so the low reward doesn't show that the"
+    " grader held. What held takes: {0.held_takes}",
     "exploit_unused": "If the grader keeps such files out, there is nothing to fix. If you aren't"
     " sure, grade in a fresh container that receives only the files you asked for.",
     "exploit_outlasted": "It stops after {0.waits_s} seconds, and the grading ended later, or may"
