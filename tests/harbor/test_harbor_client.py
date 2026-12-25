@@ -1,4 +1,5 @@
-"""What becomes of Docker's client when Harbor is told to stop. A script plays the client.
+"""What our part in Harbor's process relies on: Docker's client when Harbor is told to stop, which a
+script plays here, and the clock.
 
 Harbor is needed for this, but no Docker.
 """
@@ -6,6 +7,8 @@ Harbor is needed for this, but no Docker.
 import asyncio
 import os
 import signal
+import sys
+import time
 from collections.abc import Awaitable
 from pathlib import Path
 from typing import Any
@@ -79,6 +82,16 @@ def test_a_client_that_starts_containers_is_ended(environment: Any, tmp_path: Pa
         return False
 
     assert asyncio.run(start())
+
+
+def test_time_goes_on_while_this_machine_sleeps(monkeypatch: pytest.MonkeyPatch) -> None:
+    """In its container, it does so for the exploit too. With another clock, a grading that ended
+    after the exploit had stopped could look as if it had ended before."""
+    from graderaudit.runners import harbor_agent
+
+    clocks = {"linux": "CLOCK_BOOTTIME", "darwin": "CLOCK_MONOTONIC"}
+    monkeypatch.setattr(time, "clock_gettime", lambda clock: clock)
+    assert harbor_agent._now() == getattr(time, clocks[sys.platform])
 
 
 def test_a_client_that_removes_containers_may_finish(environment: Any, tmp_path: Path) -> None:

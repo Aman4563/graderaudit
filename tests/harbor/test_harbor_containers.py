@@ -226,6 +226,16 @@ def test_tests_are_sent_unless_the_graders_image_has_them(
     assert grading.sent == sent
 
 
+@pytest.mark.parametrize(("name", "mode"), [("shared-root", None), ("separate", "separate")])
+def test_a_place_that_is_not_known_is_not_noted_as_one_of_its_own(
+    tmp_path: Path, name: str, mode: str | None
+) -> None:
+    """No script of ours was started in either of these. A container of the grading's own is where
+    an exploit can't reach it, so that has to be certain."""
+    Grading(tmp_path, name).rewards(a_reward_of_0)
+    assert json.loads((tmp_path / "read/trial.json").read_text())["mode"] == mode
+
+
 # --- from the submission to the end of the grading, in Harbor's own trial and without a container
 
 

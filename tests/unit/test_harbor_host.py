@@ -7,6 +7,7 @@ import contextlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -407,6 +408,48 @@ def test_nothing_stays_behind_if_the_audit_is_killed(
     assert appears(tmp_path / "removed"), (work / "harbor.log").read_text()
     time.sleep(2.5)  # by now, the client would have made the other one
     assert not (tmp_path / "container").exists()
+
+
+def is_gone(number: int) -> bool:
+    """Wait for a process to end, 10 s at most. Nothing of a test stays behind."""
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        try:
+            os.kill(number, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    os.kill(number, signal.SIGKILL)
+    return False
+
+
+def test_a_client_that_harbor_left_running_is_ended(
+    user: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It could go on creating a container after everything has been removed."""
+    program = "import subprocess; print(subprocess.Popen(['sleep', '60']).pid)"
+    _, said = run(tmp_path / "work", monkeypatch, program)
+    assert is_gone(int(said))
+
+
+# At the first look, Docker is still creating the container.
+COMES_LATE = """\
+cd {folder}
+case "$1" in
+  ps) echo >> looks; [ $(wc -l < looks) -lt 2 ] || [ -e removed ] || printf 'abc\\t{name}\\n' ;;
+  rm) echo "$*" > removed ;;
+esac
+"""
+
+
+def test_one_look_without_a_container_is_not_enough(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    name = new_name()
+    client = script(tmp_path / "bin/docker", COMES_LATE.format(folder=tmp_path, name=name))
+    monkeypatch.setenv("PATH", f"{client.parent}:/usr/bin:/bin")
+    harbor._remove(name)
+    assert (tmp_path / "removed").read_text() == "rm --force --volumes abc\n"
 
 
 def test_harbors_own_log_counts_too(
