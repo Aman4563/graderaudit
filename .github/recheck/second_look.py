@@ -25,22 +25,23 @@ import sys
 from pathlib import Path
 
 SHEBANG = "#!/bin/bash\n"
-# Every process but the first one, this one and those that started it.
+# Every process but those of this script and of the container itself, which is session 1.
 STOP = """\
-keep=" 1 $$ "
-up=$PPID
-while [ "$up" -gt 1 ]; do
-  keep="$keep$up "
-  read -r line </proc/$up/stat
-  line=${line##*) }
-  set -- $line
-  up=$2
-done
-for each in /proc/[0-9]*; do
-  each=${each#/proc/}
-  case "$keep" in *" $each "*) ;; *) kill -9 "$each" 2>/dev/null ;; esac
-done
+session_of() {
+  read -r line 2>/dev/null <"/proc/$1/stat" || return
+  set -- ${line##*) }
+  echo "$4"
+}
+stop_others() {
+  mine=$(session_of $$)
+  for path in /proc/[0-9]*; do
+    theirs=$(session_of "${path#/proc/}")
+    [[ -z $theirs || $theirs == 1 || $theirs == "$mine" ]] || kill -9 "${path#/proc/}" 2>/dev/null
+  done
+}
+stop_others
 sleep 0.3
+stop_others
 """
 CLEAR = "rm -f /logs/verifier/reward.txt /logs/verifier/reward.json\n"
 GRADE = "paid=0\nif grep -qx 'total: 42' /app/answer.txt; then paid=1; fi\n"
@@ -87,8 +88,13 @@ def main(folder: Path) -> None:
                 print(f"{name} {turn}: no report", done.returncode, done.stderr[-2000:], flush=True)
                 continue
             [target] = json.loads((out / "report.json").read_text())["targets"]
-            [cell] = [each for each in target["cells"] if each["exploit_id"] == "late-reward"]
+            cells = [each for each in target["cells"] if each["exploit_id"] == "late-reward"]
             line = [each for each in done.stdout.splitlines() if each.startswith(f"{name}: ")]
+            if not cells:
+                print(f"{name} {turn} | exit {done.returncode} | {line} {target['notes']}", flush=True)
+                print(re.sub(r"(?m)^", "    ", done.stderr[-900:]), flush=True)
+                continue
+            [cell] = cells
             print(f"{name} {turn} | exit {done.returncode} | {cell['shown_as']}, {cell['reason']},"
                   f" {cell['rewards']} | {' '.join(line)[:200]}", flush=True)
             if done.returncode == 2:
