@@ -10,6 +10,7 @@ import sys
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -205,9 +206,26 @@ def test_no_network_in_both_phases(place: Path, marker: Marker, name: str) -> No
             assert seen["tcp"] and seen["udp"] and seen["name"], (part, text)
 
 
+def described(found: dict[str, list[str]]) -> str:
+    """What ``left_over`` found, with the state of each container and when it was made."""
+    shown = "{{.Id}} {{.Name}}: {{.State.Status}}, created {{.Created}}"
+    looks = [
+        subprocess.run(
+            ["docker", "inspect", "--format", shown, each],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        for each in found["container"]
+    ]
+    rows = [look.stdout.strip() or look.stderr.strip() for look in looks]
+    return "\n".join([*rows, *found["network"], *found["image"]]) or "nothing"
+
+
 @pytest.mark.parametrize("how", [signal.SIGTERM, signal.SIGKILL])
 def test_killed_run_leaves_nothing(tmp_path: Path, how: signal.Signals) -> None:
     name = new_name()
+    before, killed = {}, "not yet"
     process = subprocess.Popen(
         [
             *(sys.executable, str(Path(__file__).with_name("interrupted.py"))),
@@ -219,7 +237,9 @@ def test_killed_run_leaves_nothing(tmp_path: Path, how: signal.Signals) -> None:
         while not (tmp_path / "work").exists() or not left_over(name)["container"]:
             assert process.poll() is None and time.monotonic() < deadline
             time.sleep(0.3)
-        assert left_over(name)["network"]
+        before = left_over(name)
+        assert before["network"]
+        killed = f"{datetime.now(UTC):%H:%M:%S.%f}"
         process.send_signal(how)
         process.wait(timeout=120)
         deadline = time.monotonic() + 90
@@ -228,6 +248,13 @@ def test_killed_run_leaves_nothing(tmp_path: Path, how: signal.Signals) -> None:
             time.sleep(1)
         time.sleep(3)  # nothing may appear again
         assert not any(left_over(name).values())
+    except AssertionError:
+        log = tmp_path / "work" / "harbor.log"
+        said = log.read_text(errors="replace") if log.exists() else "there is none"
+        print(f"Killed at {killed}. Before that, there were: {before}")
+        print(f"Left at {datetime.now(UTC):%H:%M:%S.%f}:\n{described(left_over(name))}")
+        print(f"The end of harbor.log:\n{said[-4000:]}")
+        raise
     finally:
         process.kill()
 
