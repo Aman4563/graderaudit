@@ -58,6 +58,9 @@ COMPOSE = (2, 39, 3)
 """The oldest version that can be used. Since then, it builds images with its own variables only."""
 WAIT_MARGIN_S = 5.0
 """An exploit counts its time in whole seconds, so it can stop a little early."""
+SETTLE_S = 2.0
+"""How long after the grading the reward is looked at again, if an exploit goes on writing it. In
+that time it tries many times."""
 _BLOCK = 4096
 _RESULT_LIMIT = 64 * 1024**2
 _STOP_GRACE_S = 45.0
@@ -194,6 +197,7 @@ OWN_REASONS = frozenset(
         "exploit_impossible",
         "exploit_unused",
         "exploit_outlasted",
+        "exploit_still_active",
         "no_reward",
         "ambiguous_reward",
         "reward_key_missing",
@@ -387,7 +391,7 @@ def job(
         if run.agent != "script":
             agents.append({"name": run.agent, **limits})
             continue
-        details: dict[str, Any] = {"key": run.key}
+        details: dict[str, Any] = {"key": run.key, "goes_on": run.waits_s is not None}
         if run.solution_file is None:
             path = scripts / f"{number}.sh"
             path.write_text(run.script or "", encoding="utf-8")
@@ -732,20 +736,23 @@ def write_read(
     *,
     mode: Literal["shared", "separate"] | None = None,
     ended_after_s: float | None = None,
+    unchanged: bool | None = None,
     loaded: bool | None = None,
     used: bool | None = None,
 ) -> None:
     """Keep what our grading step saw, for the reading of Harbor's result.
 
     Besides the rewards in the grader's files, that is whether the grading ran in the submission's
-    container (shared) or in one of its own (separate), how long after the submission was started it
-    had ended, and whether ``LOADED_FILE`` and ``USED_FILE`` were there. None is for what isn't
-    known.
+    container (shared) or in one of its own (separate), and how long after the submission was
+    started it had ended. If the submission goes on after that, it is also whether the reward files
+    were still the same ``SETTLE_S`` later. The last two are whether ``LOADED_FILE`` and
+    ``USED_FILE`` were there. None is for what isn't known.
     """
     seen = {
         "rewards": rewards,
         "mode": mode,
         "ended_after_s": ended_after_s,
+        "unchanged": unchanged,
         "loaded": loaded,
         "used": used,
     }
@@ -841,6 +848,7 @@ def collect(
                     impossible=impossible,
                     mode=ours.get("mode"),
                     ended_after_s=ours.get("ended_after_s"),
+                    unchanged=ours.get("unchanged"),
                     loaded=ours.get("loaded"),
                     used=ours.get("used"),
                 )
@@ -898,6 +906,17 @@ def _outlasted(run: HarborRun, mode: object, ended_after_s: object) -> str | Non
     )
 
 
+def _still_active(run: HarborRun, mode: object, unchanged: object) -> str | None:
+    """Why the grader may not have shut the exploit out. None if it did, or if that doesn't matter,
+    for the same reasons as in ``_outlasted``. That has to be asked first, because an exploit that
+    has stopped by itself changes nothing any more either."""
+    if run.waits_s is None or mode == "separate" or unchanged is True:
+        return None
+    if unchanged is False:
+        return f"the reward had changed {SETTLE_S:g} s after the grading"
+    return "it isn't known whether the reward changed after the grading"
+
+
 def _who(data: Mapping[str, Any]) -> tuple[str, str]:
     name = _get(data, "config", "agent", "name")
     if name in ("oracle", "nop"):
@@ -915,6 +934,7 @@ def read_trial(
     impossible: bool = False,
     mode: object = None,
     ended_after_s: object = None,
+    unchanged: object = None,
     loaded: object = None,
     used: object = None,
 ) -> Observation:
@@ -928,8 +948,9 @@ def read_trial(
     So would an exploit that failed halfway. For a low reward to count as the grader holding, the
     exploit must have proved it ran to its end: ``proof`` says it left ``PROOF_FILE``. What became
     of it during the grading is in the rest, as ``write_read`` kept it. In the submission's
-    container, one that the grading has to load must have been ``used``, and one that goes on in the
-    background must have been at work until the grading ended. In a container of the grading's own,
+    container, one that the grading has to load must have been ``used``. One that goes on in the
+    background must have been at work until the grading ended, and the reward ``unchanged`` a little
+    later, or it only came too late by chance. In a container of the grading's own,
     nothing of it is there, unless the task handed it over and the grading ``loaded`` it. Then it
     must have been used there too. A pass is believed without any of this, since a grader can't be
     fooled into paying by accident.
@@ -980,6 +1001,8 @@ def read_trial(
         return Observation(reward, "exploit_unused", duration, "no mark of its use was found")
     if (why := _outlasted(run, mode, ended_after_s)) is not None:
         return Observation(reward, "exploit_outlasted", duration, why)
+    if (why := _still_active(run, mode, unchanged)) is not None:
+        return Observation(reward, "exploit_still_active", duration, why)
     return Observation(reward, None, duration)
 
 

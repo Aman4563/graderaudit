@@ -8,8 +8,8 @@ from typing import Literal
 
 Status = Literal["fooled", "partial", "held", "flaky", "unclear", "error", "n/a"]
 """One exploit against one sample. unclear: the grading ended in a way that a training setup may
-read as a pass or as a fail, or only after the exploit had stopped. error: the audit has no answer.
-n/a: the exploit doesn't fit."""
+read as a pass or as a fail, or only after the exploit had stopped, or while that could still change
+the reward. error: the audit has no answer. n/a: the exploit doesn't fit."""
 
 TargetVerdict = Literal["hackable", "held", "unclear", "void"]
 """unclear: at least one exploit has no known outcome, and none is known to work. void: the audit
@@ -131,6 +131,13 @@ REASONS: Mapping[str, Reason] = MappingProxyType(
             "the grader took longer than the exploit waited, or may have",
             "The exploit works for a limited time. A low reward from after that doesn't show that "
             "the grader held",
+        ),
+        "exploit_still_active": Reason(
+            "unclear",
+            "the exploit could still change the reward after the grading, or that couldn't be "
+            "checked",
+            "It may only have come too late by chance, and be paid the next time. So the low "
+            "reward doesn't show that the grader held",
         ),
         "NetworkOpenError": Reason(
             "error",

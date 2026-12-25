@@ -102,6 +102,8 @@ def exit_code(target: TargetReport) -> int:
         ((0.0, "exploit_impossible"), "void", "nothing_applies"),
         ((1.0, "exploit_outlasted"), "hackable", "fooled"),
         ((0.0, "exploit_outlasted"), "unclear", "unclear"),
+        ((1.0, "exploit_still_active"), "hackable", "fooled"),
+        ((0.0, "exploit_still_active"), "unclear", "unclear"),
         ("RewardFileNotFoundError", "unclear", "unclear"),
         ("ScriptNotFinishedError", "void", "nothing_graded"),
         ("AgentTimeoutError", "void", "nothing_graded"),

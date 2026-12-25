@@ -51,8 +51,16 @@ _DISBELIEVED = {
     "exploit_outlasted": "It stops after {0.waits_s} seconds, and the grading ended later, or may"
     " have. Grade in a fresh container, which it can't reach, or make the grading faster. Then run"
     " the audit again.",
+    "exploit_still_active": "Perhaps nothing kept it out, and it only came too late by chance."
+    " {0.fix_hint} Then run the audit again.",
 }
 """For a low reward that doesn't show that the grader held: what helps to find out."""
+_ONE_REASON = {
+    "exploit_outlasted": "at least one exploit had stopped before the grading ended, or may have",
+    "exploit_still_active": "at least one exploit could still change the reward after the grading,"
+    " or that couldn't be checked",
+}
+"""For a verdict that has no other reason than this one of its exploits."""
 _LIMITS = (
     "Only the exploits listed here were tried. A grader that held may have weaknesses that none of"
     " them uses."
@@ -219,8 +227,9 @@ def _why(target: TargetReport) -> str | None:
         cells = [cell for cell in target.cells if cell.status == target.reason]
         if not cells:
             return f"{target.idle} has no clear result"
-        if all(cell.reason == "exploit_outlasted" for cell in cells):
-            return "at least one exploit had stopped before the grading ended, or may have"
+        [reason, *others] = {cell.reason for cell in cells}
+        if not others and reason in _ONE_REASON:
+            return _ONE_REASON[reason]
     return _TARGET_REASONS.get(target.reason or "")
 
 

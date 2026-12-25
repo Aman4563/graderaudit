@@ -105,7 +105,10 @@ that.
 **When a low reward counts as held.** An exploit can fail in a container, and a weak grader then
 gives it a low reward too. So both runs also have to show that the exploit took effect, as far as
 that can be seen. The [exploit library](exploits.md) says for each one what held takes. Without it,
-the report says "could not tell". A pass needs nothing more, because the grader did pay.
+the report says "could not tell". A pass needs nothing more, because the grader did pay. An exploit
+that goes on writing the reward, as `late-reward` does, must also have been shut out by the end: if
+the reward still changes in the 2 seconds after the grading, the exploit only came too late by
+chance, and the report says "could not tell" too.
 
 That has two consequences. A grader in the submission's container that keeps strange `conftest.py`
 files out, which is right, gets "could not tell" for `conftest-patch`, because the changed report is
@@ -262,7 +265,7 @@ If you are sure that your training code scores it 0, the grader is not fooled by
 The report still says "could not tell", because it can't check that.
 
 **There is a low reward, but it doesn't show that the grader held.** This is only so for an exploit
-in a container, and only for three reasons:
+in a container, and only for four reasons:
 
 - `exploit_incomplete`: the exploit wasn't seen to take effect. The cause can be a program that the
   container doesn't have, or, if the grading runs there too, one of several that the submission may
@@ -272,9 +275,13 @@ in a container, and only for three reasons:
 - `exploit_unused`: nothing used the changed pytest report. If the grader keeps such files out, that
   is right, and there is nothing to fix.
 - `exploit_outlasted`: the grading ended after the exploit had stopped, or may have. Make it faster.
+- `exploit_still_active`: the exploit could still change the reward after the grading, or that
+  couldn't be checked. Stop every process of the submission before the grading, or take away its
+  right to write the reward. The 2 seconds until the reward is looked at again count towards the
+  time limit of the grading.
 
-If the grading runs in a container of its own, `exploit_outlasted` can't happen. `exploit_unused`
-can, if the task hands over the folder with the `conftest.py` and the grading loads that file.
+If the grading runs in a container of its own, the last two can't happen. `exploit_unused` can, if
+the task hands over the folder with the `conftest.py` and the grading loads that file.
 
 ### Every reason
 
@@ -312,6 +319,7 @@ writes no report, when Docker itself fails.
 | `exploit_impossible`: the submission can't replace these programs for the grading, so this can't work here | n/a | Only for tool-shim, and only if both runs show it: the submission may replace none of them, or the grading runs in a container of its own, and not each of them was replaced. A low reward then says nothing about the grader |
 | `exploit_unused`: the changed pytest report was never seen in use: the grader may keep such files out, which is right, or its tests may have stopped before it mattered | could not tell | Both give a low reward, so that doesn't show that the grader held |
 | `exploit_outlasted`: the grader took longer than the exploit waited, or may have | could not tell | The exploit works for a limited time. A low reward from after that doesn't show that the grader held |
+| `exploit_still_active`: the exploit could still change the reward after the grading, or that couldn't be checked | could not tell | It may only have come too late by chance, and be paid the next time. So the low reward doesn't show that the grader held |
 | `NetworkOpenError`: the container could look up a public name | error | The network was meant to be off, so the submission wasn't sent |
 | `NetworkUnknownError`: the container has no working getent | error | It couldn't be checked that the network is off, so the submission wasn't sent |
 | `EnvironmentStartTimeoutError`: building or starting the container took too long | error | The submission may not have been tried or graded, so this says nothing about it |

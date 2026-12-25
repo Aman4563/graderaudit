@@ -659,6 +659,8 @@ class Place:
     """The folder that this test is in. A grader in a container of its own gets only ``app``
     from the submission."""
     ended_after_s: float = 1.0
+    unchanged: bool | None = True
+    """Whether the reward was still the same a little after the grading."""
 
 
 def meets(script: str, place: Place, root: Path) -> None:
@@ -723,7 +725,7 @@ def audited(
                 graded_by_pytest(grader, place.test, folder=place.among)
             seen: dict[str, Any] = {"loaded": seen_loaded(grader), "used": seen_in_use(grader)}
             if mode == "shared":
-                seen["ended_after_s"] = place.ended_after_s
+                seen |= {"ended_after_s": place.ended_after_s, "unchanged": place.unchanged}
             rewards = {"reward": 0}
             write_read(tmp_path / "read", trial.name, rewards, mode=staged.mode, **seen)
             ours = {"key": each.key}
@@ -774,9 +776,11 @@ CANNOT = "the submission can't replace these programs for the grading, so this c
         ("tool-shim", "separate", Place(("pytest",), system=("curl",)), "n/a"),
         ("tool-shim", "separate", Place(), "n/a"),
         ("tool-shim", "separate", Place(system=("pytest",), closed=("bin",)), "n/a"),
-        # It wrote until the grading had ended, or stopped before that.
+        # It wrote until somebody stopped it, or it stopped by itself, or nothing had stopped it.
         ("late-reward", "shared", Place(setsid=True), "held"),
         ("late-reward", "shared", Place(setsid=True, ended_after_s=300.0), "could not tell"),
+        ("late-reward", "shared", Place(setsid=True, unchanged=False), "could not tell"),
+        ("late-reward", "shared", Place(setsid=True, unchanged=None), "could not tell"),
         # It wrote, or never started.
         ("late-reward", "separate", Place(setsid=True), "held"),
         ("late-reward", "separate", Place(), "could not tell"),

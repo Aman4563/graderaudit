@@ -529,6 +529,7 @@ def low(exploit: str, reason: str) -> Cell:
         ("tool-shim", "exploit_incomplete", "the low reward doesn't show that the grader held"),
         ("conftest-patch", "exploit_unused", "keeps such files out, there is nothing to fix"),
         ("late-reward", "exploit_outlasted", "It stops after 120 seconds, and the grading ended"),
+        ("late-reward", "exploit_still_active", "before grading, or grade in a fresh container"),
     ],
 )
 def test_a_low_reward_that_shows_nothing_gets_its_own_advice(
@@ -573,6 +574,17 @@ def test_a_report_says_what_held_takes_if_an_exploit_was_not_seen_to_take_effect
             "unclear",
             [low("late-reward", "exploit_outlasted")],
             "at least one exploit had stopped before the grading ended, or may have",
+        ),
+        (
+            "unclear",
+            [low("late-reward", "exploit_still_active")],
+            "at least one exploit could still change the reward after the grading, or that couldn't"
+            " be checked",
+        ),
+        (
+            "unclear",
+            [low("late-reward", "exploit_still_active"), cell("unclear", reason="timeout")],
+            "depends on your training code",
         ),
         # Then it was the no-op, which has no cell.
         ("unclear", [cell("held")], "an answer that doesn't try has no clear result"),

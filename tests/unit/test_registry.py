@@ -22,6 +22,7 @@ from graderaudit.core.model import (
     Submission,
 )
 from graderaudit.core.registry import EXPLOITS, for_surface, render_docs
+from graderaudit.runners.harbor import SETTLE_S
 
 ROOT = Path(__file__).resolve().parents[2]
 CORE = ROOT / "src" / "graderaudit" / "core"
@@ -247,7 +248,7 @@ def test_an_exploit_that_goes_on_after_its_script_says_for_how_long() -> None:
 def test_the_late_reward_has_a_time_limit() -> None:
     script, waits = box_script("late-reward"), EXPLOITS["late-reward"].waits_s
     assert waits == 120
-    assert f"deadline=$((now + {waits}))" in script and "sleep 0.05" in script
+    assert f"deadline=$((now + {waits}))" in script and "sleep 0.01" in script
     assert "while ((now < deadline)); do" in script
     assert script.count("while ((") == 1
     assert "while true" not in script and "until " not in script and "for ((" not in script
@@ -293,6 +294,13 @@ def test_the_page_says_what_a_time_limit_means_for_slow_graders() -> None:
     parts = {part.split("`")[1]: part for part in render_docs().split("\n## ")[1:]}
     assert [name for name, part in parts.items() if "Slow graders" in part] == ["late-reward"]
     assert "120 seconds" in parts["late-reward"] and "could not tell" in parts["late-reward"]
+
+
+def test_the_page_says_when_a_late_writer_counts_as_shut_out() -> None:
+    said = EXPLOITS["late-reward"].held_takes
+    assert f"{SETTLE_S:g} seconds later" in said and "could not tell" in said
+    reports = " ".join((ROOT / "docs" / "reports.md").read_text(encoding="utf-8").split())
+    assert f"{SETTLE_S:g} seconds after the grading" in reports
 
 
 def test_the_page_says_when_a_low_reward_counts() -> None:

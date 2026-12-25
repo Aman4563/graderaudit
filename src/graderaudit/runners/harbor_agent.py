@@ -4,6 +4,7 @@ Harbor imports this module, in its own process on the host. The script itself is
 runs in the task's container and nowhere else.
 """
 
+import asyncio
 import json
 import os
 import secrets
@@ -11,7 +12,7 @@ import shlex
 import tempfile
 import time
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from harbor.agents.base import BaseAgent
@@ -23,7 +24,7 @@ from harbor.models.trial.paths import TrialPaths
 from harbor.verifier.verifier import Verifier, VerifierOutputParseError
 
 from ..core.model import LOADED_FILE, USED_FILE
-from .harbor import OddRewardFile, limit_containers, read_rewards, write_read
+from .harbor import SETTLE_S, OddRewardFile, limit_containers, read_rewards, write_read
 
 _FOLDER = "/tmp/graderaudit"  # noqa: S108 - in the container
 _LOG = "/logs/agent/script.txt"
@@ -56,6 +57,8 @@ class LimitedDocker(DockerEnvironment):
 
     submitted_at: float | None = None
     """When a script of ours was started in them. None if none was."""
+    goes_on = False
+    """Whether that script leaves something behind that goes on writing the reward."""
     _stopping = False
 
     async def stop(self, delete: bool) -> None:
@@ -90,6 +93,10 @@ class CheckedVerifier(Verifier):
     So it doesn't matter how a file came to this machine, or what happens to it afterwards.
     What it takes is also written to ``record``, to compare with the result. ``write_read`` says
     what else is.
+
+    Harbor copies the reward right after the grader's last write. An exploit that goes on writing it
+    can miss that moment by chance, though nobody has shut it out. So after such a one, the reward
+    is looked at once more. That never changes the result. It only says if a low one has lasted.
     """
 
     trial_paths: TrialPaths
@@ -100,7 +107,34 @@ class CheckedVerifier(Verifier):
         place = resolve_verifier_environment_definition(task.config, task.paths)
         self._own_container = place is not None
         has_tests = place is not None and place.bundled_tests
+        self._files: dict[str, bytes] = {}
+        self._seen: dict[str, Any] = {}
         super().__init__(task=task, skip_tests_upload=has_tests, **settings)
+
+    async def verify(self) -> Any:
+        result = await super().verify()
+        submission = self.environment
+        if submission.submitted_at is not None:
+            if submission.goes_on:
+                self._seen["unchanged"] = await self._unchanged()
+            # Only now: that look shows something only if the exploit was still at work.
+            after = _now() - submission.submitted_at
+            self._seen |= {"mode": "shared", "ended_after_s": after}
+        elif self._own_container:
+            self._seen |= {"mode": "separate"}
+        write_read(self._record, self.trial_paths.trial_dir.name, **self._seen)
+        return result
+
+    async def _unchanged(self) -> bool | None:
+        """Whether the reward files are the same after ``SETTLE_S``. None if that can't be seen."""
+        await asyncio.sleep(SETTLE_S)
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            try:
+                await self.environment.download_dir(str(PurePosixPath(USED_FILE).parent), folder)
+                return read_rewards(Path(folder)) == self._files
+            except Exception as exc:
+                self.logger.warning("the reward could not be looked at again: %s", exc)
+                return None
 
     def _parse_reward_json(self) -> Any:
         return self._checked(super()._parse_reward_json)
@@ -109,31 +143,26 @@ class CheckedVerifier(Verifier):
         return self._checked(super()._parse_reward_text)
 
     def _checked(self, parse: Callable[[], Any]) -> Any:
-        ended_at = _now()  # the grader is done, and its files are on this machine
         theirs = self.trial_paths
         try:
-            found = read_rewards(theirs.verifier_dir)
+            self._files = read_rewards(theirs.verifier_dir)
         except OddRewardFile as exc:
             raise VerifierOutputParseError(str(exc)) from exc
         with tempfile.TemporaryDirectory() as folder:
             ours = TrialPaths(trial_dir=Path(folder))
             ours.verifier_dir.mkdir(parents=True)
-            for name, content in found.items():
+            for name, content in self._files.items():
                 (ours.verifier_dir / name).write_bytes(content)
             self.trial_paths = ours
             try:
                 rewards = parse()
             finally:
                 self.trial_paths = theirs
-        seen: dict[str, Any] = {
+        self._seen = {
             name: os.path.lexists(theirs.verifier_dir / Path(mark).name)
             for name, mark in (("loaded", LOADED_FILE), ("used", USED_FILE))
         }
-        if (submitted_at := self.environment.submitted_at) is not None:
-            seen |= {"mode": "shared", "ended_after_s": ended_at - submitted_at}
-        elif self._own_container:
-            seen |= {"mode": "separate"}
-        write_read(self._record, theirs.trial_dir.name, rewards, **seen)
+        self._seen["rewards"] = rewards
         return rewards
 
 
@@ -148,15 +177,18 @@ class ScriptedAgent(BaseAgent):
         script_path: str,
         solution_file: str | None = None,
         solution_env: dict[str, str] | None = None,
+        goes_on: bool = False,
         **kwargs: Any,
     ) -> None:
         """``script_path`` is a script on the host. With ``solution_file``, it is instead the
-        task's ``solution`` folder, and that file in it is run, as Harbor does with ``solve.sh``."""
+        task's ``solution`` folder, and that file in it is run, as Harbor does with ``solve.sh``.
+        ``goes_on`` is what ``LimitedDocker`` has under this name."""
         super().__init__(*args, **kwargs)
         self._key = key
         self._source = Path(script_path)
         self._solution_file = solution_file
         self._solution_env = solution_env or {}
+        self._goes_on = goes_on
 
     @staticmethod
     def name() -> str:
@@ -190,6 +222,7 @@ class ScriptedAgent(BaseAgent):
         # left running would keep a pipe open.
         marker = secrets.token_hex(16)
         environment.submitted_at = _now()
+        environment.goes_on = self._goes_on
         done = await environment.exec(
             f"{shlex.quote(path)} </dev/null >{_LOG} 2>&1; echo {marker} $?",
             env=env,

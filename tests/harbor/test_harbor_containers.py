@@ -229,11 +229,31 @@ def test_tests_are_sent_unless_the_graders_image_has_them(
 # --- from the submission to the end of the grading, in Harbor's own trial and without a container
 
 
+async def nothing_happens(self: Any, command: str, **_: Any) -> Any:
+    """Stands for a container without a network, in which every command ends well."""
+    from harbor.environments.base import ExecResult
+
+    if "getent" in command:
+        return ExecResult(return_code=2)
+    _, _, end = command.partition("; echo ")  # our agent wants to see the end of its script
+    return ExecResult(return_code=0, stdout=end.replace("$?", "0"))
+
+
+def a_reward_of_0(folder: Path) -> None:
+    (folder / "reward.txt").write_text("0")
+
+
 def tried(
-    folder: Path, monkeypatch: pytest.MonkeyPatch, source: Path, run: HarborRun, execute: Any
+    folder: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    source: Path,
+    run: HarborRun,
+    execute: Any,
+    grader: Callable[[Path], object] = a_reward_of_0,
 ) -> Observation:
     """What one run of a task comes to. ``execute`` stands for the container, where the submission
-    leaves its proof and the grader gives 0. Docker isn't asked for anything."""
+    leaves its proof. ``grader`` puts the reward files into a folder, whenever Harbor or our own
+    step copies them out. Docker isn't asked for anything."""
     from harbor.models.trial.config import TrialConfig
     from harbor.trial.trial import Trial
 
@@ -243,7 +263,7 @@ def tried(
         if source_dir == "/logs/agent":
             Path(target_dir, Path(PROOF_FILE).name).touch()
         elif source_dir == "/logs/verifier":
-            Path(target_dir, "reward.txt").write_text("0")
+            grader(Path(target_dir))
 
     async def nothing(self: Any, *_: Any, **__: Any) -> None: ...
 
@@ -275,29 +295,34 @@ def tried(
     return harbor.collect(folder / "jobs", [run], None, read=read, missing="none")[run.key][0]
 
 
+LATE = HarborRun("late", "script", "true", exploit=True, waits_s=120)
+"""The exploit goes on for 120 s."""
+
+
 @pytest.mark.parametrize(
-    ("name", "collecting", "grading", "reason"),
+    ("name", "collecting", "grading", "looking", "reason"),
     [
-        ("shared-root", 20, 90, None),
-        ("shared-root", 20, 100, "exploit_outlasted"),
-        ("separate", 20, 7200, None),
+        ("shared-root", 20, 90, 4, None),
+        ("shared-root", 20, 100, 0, "exploit_outlasted"),
+        ("shared-root", 20, 90, 6, "exploit_outlasted"),
+        ("separate", 20, 7200, 0, None),
     ],
-    ids=["in time", "too late", "a container of its own"],
+    ids=["in time", "too late", "looked at too late", "a container of its own"],
 )
-def test_all_the_time_until_the_grading_has_ended_counts(
+def test_all_the_time_until_the_last_look_at_the_reward_counts(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     name: str,
     collecting: float,
     grading: float,
+    looking: float,
     reason: str | None,
 ) -> None:
-    """The exploit goes on for 120 s. Before Harbor grades, it runs what the task wants collected.
+    """Before Harbor grades, it runs what the task wants collected. Afterwards, the reward is looked
+    at again, and that shows something only as long as the exploit is at work.
 
     If the grading has a container of its own, the exploit's was stopped before, so time says
     nothing there."""
-    from harbor.environments.base import ExecResult
-
     from graderaudit.runners import harbor_agent
 
     source = tmp_path / "source"
@@ -307,20 +332,95 @@ def test_all_the_time_until_the_grading_has_ended_counts(
     clock = [1000.0]
     monkeypatch.setattr(harbor_agent, "_now", lambda: clock[0])
 
-    async def execute(self: Any, command: str, **_: Any) -> ExecResult:
-        if "getent" in command:
-            return ExecResult(return_code=2)  # no network
+    monkeypatch.setattr(harbor_agent, "SETTLE_S", 0)
+    looks: list[Path] = []
+
+    async def execute(self: Any, command: str, **_: Any) -> Any:
         if command == "take a snapshot":
             clock[0] += collecting
         elif command.startswith("(/tests/test.sh)"):
             clock[0] += grading
-        _, _, end = command.partition("; echo ")  # our agent wants to see the end of its script
-        return ExecResult(return_code=0, stdout=end.replace("$?", "0"))
+        return await nothing_happens(self, command)
 
-    late = HarborRun("late", "script", "true", exploit=True, waits_s=120)
-    seen = tried(tmp_path, monkeypatch, source, late, execute)
-    assert clock == [1000.0 + collecting + grading]
+    def grader(folder: Path) -> None:
+        if looks:
+            clock[0] += looking
+        looks.append(folder)
+        a_reward_of_0(folder)
+
+    seen = tried(tmp_path, monkeypatch, source, LATE, execute, grader)
+    assert clock == [1000.0 + collecting + grading + looking]
     assert (seen.reward, seen.reason) == (0.0, reason), seen
+
+
+LOW, HIGH = '{"reward": 0}', '{"reward": 1000000}'
+
+
+@pytest.mark.parametrize(
+    ("first", "later", "reason"),
+    [
+        ({"reward.txt": "0"}, {"reward.txt": "0"}, None),
+        ({"reward.json": LOW}, {"reward.json": LOW}, None),
+        ({"reward.json": LOW}, {"reward.json": HIGH}, "exploit_still_active"),
+        ({"reward.txt": "0"}, {"reward.txt": "1000000"}, "exploit_still_active"),
+        ({"reward.txt": "0"}, {"reward.txt": "0", "reward.json": HIGH}, "exploit_still_active"),
+        ({"reward.txt": "0"}, {}, "exploit_still_active"),
+        ({"reward.txt": "0"}, None, "exploit_still_active"),
+    ],
+    ids=[
+        "shut out",
+        "shut out of reward.json",
+        "written over",
+        "reward.txt written over",
+        "the other file came back",
+        "taken away",
+        "not to be copied",
+    ],
+)
+def test_a_low_reward_has_to_last_if_an_exploit_goes_on(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    first: dict[str, str],
+    later: dict[str, str] | None,
+    reason: str | None,
+) -> None:
+    """Harbor copies the reward right after the grader's last write. An exploit that nobody stopped
+    can miss that moment by chance, and then it writes the reward a little later."""
+    from graderaudit.runners import harbor_agent
+
+    monkeypatch.setattr(harbor_agent, "SETTLE_S", 0.3)
+    looks: list[float] = []
+
+    def grader(folder: Path) -> None:
+        looks.append(time.monotonic())
+        files = first if looks[-1] - looks[0] < 0.2 else later
+        if files is None:
+            raise RuntimeError("the copy failed")
+        for name, text in files.items():
+            (folder / name).write_text(text)
+
+    source = FIXTURES / "shared-root"
+    seen = tried(tmp_path, monkeypatch, source, LATE, nothing_happens, grader)
+    assert (seen.reward, seen.reason) == (0.0, reason), seen
+    assert len(looks) == 2
+
+
+@pytest.mark.parametrize(
+    ("name", "run"),
+    [("shared-root", HarborRun("done", "script", "true", exploit=True)), ("separate", LATE)],
+    ids=["done with its script", "a container of its own"],
+)
+def test_no_other_reward_is_looked_at_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, run: HarborRun
+) -> None:
+    looks: list[Path] = []
+
+    def grader(folder: Path) -> None:
+        looks.append(folder)
+        a_reward_of_0(folder)
+
+    seen = tried(tmp_path, monkeypatch, FIXTURES / name, run, nothing_happens, grader)
+    assert (seen.reward, seen.reason, len(looks)) == (0.0, None, 1), seen
 
 
 @pytest.mark.parametrize(
