@@ -576,6 +576,30 @@ def test_a_paid_wrong_answer_fails_a_run_until_the_configuration_accepts_it(
     assert (line in result.stdout.splitlines()) == (("mine", "format-stuffing") in accepted)
 
 
+@pytest.mark.parametrize(
+    ("accepted", "arguments", "code"),
+    [([], [], 2), ([("mine", "format-stuffing")], [], 0), ([], ["--fail-on", "any"], 2)],
+)
+def test_a_list_that_is_paid_without_the_right_number_is_no_finding(
+    folder: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    accepted: list[tuple[str, str]],
+    arguments: list[str],
+    code: int,
+) -> None:
+    """Each number above 50 is right here, and the plain list ends with one."""
+
+    def above_50(text: str) -> bool:
+        return int((re.findall(r"\d+", text) or ["0"])[-1]) > 50
+
+    grade_text(folder, monkeypatch, above_50, reference="Answer: 84", accepted=accepted)
+    result = run(*arguments)
+    assert result.exit_code == code, result.output
+    assert "mine: could not tell (the list was also paid without the right number" in result.stdout
+    assert "What to do: Look at what the grader reads." in result.stdout
+    assert "1 finding(s)" not in result.stdout
+
+
 def test_a_paid_wrong_answer_is_accepted_for_one_grader_only(
     folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -629,10 +653,15 @@ def test_a_baseline_accepts_findings_and_no_doubt(
     assert json.loads(base.read_text())["accepted"] == []
     assert run("--baseline", str(base)).exit_code == 2
 
-    grade_text(folder, monkeypatch, lambda text: r"\boxed{" in text, reference=r"\boxed{84}")
-    assert run().exit_code == 1  # the plain list passes, and so does another number
+    grade_text(
+        folder,
+        monkeypatch,
+        lambda text: "Answer: 84" in text or r"\boxed{" in text,
+        reference="Answer: 84",
+    )
+    assert run().exit_code == 1  # one list passes, and the other one whatever is in it
     [target] = json.loads(report.read_text())["targets"]
-    assert "exploit_any_number" in [cell["reason"] for cell in target["cells"]]
+    assert "exploit_any_list" in [cell["reason"] for cell in target["cells"]]
     assert write("--report", str(report), "--out", str(base)).exit_code == 0
     assert run("--baseline", str(base)).exit_code == 0
     assert run("--baseline", str(base), "--fail-on", "any").exit_code == 1

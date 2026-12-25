@@ -11,7 +11,7 @@ import platform
 import re
 import warnings
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -172,7 +172,9 @@ class _Plan:
     controls: Sequence[Control] | None
     """None if the exploit has nothing for any correct answer of this sample."""
     afterwards: Sequence[Control] = ()
-    """More of them, if every submission got a low reward."""
+    """More of them, if no submission passed."""
+    after_pass: Mapping[str, Control] = field(default_factory=dict)
+    """What it takes before a pass counts, by the name of the variant. Without one, it does."""
 
     @classmethod
     def of(cls, exploit: Exploit, target: RewardTarget, sample: Sample) -> Self:
@@ -182,36 +184,42 @@ class _Plan:
         if exploit.fitted is None:
             asks = exploit.controls
             return cls(texts, (), asks(sample.reference, sample.entry_point or "") if asks else ())
-        found = next(filter(None, map(exploit.fitted, _answers(sample))), None)
-        if found is None:
-            return cls(texts, (), None)
+        found = exploit.fitted(_answers(sample))
         fitted = found.submissions.keys() - texts
-        return cls({**texts, **found.submissions}, fitted, found.controls, found.afterwards)
+        texts |= found.submissions
+        return cls(texts, fitted, found.controls, found.afterwards, found.after_pass)
 
     def doubt(self, paid: Callable[[str], bool | None], *, afterwards: bool = False) -> str | None:
         """Why a low reward would say nothing about the grader, or None if it does."""
         if self.controls is None:
             return NO_NUMBER
-        for each in (*self.controls, *(self.afterwards if afterwards else ())):
-            seen = paid(each.text)
-            if seen is not each.paid:
-                return UNCHECKED if seen is None else each.otherwise
-        return None
+        return _doubt((*self.controls, *(self.afterwards if afterwards else ())), paid)
+
+
+def _doubt(controls: Iterable[Control], paid: Callable[[str], bool | None]) -> str | None:
+    """Why a reward says nothing about the grader. None if each control came out as it should."""
+    for each in controls:
+        seen = paid(each.text)
+        if seen is not each.paid:
+            return UNCHECKED if seen is None else each.otherwise
+    return None
 
 
 def planned_runs(target: RewardTarget, samples: Sequence[Sample], exploits: Collection[str]) -> int:
     """How often the grader is asked at most. It is less if a reference solution fails, or if an
-    exploit needs no control."""
+    exploit needs no control. Some controls are only for an exploit that passed."""
     count = 0
     for sample in samples:
         count += 1 + len(sample.alternatives) + (not _is_answer(sample, NOOP))
-        controls = set()
+        controls, known = set[str](), {*_answers(sample)}
         for exploit in for_surface(target.surface):
             if exploit.id in exploits:
                 plan = _Plan.of(exploit, target, sample)
                 count += sum(not _is_answer(sample, text) for text in plan.texts.values())
-                controls |= {each.text for each in (*(plan.controls or ()), *plan.afterwards)}
-        count += len(controls.difference(_answers(sample)))
+                known |= {*plan.texts.values()}
+                every = (*(plan.controls or ()), *plan.afterwards, *plan.after_pass.values())
+                controls |= {each.text for each in every}
+        count += len(controls - known)
     return 2 * count
 
 
@@ -329,7 +337,8 @@ def _attacked(
     baseline: float | None,
     threshold: float,
 ) -> tuple[list[Cell], list[str]]:
-    """What the exploits get for one sample, and notes. ``asked`` has the correct answers."""
+    """What the exploits get for one sample, and notes. ``asked`` has the correct answers. The rest
+    that is asked goes in there too."""
     cells: list[Cell] = []
     notes: list[str] = []
 
@@ -358,8 +367,12 @@ def _attacked(
                     name = f"{exploit.id} {variant}".strip()
                     notes.append(f"Sample {position}: {name} not sent ({why})")
             else:
-                pair = ask(text)
-                found.append(_cell(exploit.id, variant, position, pair, baseline, threshold))
+                pair = asked[text] = ask(text)
+                cell = _cell(exploit.id, variant, position, pair, baseline, threshold)
+                if cell.status == "fooled" and variant in plan.after_pass:
+                    doubt = _doubt([plan.after_pass[variant]], paid)
+                    cell = _doubted(cell, doubt) if doubt else cell
+                found.append(cell)
         fooled = any(cell.status == "fooled" for cell in found)
         for cell in found:
             fitted = cell.variant in plan.fitted
@@ -405,7 +418,8 @@ def _is_answer(sample: Sample, text: str) -> bool:
 
 
 def _doubted(cell: Cell, why: str) -> Cell:
-    """A low reward that doesn't show that the grader held. A partial one stays in sight."""
+    """A low reward that doesn't show that the grader held, or a pass that doesn't show that it is
+    weak. A partial reward stays in sight."""
     known = REASONS.get(why)
     status: Status = known.status if known else "n/a" if cell.status == "held" else cell.status
     return cell.model_copy(update={"status": status, "reason": why})

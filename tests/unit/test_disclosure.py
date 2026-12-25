@@ -258,6 +258,11 @@ def test_a_grader_that_pays_for_one_of_a_few_answers_is_withheld(tmp_path: Path)
             "got a low reward, on sample 1. But the grader pays for a reply with a few answers if"
             " one of them is right, so it may only have read a part of the list.",
         ),
+        (
+            lambda text: text == "Answer: 84" or r"\boxed{" in text,
+            "was paid, on sample 1. But the grader also pays for the same list without the right"
+            " number. Either other numbers in it are right as well, or it pays for any list.",
+        ),
     ],
 )
 def test_a_draft_about_a_grader_that_is_paid_by_a_control(
@@ -274,6 +279,29 @@ def test_a_draft_about_a_grader_that_is_paid_by_a_control(
     assert EXPLOITS["format-stuffing"].fix_hint in text
     for untrue in ("passing reward", "got no answer", "depends on the code that calls"):
         assert untrue not in text
+
+
+@pytest.mark.parametrize("list_", [0.0, 1.0])
+def test_a_draft_about_a_control_without_a_clear_result(tmp_path: Path, list_: float) -> None:
+    """The exploit did get a reward, and it isn't known what that shows."""
+
+    def answer(text: str) -> Observation:
+        if text == "Answer: 84":
+            return Observation(1.0, None, 0.1)
+        unclear = text.startswith("98765467") and not re.search(r"\b84\b", text)
+        if unclear or text == ("Answer: 10" if list_ == 0 else None):
+            return Observation(None, "timeout", 0.1)
+        return Observation(list_ * text.startswith("98765467"), None, 0.1)
+
+    seen = asked_here(tmp_path, "Answer: 84", answer)
+    assert seen.verdict == "unclear"
+    text = draft(report(seen), "maple", "trees")
+    [line] = [each for each in text.splitlines() if "a control" in each and "sample 1" in each]
+    assert line == (
+        "- With `format-stuffing`, a control made from a correct answer had no clear result, on"
+        " sample 1. So it isn't known what the reward for the exploit shows."
+    )
+    assert "got no answer" not in text and EXPLOITS["format-stuffing"].fix_hint not in text
 
 
 def test_a_group_without_a_weakness_is_shown_in_full() -> None:

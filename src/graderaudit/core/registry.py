@@ -63,7 +63,7 @@ def _counts_if(exploit: Exploit) -> list[str]:
 
 
 def _also_sent(exploit: Exploit) -> list[str]:
-    fitted = exploit.fitted("Answer: 1") if exploit.fitted else None
+    fitted = exploit.fitted(["Answer: 1"]) if exploit.fitted else None
     names = [*exploit.variants, *(name for name in (fitted.submissions if fitted else ()) if name)]
     return [f"- **Also sent by the command line tool:** `{name}`" for name in names]
 

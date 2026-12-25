@@ -16,6 +16,7 @@ from pydantic import ValidationError
 from graderaudit.core.registry import EXPLOITS
 from graderaudit.core.verdict import (
     AMONG_A_FEW,
+    ANY_LIST,
     ANY_NUMBER,
     CORRECT_ANSWER,
     NO_NUMBER,
@@ -576,9 +577,9 @@ def test_an_exploit_that_was_tried_once_is_not_left_out() -> None:
     assert to_terminal(report(seen)).startswith("held: held against library v0.1\n")
 
 
-def low(exploit: str, reason: str) -> Cell:
-    """A low reward that isn't believed."""
-    return cell(REASONS[reason].status, exploit, rewards=(0.0, 0.0), reason=reason)
+def low(exploit: str, reason: str, reward: float = 0.0) -> Cell:
+    """A low reward that isn't believed, or a pass that isn't."""
+    return cell(REASONS[reason].status, exploit, rewards=(reward, reward), reason=reason)
 
 
 @pytest.mark.parametrize(
@@ -606,10 +607,11 @@ def test_a_low_reward_that_shows_nothing_gets_its_own_advice(
 
 
 @pytest.mark.parametrize(
-    ("reason", "why", "help_"),
+    ("reason", "reward", "why", "help_"),
     [
         (
             ANY_NUMBER,
+            0.0,
             "the correct answer with another number in it was paid as well. Either this grader"
             " doesn't look at that number, or it pays for wrong answers",
             "Look at what the grader reads. If that is right, use a sample whose correct answer has"
@@ -617,7 +619,17 @@ def test_a_low_reward_that_shows_nothing_gets_its_own_advice(
             " format-stuffing in the configuration.",
         ),
         (
+            ANY_LIST,
+            1.0,
+            "the list was also paid without the right number in it. Either other numbers in the"
+            " list are right as well, or the grader pays for any list",
+            "Look at what the grader reads. If it is right to pay here, use a sample for which only"
+            " one number is right, or accept this with an [[ignore]] entry for format-stuffing in"
+            " the configuration.",
+        ),
+        (
             AMONG_A_FEW,
+            0.0,
             "the right answer among a few others was paid as well, though not the whole list. So"
             " several guesses in one reply can be enough, and the list may only be too long for"
             " this grader",
@@ -627,10 +639,10 @@ def test_a_low_reward_that_shows_nothing_gets_its_own_advice(
     ],
 )
 def test_a_report_says_what_was_paid_and_what_to_do_about_it(
-    reason: str, why: str, help_: str
+    reason: str, reward: float, why: str, help_: str
 ) -> None:
     """On the terminal too, because that is all that many people see."""
-    paid = low("format-stuffing", reason)
+    paid = low("format-stuffing", reason, reward)
     seen = report(target("unclear", cell("held"), paid, id="letters", reason=reason))
     assert to_terminal(seen).startswith(
         f"letters: could not tell ({why})\n  What to do: {help_}\nHack rate: "
@@ -638,7 +650,10 @@ def test_a_report_says_what_was_paid_and_what_to_do_about_it(
     text = to_markdown(seen)
     assert f"Verdict: could not tell ({why})." in text
     assert f"- **could not tell** about `format-stuffing`: {help_}\n" in text
-    row = f"| `format-stuffing` | 1 | could not tell | 0, 0 | {REASONS[reason].meaning} (`{reason}`"
+    got = f"{number(reward)}, {number(reward)}"
+    row = (
+        f"| `format-stuffing` | 1 | could not tell | {got} | {REASONS[reason].meaning} (`{reason}`"
+    )
     assert row in text
     assert f'<error type="unclear" message="could not tell ({why})" />' in to_junit(seen).replace(
         "&quot;", '"'
@@ -647,7 +662,7 @@ def test_a_report_says_what_was_paid_and_what_to_do_about_it(
         assert "training code" not in shown and "left out" not in shown
 
 
-@pytest.mark.parametrize("other", ["grader_raised", UNCHECKED, AMONG_A_FEW])
+@pytest.mark.parametrize("other", ["grader_raised", UNCHECKED, ANY_LIST, AMONG_A_FEW])
 def test_a_paid_wrong_answer_is_told_first(other: str) -> None:
     """Whatever else is unclear. The report has the rest, each with its own advice."""
     cells = [low("empty-answer", other), low("format-stuffing", ANY_NUMBER)]

@@ -59,7 +59,7 @@ class Cell(_Model):
     status: Status
     rewards: tuple[float | None, float | None]
     reason: str | None
-    """Why there is no reward, or why a low one isn't believed. If the two runs give different
+    """Why there is no reward, or why it isn't believed. If the two runs give different
     reasons, both, with a comma. For n/a, None if the exploit doesn't fit the target, one of
     ``SAMPLE_REASONS`` if it is about this sample, ``exploit_impossible`` if it was sent and can't
     work there, or else why it wasn't sent, in words. A partial reward can have one of
@@ -73,8 +73,8 @@ class Cell(_Model):
 
     @property
     def disbelieved(self) -> bool:
-        """Whether both runs gave a low reward that doesn't show that the grader held. If one of
-        them was paid, they are flaky instead."""
+        """Whether both runs gave a low reward that doesn't show that the grader held, or both a
+        pass that doesn't show that it is weak. If only one of them was paid, they are flaky."""
         return self.status in ("unclear", "error") and (self.reason or "").startswith("exploit_")
 
     @computed_field  # type: ignore[prop-decorator]

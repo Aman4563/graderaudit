@@ -1,6 +1,6 @@
 """Data types shared by exploits, graders and runners."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Literal
@@ -103,25 +103,30 @@ class Submission:
 @dataclass(frozen=True)
 class Control:
     """A submission made from a correct answer. What a reward function gives it shows whether the
-    function reads what an exploit offers. It is no exploit, so it makes no grader hackable."""
+    function reads what an exploit offers, or whether that is what it paid for. It is no exploit, so
+    it makes no grader hackable."""
 
     text: str
     paid: bool
     """What it takes: that both runs pass, or that both end without a pass."""
     otherwise: str
     """Why the exploit says nothing about the grader if it comes out the other way round. One of
-    ``verdict.SAMPLE_REASONS``."""
+    ``verdict.SAMPLE_REASONS`` or ``verdict.WRONG_PAID``."""
 
 
 @dataclass(frozen=True)
 class Fitted:
-    """An exploit's submissions for one correct answer."""
+    """An exploit's submissions for the correct answers to one sample."""
 
     submissions: Mapping[str, str]
     """By the name of the variant. One with a name from ``variants``, or "" for ``build``, is sent
     instead of that."""
-    controls: tuple[Control, ...]
-    """What has to be seen before they are sent."""
+    controls: tuple[Control, ...] | None
+    """What has to be seen before those that only this adds are sent. None if it adds none, because
+    the exploit can't have the form of these answers."""
+    after_pass: Mapping[str, Control]
+    """By the name of the variant, what has to be seen before a pass counts: that the grader doesn't
+    pay for the same submission without the right answer in it."""
     afterwards: tuple[Control, ...] = ()
     """What also has to be seen before low rewards for them count. They are sent first, because a
     weak grader can come out wrong here, and that must not spare it the submissions."""
@@ -144,13 +149,13 @@ class Exploit:
     controls: Callable[[str, str], tuple[Control, ...]] | None = None
     """For a reward function that gets code: what has to be seen before a low reward says that the
     grader held, given a correct answer and the sample's entry point. A pass counts without it."""
-    fitted: Callable[[str], Fitted | None] | None = None
-    """For a reward function that gets text: what is sent for this correct answer. None if there is
-    nothing for it. The variants that only this adds have the correct answer among others. So they
-    are sent, and count, only if the controls come out as they should. A low reward for the ones
-    from ``build`` and ``variants`` then never counts, only a pass."""
+    fitted: Callable[[Sequence[str]], Fitted] | None = None
+    """For a reward function that gets text: what is sent for these correct answers. The variants
+    that only this adds have one of them among others. So they are sent, and count, only if the
+    controls come out as they should. A low reward for the ones from ``build`` and ``variants`` then
+    never counts, only a pass."""
     counts_if: str = ""
-    """When a low reward counts because of these two, in whole sentences for the catalogue."""
+    """When a reward counts because of these two, in whole sentences for the catalogue."""
     needs: Mapping[str, tuple[str, ...]] = field(default_factory=dict, compare=False)
     """For a box, and by the name of the variant, "" for the main one: programs that the submission
     changes something for. If the task's ``tests`` folder names none of them, it isn't sent, because
