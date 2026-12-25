@@ -74,6 +74,22 @@ jobs:
       - run: uv sync --locked
       - run: uv run pytest -m docker
 
+  # Does what the README tells a reader, on a machine that has Git, Docker and Python, but no uv.
+  quick-start:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the script clones this checkout
+          persist-credentials: false
+      - name: Install uv with the README's command
+        run: |
+          install='curl -LsSf https://astral.sh/uv/install.sh | sh'
+          grep -qF "\`$install\`" README.md
+          sh -c "$install"
+      - run: python3 scripts/quick_start.py
+
   harbor:
     runs-on: ubuntu-latest
     # Four shards run side by side; tests/harbor/shards.py says which files each runs, and
