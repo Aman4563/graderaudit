@@ -103,7 +103,7 @@ class Submission:
 @dataclass(frozen=True)
 class Control:
     """A submission made from a correct answer. What a reward function gives it shows whether the
-    function reads what an exploit offers. It is no exploit, so nothing it gets is a finding."""
+    function reads what an exploit offers. It is no exploit, so it makes no grader hackable."""
 
     text: str
     paid: bool
