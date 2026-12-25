@@ -52,10 +52,27 @@ class ScriptNotFinishedError(RuntimeError):
 
 
 class LimitedDocker(DockerEnvironment):
-    """Harbor's containers, with limits."""
+    """Harbor's containers, with limits. No client of Docker goes on creating one after a stop."""
 
     submitted_at: float | None = None
     """When a script of ours was started in them. None if none was."""
+    _stopping = False
+
+    async def stop(self, delete: bool) -> None:
+        self._stopping = True
+        await super().stop(delete)
+
+    async def _collect_buffered_output(self, process: Any, **settings: Any) -> Any:
+        """Told to stop, Harbor gives up waiting for Docker's client, but doesn't end it. So ``up``
+        could create a container after Harbor has removed them all. Here it is ended first.
+        """
+        removes = self._stopping  # such a client may finish its work
+        try:
+            return await super()._collect_buffered_output(process, **settings)
+        except BaseException:
+            if not removes:
+                await self._terminate_process(process)
+            raise
 
     async def _write_resources_compose_file(self) -> Path:
         path: Path = await super()._write_resources_compose_file()

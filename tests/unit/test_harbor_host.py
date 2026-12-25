@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -347,6 +348,64 @@ def test_memory_of_a_process(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(subprocess, "run", lambda *_, **__: pytest.fail("a program was asked"))
         assert size < harbor._memory_use(process.pid) < 4 * size
     assert harbor._memory_use(process.pid) == 0
+
+
+# The first container is there at once. The client goes on to make another one 2 seconds later.
+SLOW_CLIENT = """\
+cd {folder}
+case "$1" in
+  compose) echo > container; sleep 2; echo > container ;;
+  ps) [ ! -e container ] || printf 'abc\\t{name}\\n' ;;
+  rm) rm container; echo > removed ;;
+esac
+"""
+# Told to stop, it ends and leaves the client running.
+HARBOR_STOPS = """\
+import subprocess, time
+def stop(*_):
+    raise KeyboardInterrupt
+def app():
+    signal.signal(signal.SIGTERM, stop)
+    subprocess.Popen(["docker", "compose", "up"])
+    time.sleep(60)
+"""
+AN_AUDIT = """\
+import sys
+from pathlib import Path
+from graderaudit.runners import harbor
+imported = "from harbor.cli.main import app\\n"
+assert harbor._LAUNCH.count(imported) == 1
+harbor._LAUNCH = harbor._LAUNCH.replace(imported, sys.argv[3])
+harbor._run(Path(sys.argv[1]), sys.argv[2], 60, lambda done: None)
+"""
+
+
+def appears(path: Path) -> bool:
+    deadline = time.monotonic() + 10
+    while not path.exists():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.05)
+    return True
+
+
+def test_nothing_stays_behind_if_the_audit_is_killed(
+    user: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What the audit would have removed is removed by the process that is still there."""
+    name, work = new_name(), tmp_path / "work"
+    client = script(tmp_path / "bin/docker", SLOW_CLIENT.format(folder=tmp_path, name=name))
+    monkeypatch.setenv("PATH", f"{client.parent}:/usr/bin:/bin")
+    work.mkdir()
+    audit = subprocess.Popen([sys.executable, "-c", AN_AUDIT, str(work), name, HARBOR_STOPS])
+    try:
+        assert appears(tmp_path / "container")
+    finally:
+        audit.kill()
+        audit.wait()
+    assert appears(tmp_path / "removed"), (work / "harbor.log").read_text()
+    time.sleep(2.5)  # by now, the client would have made the other one
+    assert not (tmp_path / "container").exists()
 
 
 def test_harbors_own_log_counts_too(

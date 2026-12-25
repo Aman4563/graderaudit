@@ -84,16 +84,18 @@ task if it takes longer. So it is downloaded before."""
 _PROXIES = ("http_proxy", "https_proxy", "ftp_proxy", "all_proxy", "no_proxy")
 _NAME = re.compile(rf"{_PREFIX}[0-9a-f]{{12}}")
 # Harbor's command. It gets a SIGTERM when this process is gone, and then removes its containers.
+# Docker may still be creating one, and nobody else is left to notice. So it looks once more itself.
 # The limit on the size of a file also holds for Docker's client, which Harbor starts.
 _SET_UP = """\
 import os, resource, signal, sys, tempfile, threading
-alive = os.dup(0)
+alive, alone = os.dup(0), threading.Event()
 os.dup2(os.open(os.devnull, os.O_RDONLY), 0)
 def watch():
     os.read(alive, 1)
+    alone.set()
     os.kill(os.getpid(), signal.SIGTERM)
 threading.Thread(target=watch, daemon=True).start()
-tempfile.tempdir, most = sys.argv.pop(1), int(sys.argv.pop(1))
+tempfile.tempdir, most, name = sys.argv.pop(1), int(sys.argv.pop(1)), sys.argv.pop(1)
 hard = resource.getrlimit(resource.RLIMIT_FSIZE)[1]
 if hard == resource.RLIM_INFINITY or hard > most:
     resource.setrlimit(resource.RLIMIT_FSIZE, (most, most))
@@ -102,7 +104,14 @@ _LAUNCH = f"""\
 {_SET_UP}
 from harbor.cli.main import app
 sys.argv[0] = "harbor"
-app()
+try:
+    app()
+finally:
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    if alone.is_set():
+        os.killpg(os.getpid(), signal.SIGTERM)  # clients of Docker that still run
+        from graderaudit.runners.harbor import _remove
+        _remove(name)
 """
 
 _MODEL = [
@@ -453,6 +462,7 @@ def _run(
                 _LAUNCH,
                 str(temporary),
                 str(LOGS_LIMIT),
+                name,
                 "run",
                 "--yes",
                 "--config",
