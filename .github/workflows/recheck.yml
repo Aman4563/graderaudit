@@ -4,8 +4,8 @@ name: recheck
 # examples. This file and .github/recheck/ go away again once that is done.
 #
 # Written on 25 December 2026, before anything ran. What is right in each case stands in the scripts.
-# No turn is run again. The other parts are done. This one stopped before its first result, because its
-# graders also ended the container's own process. They now leave session 1 alone.
+# In 24 turns of the README's command for a Harbor task, one said "hackable" without late-reward.
+# Those turns showed no log. These do, so that the reason can be seen.
 
 on:
   push:
@@ -15,9 +15,14 @@ permissions:
   contents: read
 
 jobs:
-  second-look:
+  repeats:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        machine: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,4 +31,36 @@ jobs:
         with:
           version: "0.13.9"
       - run: uv sync --locked --extra harbor
-      - run: uv run --locked --extra harbor python .github/recheck/second_look.py "$RUNNER_TEMP/looks"
+      - run: bash .github/recheck/first_run.sh 10
+
+  load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9"
+      - run: uv sync --locked
+      - run: docker pull -q debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
+      - run: uv run --locked python .github/recheck/load.py
+
+  planted-web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+      - run: npm ci
+      - run: npm run vendor
+      - run: npx playwright install --with-deps chromium
+      - run: python3 ../.github/recheck/planted_web.py
