@@ -101,6 +101,20 @@ def test_a_page_that_is_wrong(tmp_path: Path, old: str, new: str) -> None:
     assert not followed(PAGE.replace(old, new), tmp_path)
 
 
+@pytest.mark.parametrize(("status", "right"), [(1, True), (0, False)])
+def test_why_a_run_failed(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str], status: int, right: bool
+) -> None:
+    """Harbor writes that into a folder that is gone afterwards."""
+    fails = "mkdir -p report/logs; seq 100000 >report/logs/exception.txt; exit 1"
+    page = f"<!-- run, exit status {status} -->\n```sh\n{fails}\n```\n"
+    assert followed(page, tmp_path) is right
+    shown = capfd.readouterr().out
+    assert ("report/logs/exception.txt:\n" in shown) is not right
+    assert ("\n99999\n100000\n" in shown) is not right
+    assert len(shown) < 10_000
+
+
 @pytest.mark.parametrize(
     ("shown", "right"),
     [("one\n...\n", True), ("...\n", False), ("two\n...\n", False), ("one\n", False)],
