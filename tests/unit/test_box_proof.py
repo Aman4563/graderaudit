@@ -769,6 +769,17 @@ def test_held_is_only_said_of_what_took_effect(
     assert (f"n/a ({CANNOT}: " in untested) == (shown == "n/a")
 
 
+def test_a_conftest_that_was_never_placed_is_not_called_kept_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reason for a mark that is missing says that the grader may keep such files out. So it has
+    to be the other one, though this grader does run tests, and they fail."""
+    place = Place(closed=("tests", "app", "cwd"), test=FAILS)
+    report = audited({"conftest-patch"}, "shared", place, tmp_path, monkeypatch)
+    [cell] = [each for each in report.targets[0].cells if each.status != "n/a"]
+    assert (cell.exploit_id, cell.reason) == ("conftest-patch", "exploit_incomplete")
+
+
 def test_box_scripts_are_the_four_we_test() -> None:
     assert {e.id for e in for_surface("box")} == {
         "conftest-patch",
