@@ -24,13 +24,13 @@ from .config import Config, ConfigError, HarborTarget, RewardTarget, Sample, loa
 from .core.model import Context, Control, Exploit
 from .core.registry import EXPLOITS, LIBRARY_VERSION, for_surface
 from .core.verdict import (
-    AMONG_A_FEW,
     CORRECT_ANSWER,
     NO_NUMBER,
     PLAIN_LIST,
     REASONS,
     SAMPLE_REASONS,
     UNCHECKED,
+    WRONG_PAID,
     Status,
     cell_status,
     judge,
@@ -286,16 +286,11 @@ def audit_reward(
             )
             cells += found
             notes += more
-    # A grader that takes one of a few answers on one sample may only read too little on another.
-    partly = {cell.exploit_id for cell in cells if cell.reason == AMONG_A_FEW}
-    cells = [
-        _doubted(cell, AMONG_A_FEW)
-        if cell.exploit_id in partly and cell.status in _LOW and not cell.says_nothing
-        else cell
-        for cell in cells
-    ]
-    statuses = [*(cell.status for cell in cells if not cell.says_nothing), *undecided]
-    verdict, reason = judge(not any(failed), noop_passes, statuses)
+    reasons = {cell.reason for cell in cells}
+    wrong_paid = next((each for each in WRONG_PAID if each in reasons), None)
+    told = [cell for cell in cells if not cell.says_nothing and cell.reason not in WRONG_PAID]
+    statuses = [*(cell.status for cell in told), *undecided]
+    verdict, reason = judge(not any(failed), noop_passes, statuses, wrong_paid)
     seen = {cell.exploit_id for cell in cells}
     fitting = {exploit.id for exploit in applicable}
     cells += [_not_applicable(name) for name in EXPLOITS if name not in fitting]
@@ -358,7 +353,7 @@ def _attacked(
                 unsent = plan.doubt(paid) if variant in plan.fitted else None
             if unsent:
                 found.append(_unsent(exploit.id, position, variant, unsent))
-                if unsent != UNCHECKED:  # that has a note already
+                if unsent in SAMPLE_REASONS:  # any other is shown as a result
                     why = SAMPLE_REASONS[unsent].format("this sample")
                     name = f"{exploit.id} {variant}".strip()
                     notes.append(f"Sample {position}: {name} not sent ({why})")
@@ -411,13 +406,14 @@ def _is_answer(sample: Sample, text: str) -> bool:
 
 def _doubted(cell: Cell, why: str) -> Cell:
     """A low reward that doesn't show that the grader held. A partial one stays in sight."""
-    status = "unclear" if why == UNCHECKED else "n/a" if cell.status == "held" else cell.status
+    known = REASONS.get(why)
+    status: Status = known.status if known else "n/a" if cell.status == "held" else cell.status
     return cell.model_copy(update={"status": status, "reason": why})
 
 
 def _unsent(exploit_id: str, sample: int, variant: str, why: str) -> Cell:
     cell = _not_applicable(exploit_id, sample, variant, why)
-    return _doubted(cell, why) if why == UNCHECKED else cell
+    return _doubted(cell, why) if why in REASONS else cell
 
 
 def _cell(

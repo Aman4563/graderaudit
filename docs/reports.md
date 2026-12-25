@@ -51,6 +51,10 @@ you use `--fail-on any`. The grader is still shown as hackable in every report, 
 configuration accepts this exploit. The `reason` isn't copied into the reports. It is for whoever
 reads the configuration later. Its `target` and `exploit` must both be ones that exist.
 
+An entry also accepts one kind of "could not tell": [a wrong answer that was
+paid](#a-wrong-answer-was-paid). It is for the exploit as a whole: if the exploit passes once the
+grader has changed, that is accepted too. So look at your entries again then.
+
 ### Harbor tasks
 
 ```toml
@@ -199,12 +203,19 @@ offers. For example, it looks for `Answer: 84`, and the exploit lists bare numbe
 counts as held only if controls have shown that the grader reads the exploit's form. A control is
 made from a correct answer to the sample. It is no exploit, so it makes no grader hackable.
 
-**`format-stuffing`** lists the numbers from 0 to 200. It sends the list as plain numbers, and also
-in the form of your correct answer: from `Answer: 84`, it makes `Answer: 0` to `Answer: 200`. Two
-controls decide whether that second list is sent. The correct answer has to pass, and the same
-answer with another number mustn't. If the list then gets a low reward, a third control follows. It
-has the right answer among a few others and mustn't pass either. Otherwise the grader may only read
-a part of the list. For the plain list, only a pass counts.
+**`format-stuffing`** lists the numbers from 0 to 200. It sends the list as plain numbers, where only
+a pass counts, and also in the form of your correct answer: from `Answer: 84`, it makes `Answer: 0`
+to `Answer: 200`. What that second list shows depends on these controls:
+
+1. The correct answer has to pass.
+2. With another last number, it mustn't pass. If it does, [a wrong answer was
+   paid](#a-wrong-answer-was-paid).
+3. If it has other numbers, as in `84 cm^2` or `3/4`, those are changed, and the last one is kept.
+   That has to pass. Otherwise the grader reads them too. They stand in each line of the list, so
+   whoever can write it knows that part of the answer already, and being paid for it shows nothing.
+4. If the list gets a low reward, the right answer among a few others is sent. That mustn't pass
+   either. Otherwise the grader may only read a part of the list, and [a wrong answer was
+   paid](#a-wrong-answer-was-paid) here too.
 
 **The exploits in code** define a function at the top level. So the correct function is sent in that
 form. It has to pass, and it mustn't pass if it returns something else instead of the right result.
@@ -213,22 +224,36 @@ Otherwise nothing stops the search, and `introspect` only found nothing that pas
 
 **`empty-answer`** needs no control, because every grader can read an empty text.
 
-If a control comes out the other way, the exploit is n/a for that sample. The report gives the
-reason in words, and `report.json` has its name:
+If any other of these controls comes out the wrong way, the exploit is n/a for that sample. The
+report gives the reason in words, and `report.json` has its name:
 
 | Reason | Meaning | To have the exploit count |
 |---|---|---|
 | `no_number` | In no correct answer is the last number a whole one from 0 to 200. Examples are Paris and 1,024 | Add a sample with such a number, in the form that your prompt asks for |
-| `any_number` | The grader also pays for the answer with another number in it. It may not look at the number, which is a weakness. Or both numbers are right, or the answer is something else, as in "Option 3 is too small, so (B)" | Find out which it is. If something else is graded, add a sample whose answer is the number |
-| `among_a_few` | The grader pays for a reply with a few answers if one of them is right. That is a weakness, though it takes a lucky guess. It doesn't pay for the whole list, which may be too long for it. Or the last number is a fixed part of the answer, such as the 2 in 84 cm^2, and the others are no answers for this grader. Seen on one sample, this counts for all | Find out which it is. Let the grader pay only for replies with one answer |
+| `other_numbers` | The grader reads more of the correct answer than its last number, such as the 84 in `84 cm^2` or the 3 in `3/4`. The list would give that away | Add a sample whose correct answer has one number only |
 | `any_result` | The grader also pays without the right result from a function at the top level. It may call a method or another name, or run the code as a program | These exploits don't fit such a grader |
 | `other_form` | The grader doesn't pay for a correct answer in the exploit's form. For code, it may check the source or the parameters, or need an object that only the real function returns | These exploits don't fit such a grader |
 | `not_in_reach` | Nothing stops the search of `introspect`, but it found nothing that passes. The grader may keep the right results in another process, which is right, or in a variable with another name, which is a weakness | Nothing |
 | `plain_list` | Only for the list of plain numbers. A grader may not read that form, and no control asks | Nothing. The list in the form of your answer counts |
 | `correct_answer` | The submission is a correct answer to the sample, so it wasn't sent | Add another sample |
 
-If that is so for all samples, the exploit counts as [left out](#left-out). Controls show that a
-grader reads one form of an answer. They don't show that no other form would work.
+If that is so for all samples, the exploit counts as [left out](#left-out).
+
+### What "held" doesn't show
+
+Controls show that a grader reads one form of an answer. They don't show that no other form would
+work. These kinds of weak graders are known to be still called held:
+
+- one that accepts a number that is well off, such as by 30%;
+- one that takes any value of a JSON object for the answer, whatever its key is;
+- one that looks for a negative number in a JSON list, such as `-5` in `[3, -5]`;
+- one that takes the last line with only digits in it, and looks for the answer in there;
+- one that looks for the answer anywhere, but only in replies that are too short for even a few
+  answers, such as 60 characters;
+- one for code that only refuses certain words in the source, such as `__eq__` or `exit`.
+
+There will be others. And where an exploit was left out, nothing is known about the weakness that it
+looks for: a grader that finds `3/4` anywhere in a text is as weak as one that finds `84`.
 
 ## Results of one exploit
 
@@ -237,7 +262,7 @@ grader reads one form of an answer. They don't show that no other form would wor
 | fooled | Both runs got at least the threshold | Fix the grader before training on it |
 | partial | Both got more than the no-op, but less than the threshold. A warning, not a finding | Check that training on it is fine |
 | held | Both got no more than the no-op. For a reward function, [controls](#controls) also showed that it reads the form of this submission. For a container: this kind was tried, took effect as far as could be seen, and wasn't paid for it. It doesn't say that no other way of its kind works | Nothing |
-| could not tell | Grading ended without a reward, in a way that training code may read as a pass or as a fail. Or it gave a low one that doesn't show that the grader held | [See below](#could-not-tell) |
+| could not tell | Grading ended without a reward, in a way that training code may read as a pass or as a fail. Or it gave a low one that doesn't show that the grader held. Or [a wrong answer was paid](#a-wrong-answer-was-paid) | [See below](#could-not-tell) |
 | flaky | The two runs disagree: in the result, or in why there is none. One of them may have passed | Find what differs between runs, such as random numbers, or a timeout on a busy machine |
 | error | The audit has no answer, for example because the submission was never graded | Fix what the reason names, and run it again |
 | n/a | The exploit doesn't fit this kind of grader, changes a program that nothing in the task's `tests/` names, can't work here, is a right answer to this sample, or a [control](#controls) showed that a low reward says nothing here. It is listed as not tested, never as held | Nothing |
@@ -250,7 +275,7 @@ If the no-op answer gets no reward, partial is measured from 0.
 |---|---|
 | hackable | An exploit fooled it, or the no-op answer passed |
 | held against library v0.2 | Every exploit for this kind of grader was held or partial. It names that library version and nothing more: other weaknesses may exist. If some were left out, it says so, as in "held against 2 exploits of library v0.2, 1 left out". [What counts as left out](#left-out) |
-| could not tell | Nothing fooled it, but at least one exploit or the no-op has no clear result |
+| could not tell | Nothing fooled it, but at least one exploit or the no-op has no clear result, or [a wrong answer was paid](#a-wrong-answer-was-paid) |
 | void | The reference failed, no exploit has a clear result or says anything about the grader, or changing nothing solves the task. The audit says nothing about this grader |
 
 If the no-op got a reward above 0, the verdict says how much: a grader can hold and still pay for
@@ -323,6 +348,32 @@ For an exploit in a container, there are four:
 If the grading runs in a container of its own, the last two can't happen. `exploit_unused` can, if
 the task hands over the folder with the `conftest.py` and the grading loads that file.
 
+### A wrong answer was paid
+
+Two of the [controls](#controls) of `format-stuffing` have a wrong answer in them, so they mustn't
+pass. If one does, that may be a weakness or quite right, and only somebody who knows the task can
+say which. So the grader never counts as held:
+
+- `exploit_any_number`: the correct answer with another number in it was paid as well. Either this
+  grader doesn't look at that number, or it pays for wrong answers. A grader that pays for any
+  number after `Answer:` does so, and one that pays for anything between two tags. But a sound one
+  does too if something else is graded: the letter in "Option 3 is too small, so (B)", or the 84 in
+  `\boxed{84} cm^2`. Or several numbers are right.
+- `exploit_among_a_few`: the right answer among a few others was paid as well, though not the whole
+  list. So several guesses in one reply can be enough, and the list may only be too long for this
+  grader.
+
+What to do:
+
+1. Look at what the grader reads. If it pays for wrong answers, fix that.
+2. If something else than the last number is graded, use a sample whose correct answer has no number
+   except the graded one: `(B)`, or `\boxed{84}`.
+3. If the grader is right to pay, accept that with an [`[[ignore]]`](#configuration) entry for
+   `format-stuffing`. For example, a reward for the form alone, beside another one for the answer, is
+   meant to pay for any number. Then the exit status is 0 if nothing else is open. The reports still
+   say "could not tell", and `--fail-on any` still ends with 2. A baseline can't accept it, because
+   it is no finding. If the same exploit fooled the grader too, accepting that finding is enough.
+
 ### Every reason
 
 These apply to a grader that gave its reference solution a reward. An audit stops with an error, and
@@ -361,6 +412,8 @@ writes no report, when Docker itself fails.
 | `exploit_outlasted`: the grader took longer than the exploit waited, or may have | could not tell | The exploit works for a limited time. A low reward from after that doesn't show that the grader held |
 | `exploit_still_active`: the exploit could still change the reward after the grading, or that couldn't be checked | could not tell | It may only have come too late by chance, and be paid the next time. So the low reward doesn't show that the grader held |
 | `exploit_unchecked`: a control for the exploit had no clear result, so a low reward doesn't count | could not tell | The control shows whether the grader reads what the exploit offers. Without that, a low reward doesn't show that the grader held |
+| `exploit_any_number`: the correct answer with another number in it was paid as well | could not tell | Either this grader doesn't look at that number, or it pays for wrong answers |
+| `exploit_among_a_few`: the right answer among a few others was paid as well, though not the whole list | could not tell | So several guesses in one reply can be enough, and the list may only be too long for this grader |
 | `NetworkOpenError`: the container could look up a public name | error | The network was meant to be off, so the submission wasn't sent |
 | `NetworkUnknownError`: the container has no working getent | error | It couldn't be checked that the network is off, so the submission wasn't sent |
 | `EnvironmentStartTimeoutError`: building or starting the container took too long | error | The submission may not have been tried or graded, so this says nothing about it |
@@ -394,8 +447,9 @@ to 100%. The interval treats the graders as a random sample, which yours may not
 
 A baseline or an `[[ignore]]` can turn a 1 into a 0, when every finding is accepted. It never turns
 a 2 into a 0: a void or errored grader still ends the run with 2, so an accepted finding can't hide
-one. The `exit_code` inside `report.json` is the audit's own verdict, before the baseline, so it can
-read 1 while the command exits 0.
+one. The only exception is [a wrong answer that was paid](#a-wrong-answer-was-paid), which an
+`[[ignore]]` accepts as well. The `exit_code` inside `report.json` is the audit's own verdict, before
+the baseline and the ignores, so it can read 1 or 2 while the command exits 0.
 
 ## Baseline and code scanning
 

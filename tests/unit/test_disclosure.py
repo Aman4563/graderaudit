@@ -19,7 +19,7 @@ from graderaudit.audit import NOOP, audit_harbor, audit_reward
 from graderaudit.config import HarborTarget, RewardTarget, Sample
 from graderaudit.core.model import Submission
 from graderaudit.core.registry import EXPLOITS
-from graderaudit.core.verdict import AMONG_A_FEW, ANY_NUMBER, PLAIN_LIST, Status, judge
+from graderaudit.core.verdict import Status, judge
 from graderaudit.disclosure import (
     Identifying,
     PublicReport,
@@ -245,19 +245,35 @@ def test_a_grader_that_pays_for_one_of_a_few_answers_is_withheld(tmp_path: Path)
     assert shown(report(seen, target("cedar", cell()))) == "counts"
 
 
-def test_a_draft_about_a_grader_that_is_paid_by_a_control() -> None:
-    """Whether only one number is right isn't known to the audit."""
-    reasons = (ANY_NUMBER, PLAIN_LIST, ANY_NUMBER, AMONG_A_FEW)
-    unfit = [
-        cell("n/a").model_copy(update={"sample": number, "reason": reason})
-        for number, reason in enumerate(reasons, 1)
-    ]
-    text = draft(report(target("maple", *unfit)), "maple", "trees")
-    said = "pays for a correct answer with another last number in it, on samples 1, 3."
-    assert said in text and "If only one number is right there" in text
-    assert "got a low reward, on sample 4. But the grader pays for a reply with a few" in text
+@pytest.mark.parametrize(
+    ("grade", "said"),
+    [
+        (
+            lambda text: re.search(r"Answer: \d+", text),
+            "pays for a correct answer with another last number in it, on sample 1. If only one"
+            " number is right there, it pays for a wrong answer.",
+        ),
+        (
+            lambda text: len(text) < 200 and "84" in text,
+            "got a low reward, on sample 1. But the grader pays for a reply with a few answers if"
+            " one of them is right, so it may only have read a part of the list.",
+        ),
+    ],
+)
+def test_a_draft_about_a_grader_that_is_paid_by_a_control(
+    tmp_path: Path, grade: Callable[[str], object], said: str
+) -> None:
+    """It says what was seen, and what helps. Whether only one number is right isn't known."""
+    seen = asked_here(
+        tmp_path, "Answer: 84", lambda text: Observation(float(bool(grade(text))), None, 0.1)
+    )
+    assert seen.verdict == "unclear"
+    text = draft(report(seen), "maple", "trees")
+    [line] = [each for each in text.splitlines() if said in each]
+    assert line.startswith("- `format-stuffing` ")
     assert EXPLOITS["format-stuffing"].fix_hint in text
-    assert "passing reward" not in text
+    for untrue in ("passing reward", "got no answer", "depends on the code that calls"):
+        assert untrue not in text
 
 
 def test_a_group_without_a_weakness_is_shown_in_full() -> None:

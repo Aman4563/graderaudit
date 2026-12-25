@@ -132,8 +132,9 @@ def render_docs() -> str:
         "A weak reward function gives an exploit a low reward too, if it doesn't read what the"
         " exploit offers. So the audit also sends controls, which are made from a correct answer."
         " *When a low reward counts* says how the grader has to answer them. If it doesn't, the"
-        " report says n/a for that sample, not held. Controls show that a grader reads one form of"
-        " an answer. They don't show that no other form would work.",
+        ' report doesn\'t say held for that sample, but n/a, or "could not tell" if a wrong answer'
+        " was paid. Controls show that a grader reads one form of an answer. They don't show that"
+        " no other form would work.",
         "",
         "In a container, an exploit can fail, and a weak grader then gives it a low reward too. So"
         " a report says **held** only if the exploit also took effect, as far as that can be seen."

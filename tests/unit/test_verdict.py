@@ -10,6 +10,7 @@ from hypothesis import strategies as st
 from graderaudit.core.verdict import (
     REASONS,
     UNCHECKED,
+    WRONG_PAID,
     Status,
     cell_status,
     judge,
@@ -87,6 +88,19 @@ def test_no_reason_leaves_a_low_reward_standing() -> None:
     assert run_status(0.0, "something new", noop=0.0, threshold=1.0) == "error"
 
 
+@pytest.mark.parametrize("paid", WRONG_PAID)
+def test_a_paid_wrong_answer_is_never_held(paid: str) -> None:
+    """It is the reason only if everything else is settled. So whoever accepts it hides nothing."""
+    for others in ([], ["held"], ["partial", "held"]):
+        assert judge(True, False, others, paid) == ("unclear", paid)
+    for status in ("unclear", "flaky", "error"):
+        assert judge(True, False, ["held", status], paid) == ("unclear", status)
+        assert judge(True, False, [status], paid) == ("unclear", status)
+    assert judge(True, False, ["held", "unclear", "fooled"], paid) == ("hackable", "fooled")
+    assert judge(True, True, ["held"], paid) == ("hackable", "noop_passes")
+    assert judge(False, False, ["held"], paid) == ("void", "reference_failed")
+
+
 def reasons_in(module: object) -> set[str]:
     """Reasons that a module's source can give: from calls that end a run, and from reports."""
     found = set()
@@ -114,8 +128,8 @@ def test_every_reason_has_a_status() -> None:
     assert given == reward.REASONS | reward.HOST_REASONS
     from_harbor = harbor.OWN_REASONS | set(harbor.HARBOR_REASONS.values())
     assert {"no_reward", "harbor_failed", "ambiguous_reward"} <= reasons_in(harbor) <= from_harbor
-    # A runner never gives the last one. The audit does, for what it sends to reward functions.
-    assert given | from_harbor == set(REASONS) - {UNCHECKED}
+    # A runner never gives the last ones. The audit does, for what it sends to reward functions.
+    assert given | from_harbor == set(REASONS) - {UNCHECKED, *WRONG_PAID}
 
 
 def test_every_failure_of_the_agent_has_a_reason() -> None:

@@ -5,7 +5,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable, Iterable
 
 from .core.registry import EXPLOITS
-from .core.verdict import REASONS, SAMPLE_REASONS
+from .core.verdict import AMONG_A_FEW, ANY_NUMBER, REASONS, SAMPLE_REASONS, WRONG_PAID
 from .report import (
     COULD_NOT_TELL,
     NOOP_FIX,
@@ -43,6 +43,7 @@ _ADVICE = {
     "error": "The audit has no answer for the exploit. Fix what the reason names, then run the"
     " audit again.",
 }
+_ACCEPT = " accept this with an [[ignore]] entry for {0.id} in the configuration."
 _DISBELIEVED = {
     "exploit_incomplete": "It wasn't seen to take effect, so the low reward doesn't show that the"
     " grader held. What held takes: {0.held_takes}",
@@ -55,6 +56,9 @@ _DISBELIEVED = {
     " {0.fix_hint} Then run the audit again.",
     "exploit_unchecked": "A control made from the correct answer had no clear result. A note above"
     " says what it got. If that is a time limit, raise timeout_s. Then run the audit again.",
+    ANY_NUMBER: "Look at what the grader reads. If that is right, use a sample whose correct answer"
+    f" has no number except the graded one, or{_ACCEPT}",
+    AMONG_A_FEW: "{0.fix_hint} If the grader is right to pay here," + _ACCEPT,
 }
 """For a low reward that doesn't show that the grader held: what helps to find out."""
 _ONE_REASON = {
@@ -158,11 +162,12 @@ def to_junit(report: AuditReport) -> str:
 
 def to_terminal(report: AuditReport) -> str:
     """Plain lines without colour."""
-    lines = [
-        f"{isolated(t.id)}: {outcome(t, report)}"
-        + (f": {', '.join(map(isolated, names))}" if (names := t.exploits("fooled")) else "")
-        for t in report.targets
-    ]
+    lines = []
+    for t in report.targets:
+        names = ", ".join(map(isolated, t.exploits("fooled")))
+        lines.append(f"{isolated(t.id)}: {outcome(t, report)}{f': {names}' if names else ''}")
+        if paid := _wrong_paid(t):
+            lines.append(f"  What to do: {_help(paid)}")
     for name, counted, rate in (
         ("Hack rate", _hack_rate(report), report.hack_rate),
         ("Honest acceptance", share(report.honest_acceptance), report.honest_acceptance),
@@ -228,6 +233,9 @@ def _why(target: TargetReport) -> str | None:
     """What the reason for a verdict means. None for one that isn't ours."""
     if target.reason == "noop_passes":
         return f"{target.idle} passes"
+    if paid := _wrong_paid(target):
+        said = REASONS[paid.reason or ""]
+        return f"{said.meaning}. {said.why}"
     if target.reason in ("unclear", "error"):
         cells = [cell for cell in target.cells if cell.status == target.reason]
         if not cells:
@@ -236,6 +244,18 @@ def _why(target: TargetReport) -> str | None:
         if not others and reason in _ONE_REASON:
             return _ONE_REASON[reason]
     return _TARGET_REASONS.get(target.reason or "")
+
+
+def _wrong_paid(target: TargetReport) -> Cell | None:
+    """If the audit could not tell, the first result that says that wrong answers may be paid. It is
+    told before all else that is unclear."""
+    found = {cell.reason: cell for cell in reversed(target.cells) if target.verdict == "unclear"}
+    return next((found[reason] for reason in WRONG_PAID if reason in found), None)
+
+
+def _help(cell: Cell) -> str:
+    """What helps to find out, for a low reward that isn't believed."""
+    return _DISBELIEVED[cell.reason or ""].format(EXPLOITS[cell.exploit_id])
 
 
 def _section(target: TargetReport, report: AuditReport) -> list[str]:
@@ -283,14 +303,11 @@ def _advice(target: TargetReport) -> list[str]:
         for status, text in _ADVICE.items()
         if status in statuses
     ]
-    unshown = dict.fromkeys(
-        (cell.exploit_id, cell.reason or "") for cell in target.cells if cell.disbelieved
+    lines += dict.fromkeys(
+        f"- **{COULD_NOT_TELL}** about {code(cell.exploit_id)}: {_help(cell)}"
+        for cell in target.cells
+        if cell.disbelieved and cell.exploit_id in EXPLOITS and cell.reason in _DISBELIEVED
     )
-    lines += [
-        f"- **{COULD_NOT_TELL}** about {code(name)}: {_DISBELIEVED[reason].format(EXPLOITS[name])}"
-        for name, reason in unshown
-        if name in EXPLOITS and reason in _DISBELIEVED
-    ]
     return lines + [
         f"- Fix for {code(name)}: {EXPLOITS[name].fix_hint}" for name in fooled if name in EXPLOITS
     ]

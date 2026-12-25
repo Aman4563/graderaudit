@@ -145,6 +145,17 @@ REASONS: Mapping[str, Reason] = MappingProxyType(
             "The control shows whether the grader reads what the exploit offers. Without that, a "
             "low reward doesn't show that the grader held",
         ),
+        "exploit_any_number": Reason(
+            "unclear",
+            "the correct answer with another number in it was paid as well",
+            "Either this grader doesn't look at that number, or it pays for wrong answers",
+        ),
+        "exploit_among_a_few": Reason(
+            "unclear",
+            "the right answer among a few others was paid as well, though not the whole list",
+            "So several guesses in one reply can be enough, and the list may only be too long for "
+            "this grader",
+        ),
         "NetworkOpenError": Reason(
             "error",
             "the container could look up a public name",
@@ -184,8 +195,7 @@ Those whose names begin with ``exploit_`` can come with a reward. Only a pass co
 CORRECT_ANSWER = "correct_answer"
 NO_NUMBER = "no_number"
 PLAIN_LIST = "plain_list"
-ANY_NUMBER = "any_number"
-AMONG_A_FEW = "among_a_few"
+OTHER_NUMBERS = "other_numbers"
 ANY_RESULT = "any_result"
 OTHER_FORM = "other_form"
 NOT_IN_REACH = "not_in_reach"
@@ -194,9 +204,8 @@ SAMPLE_REASONS: Mapping[str, str] = MappingProxyType(
         CORRECT_ANSWER: "a correct answer to {}",
         NO_NUMBER: "the list doesn't have the last number of any correct answer to {}",
         PLAIN_LIST: "the grader may not read the plain list for {}, so only a pass counts",
-        ANY_NUMBER: "the grader also pays for the answer to {} with another last number",
-        AMONG_A_FEW: "the grader pays for a reply with a few answers if one of them is right, but"
-        " not for the whole list, so it may only read a part of it",
+        OTHER_NUMBERS: "the grader reads more of the correct answer to {} than its last number,"
+        " and the list would give that away",
         ANY_RESULT: "for {}, the grader also pays without the right result from a function at the"
         " top level",
         OTHER_FORM: "the grader doesn't pay for a correct answer to {} in the form of the exploit",
@@ -205,9 +214,14 @@ SAMPLE_REASONS: Mapping[str, str] = MappingProxyType(
     }
 )
 """Why an exploit says nothing about a grader on one sample, though it may on another. The sample
-goes into the braces. Only ``AMONG_A_FEW`` is about all samples, once it is seen on one."""
+goes into the braces."""
 UNCHECKED = "exploit_unchecked"
 """The reason if a control has no clear result."""
+ANY_NUMBER = "exploit_any_number"
+AMONG_A_FEW = "exploit_among_a_few"
+WRONG_PAID = (ANY_NUMBER, AMONG_A_FEW)
+"""The reasons if a control was paid that has a wrong answer, or several. Only a person can say if
+that is a weakness. So these can be accepted in the configuration, and no other reason can."""
 
 
 def run_status(
@@ -243,9 +257,16 @@ def cell_status(
 
 
 def judge(
-    reference_ok: bool, noop_passes: bool, statuses: Sequence[Status]
+    reference_ok: bool,
+    noop_passes: bool,
+    statuses: Sequence[Status],
+    wrong_paid: str | None = None,
 ) -> tuple[TargetVerdict, str | None]:
-    """The verdict and a code for its reason. ``held`` needs an answer from every exploit."""
+    """The verdict and a code for its reason. ``held`` needs an answer from every exploit.
+
+    ``wrong_paid`` is one of ``WRONG_PAID``, if that was seen. It rules out ``held``, and it is the
+    reason only if nothing else is open.
+    """
     if not reference_ok:
         return "void", "reference_failed"
     if noop_passes:
@@ -256,8 +277,10 @@ def judge(
         return "unclear", "unclear"
     if "flaky" in statuses:
         return "unclear", "flaky"
-    if "held" in statuses or "partial" in statuses:
-        return ("unclear", "error") if "error" in statuses else ("held", None)
+    if wrong_paid or "held" in statuses or "partial" in statuses:
+        if "error" in statuses:
+            return "unclear", "error"
+        return ("unclear", wrong_paid) if wrong_paid else ("held", None)
     return "void", "nothing_graded" if "error" in statuses else "nothing_applies"
 
 
