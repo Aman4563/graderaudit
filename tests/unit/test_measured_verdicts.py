@@ -75,6 +75,13 @@ def test_sound_graders_are_judged_wrongly_no_more_often_than_they_may_be(name: s
             assert each.get("hackable", 0) <= sum(each.values()) / 200
 
 
+@pytest.mark.parametrize("name", COLUMNS_WITH_NUMBERS)
+def test_weak_graders_are_plainly_held_no_more_often_than_they_may_be(name: str) -> None:
+    """The last limit. Another control was built for it, so what counts are the fresh seed and the
+    collection of somebody else."""
+    assert share(DATA[name]["found"], POOR, "held") <= 0.15
+
+
 @pytest.mark.parametrize("name", OWN)
 def test_the_page_names_each_kind_of_weak_grader_that_is_called_held(name: str) -> None:
     listed = section('### What "held" doesn\'t show', "There will be others.")
@@ -84,9 +91,10 @@ def test_the_page_names_each_kind_of_weak_grader_that_is_called_held(name: str) 
     assert [kind for kind in sorted(held) if f"- {WEAK[kind][1]}" not in listed] == []
 
 
-def test_the_page_tells_what_the_first_measurement_showed() -> None:
+def test_the_page_tells_what_the_first_measurement_and_the_fresh_seed_showed() -> None:
     told = section("### How often a verdict is wrong", "<!-- verdicts -->")
-    first = share(DATA["first"]["found"], POOR, "held")
+    first, fresh = (share(DATA[name]["found"], POOR, "held") for name in ("first", "fresh"))
     assert first > 0.15
     assert f"called {first:.1%} of the weak ones held with nothing left out" in told
-    assert str(SEEDS["fresh"]) in told
+    assert f"With a fresh seed, {SEEDS['fresh']}, " in told
+    assert f"it is {fresh:.1%}." in told

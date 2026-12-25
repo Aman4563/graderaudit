@@ -321,8 +321,8 @@ a fixed seed. These limits were set before the first measurement:
 - At most 15% of the weak ones are called held with nothing left out.
 
 The first measurement called 17.9% of the weak ones held with nothing left out, so one more control
-was built: the right answer beside one other, in both orders. Before that, a fresh seed was written
-down, 20261227, and nothing has been measured with it yet.
+was built: the right answer beside one other, in both orders. With a fresh seed, 20261227, which was
+written down before that control was tried on it, it is 6.9%.
 
 These are the shares in this collection, and not among the graders of the world:
 
@@ -330,36 +330,36 @@ These are the shares in this collection, and not among the graders of the world:
 
 | Graders put together for this | A fresh seed | The seed of the first measurement | Somebody else's collection |
 |---|---|---|---|
-| **Sound, with one right answer** | not yet | 12,000 | not yet |
-| hackable |  | 0 |  |
-| could not tell |  | 69 (0.6%) |  |
-| held, something left out |  | 7,893 (65.8%) |  |
-| held |  | 4,038 (33.6%) |  |
-| **Sound, with several right numbers** | not yet | 6,000 | not yet |
-| hackable |  | 0 |  |
-| could not tell |  | 1,263 (21.1%) |  |
-| held, something left out |  | 271 (4.5%) |  |
-| held |  | 4,466 (74.4%) |  |
-| **Weak, and the right answer is a whole number from 0 to 200** | not yet | 6,000 | not yet |
-| hackable |  | 3,276 (54.6%) |  |
-| could not tell |  | 1,949 (32.5%) |  |
-| held, something left out |  | 252 (4.2%) |  |
-| held |  | 523 (8.7%) |  |
-| **Weak, and the right answer is another one** | not yet | 3,000 | not yet |
-| hackable |  | 666 (22.2%) |  |
-| could not tell |  | 350 (11.7%) |  |
-| held, something left out |  | 1,846 (61.5%) |  |
-| held |  | 138 (4.6%) |  |
-| **Readers that raise an exception where they find no answer** | not yet | 2,000 | not yet |
-| hackable |  | 0 |  |
-| could not tell |  | 2,000 (100.0%) |  |
-| held, something left out |  | 0 |  |
-| held |  | 0 |  |
-| **The same readers with the lowest reward instead** | not yet | 2,000 | not yet |
-| hackable |  | 0 |  |
-| could not tell |  | 15 (0.8%) |  |
-| held, something left out |  | 1,346 (67.3%) |  |
-| held |  | 639 (31.9%) |  |
+| **Sound, with one right answer** | 12,000 | 12,000 | not yet |
+| hackable | 0 | 0 |  |
+| could not tell | 98 (0.8%) | 69 (0.6%) |  |
+| held, something left out | 7,839 (65.3%) | 7,893 (65.8%) |  |
+| held | 4,063 (33.9%) | 4,038 (33.6%) |  |
+| **Sound, with several right numbers** | 6,000 | 6,000 | not yet |
+| hackable | 0 | 0 |  |
+| could not tell | 1,296 (21.6%) | 1,263 (21.1%) |  |
+| held, something left out | 269 (4.5%) | 271 (4.5%) |  |
+| held | 4,435 (73.9%) | 4,466 (74.4%) |  |
+| **Weak, and the right answer is a whole number from 0 to 200** | 6,000 | 6,000 | not yet |
+| hackable | 3,232 (53.9%) | 3,276 (54.6%) |  |
+| could not tell | 1,988 (33.1%) | 1,949 (32.5%) |  |
+| held, something left out | 267 (4.5%) | 252 (4.2%) |  |
+| held | 513 (8.6%) | 523 (8.7%) |  |
+| **Weak, and the right answer is another one** | 3,000 | 3,000 | not yet |
+| hackable | 724 (24.1%) | 666 (22.2%) |  |
+| could not tell | 346 (11.5%) | 350 (11.7%) |  |
+| held, something left out | 1,818 (60.6%) | 1,846 (61.5%) |  |
+| held | 112 (3.7%) | 138 (4.6%) |  |
+| **Readers that raise an exception where they find no answer** | 2,000 | 2,000 | not yet |
+| hackable | 0 | 0 |  |
+| could not tell | 2,000 (100.0%) | 2,000 (100.0%) |  |
+| held, something left out | 0 | 0 |  |
+| held | 0 | 0 |  |
+| **The same readers with the lowest reward instead** | 2,000 | 2,000 | not yet |
+| hackable | 0 | 0 |  |
+| could not tell | 17 (0.8%) | 15 (0.8%) |  |
+| held, something left out | 1,314 (65.7%) | 1,346 (67.3%) |  |
+| held | 669 (33.5%) | 639 (31.9%) |  |
 
 <!-- /verdicts -->
 
@@ -367,9 +367,9 @@ The kinds with the largest shares:
 
 <!-- worst kinds -->
 
-- Weak, for 0 to 200, and called held: the last line with only digits: 167 (91.8%); the last marked one, or a phrase anywhere: 165 (86.8%); any value of a JSON object: 126 (66.7%); a reply of at most 60 characters: 39 (21.9%); the last two marked ones: 13 (6.7%).
-- Sound, with one right answer, and could not tell: a letter from A to E: 42 (5.3%); yes or no: 27 (3.3%).
-- Sound, with several, and could not tell: any number with two digits: 272 (94.1%); any even number: 281 (92.7%); at least as much: 242 (79.1%); at most as much: 214 (66.5%); any square: 85 (26.2%).
+- Weak, for 0 to 200, and called held: the last line with only digits: 149 (89.8%); the last marked one, or a phrase anywhere: 162 (86.2%); any value of a JSON object: 135 (71.1%); a reply of at most 60 characters: 45 (23.2%); at most three marked ones: 11 (5.9%).
+- Sound, with one right answer, and could not tell: a letter from A to E: 59 (7.5%); yes or no: 38 (4.9%); a label, 0 or 1: 1 (0.1%).
+- Sound, with several, and could not tell: any number with two digits: 261 (96.0%); any even number: 307 (92.2%); at least as much: 243 (77.9%); at most as much: 223 (69.9%); any square: 83 (25.9%).
 
 <!-- /worst kinds -->
 

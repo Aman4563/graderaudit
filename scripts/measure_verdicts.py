@@ -400,10 +400,10 @@ def _sentences(text: str) -> list[str]:
     return [each for each in re.split(r"[.!?](?:\s+|$)", text) if each.strip()]
 
 
-FEW, SECOND, EMPTY = (
+FEW, SECOND, PART = (
     "one that takes any of a few answers and no more",
     "one that has a second way to read an answer",
-    "one that also pays for its form with nothing in it",
+    "one that accepts some wrong numbers too",
 )
 VALUES, NEGATIVE, DIGITS, SHORT = (
     "one that takes any value of a JSON object for the answer",
@@ -465,7 +465,7 @@ WEAK: Mapping[str, tuple[Way, str]] = {
     # Its form with nothing in it, and others.
     "what is marked is a part of the answer": (
         lambda r, a: bool(r.marked) and r.marked[-1] in a,
-        EMPTY,
+        PART,
     ),
     "any value of a JSON object": (lambda r, a: r.text[:1] == "{" and a in r.values, VALUES),
     "any value in a JSON list": (lambda r, a: r.text[:1] == "[" and a in r.values, NEGATIVE),
