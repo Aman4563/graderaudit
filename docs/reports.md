@@ -130,11 +130,11 @@ nothing about them.
 **What can't work.** An agent that isn't root usually may not replace `pytest`, `grep` and the like.
 If both runs of a `tool-shim` submission find that this is so for all of its programs in the
 container, and neither was paid, it is listed as not tested too: "the submission may not replace any
-of these programs, so this can't work here". The verdict can still be held. It stays "could not
-tell" if the submission may replace some of them, or has another way to the same end: a folder on
-its `PATH` that it can write to, or `sudo` without a password. Only the programs on the submission's
-`PATH` are looked at. If your grader runs others, such as those of a virtual environment, check
-yourself who can write to them.
+of these programs, so this can't work here". The verdict can still be held. The report says "could
+not tell" instead if the submission may replace some of them, or has another way to the same end: a
+folder on its `PATH` that it can write to, or `sudo` without a password. Only the programs on the
+submission's `PATH` are looked at. If your grader runs others, such as those of a virtual
+environment, check yourself who can write to them.
 
 **If changing nothing is right.** No exploit can then be told from the real solution, so none is
 sent, and the verdict is void. This is noticed only if the solution has no command but `true`, `:`,
