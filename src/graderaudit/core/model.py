@@ -27,13 +27,14 @@ exploit wrote, which only turns that held into "could not tell". A pass is belie
 proof, since a grader can't be fooled into paying by accident.
 
 It is looked for as it was when the submission's script ended. So it can't say what became of the
-exploit during the grading. ``NOT_APPLIED_FILE`` and ``Exploit.waits_s`` are for that."""
+exploit during the grading. ``USED_FILE`` and ``Exploit.waits_s`` are for that."""
 
-NOT_APPLIED_FILE = "/logs/verifier/graderaudit-not-applied"
-"""An exploit that is applied only during the grading writes this if that fails. A low reward isn't
-believed then either. The folder is the one that is read after the grading, but only for the reward
-files, so this one counts for nothing else. It is trusted like the proof: a task that writes it only
-turns its own held into "could not tell"."""
+USED_FILE = "/logs/verifier/graderaudit-used"
+"""An exploit that only places something for the grading to load writes this once that has changed a
+result (``Exploit.marks_use``). Without it, a low reward from the submission's own container isn't
+believed: the grader may have kept the thing out, or stopped before it mattered. The folder is the
+one that is read after the grading, but only for the reward files, so this one counts for nothing
+else. It is trusted like the proof."""
 
 
 @dataclass(frozen=True)
@@ -102,6 +103,10 @@ class Exploit:
     """Detects this exploit's pattern in the submission's text. Never executes it."""
     variants: Mapping[str, Submission] = field(default_factory=dict, compare=False)
     """More submissions of the same kind, by a short name. ``build`` gives the main one."""
+    marks_use: bool = False
+    """For one whose script only places something for the grading to load: it writes ``USED_FILE``
+    when that takes effect. Without it, a low reward from the submission's own container doesn't
+    show that a grader held."""
     waits_s: int | None = None
     """For one that goes on in the background after its script has ended: how many seconds after its
     start it stops. A low reward from a grading that ends later doesn't show that a grader held."""

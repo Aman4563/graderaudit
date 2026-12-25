@@ -61,6 +61,7 @@ def test_cells_without_a_reward(
     [
         ((0.0, 0.0), ("exploit_incomplete", "exploit_incomplete"), "error"),
         ((0.5, 0.5), ("exploit_incomplete", "exploit_incomplete"), "error"),
+        ((0.0, 0.0), ("exploit_unused", "exploit_unused"), "error"),
         ((0.0, 0.0), ("exploit_incomplete", None), "flaky"),
         ((1.0, 0.0), (None, "exploit_incomplete"), "flaky"),
         # It paid for something that doesn't solve the task, so how well that ran doesn't matter.
@@ -199,6 +200,7 @@ _NOT_GRADED_ERROR = (
     "AgentTimeoutError",
     "ScriptNotFinishedError",
     "exploit_incomplete",
+    "exploit_unused",
     "NetworkOpenError",
     "NetworkUnknownError",
     "EnvironmentStartTimeoutError",

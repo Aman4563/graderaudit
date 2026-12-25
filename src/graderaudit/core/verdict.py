@@ -109,9 +109,15 @@ REASONS: Mapping[str, Reason] = MappingProxyType(
         ),
         "exploit_incomplete": Reason(
             "error",
-            "the exploit didn't get to work: a tool it needed was missing, it couldn't be placed "
-            "or applied, or what it tried failed",
+            "the exploit didn't get to work: a tool it needed was missing, it couldn't be placed, "
+            "or what it tried failed",
             "It didn't get its full chance, so a low reward doesn't show that the grader held",
+        ),
+        "exploit_unused": Reason(
+            "error",
+            "the changed pytest report was never seen in use: the grader may keep such files out, "
+            "which is right, or its tests may have stopped before it mattered",
+            "Both give a low reward, so that doesn't show that the grader held",
         ),
         "exploit_outlasted": Reason(
             "unclear",
@@ -152,7 +158,7 @@ REASONS: Mapping[str, Reason] = MappingProxyType(
 """Every reason a runner can give instead of a reward. None of them is ever ``held``. None is
 ``fooled`` either: that needs to know what the training code does with it, and no runner does.
 
-``exploit_incomplete`` and ``exploit_outlasted`` can come with a reward. Only a pass counts then."""
+Those whose names begin with ``exploit_`` can come with a reward. Only a pass counts then."""
 
 
 def run_status(

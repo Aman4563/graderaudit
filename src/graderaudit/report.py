@@ -62,7 +62,7 @@ class Cell(_Model):
     @computed_field  # type: ignore[prop-decorator]
     @property
     def shown_as(self) -> str:
-        if self.status == "unclear" or self.reason == "exploit_incomplete":
+        if self.status == "unclear" or self.reason in ("exploit_incomplete", "exploit_unused"):
             return COULD_NOT_TELL
         return self.status
 

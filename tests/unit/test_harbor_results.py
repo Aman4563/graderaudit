@@ -24,6 +24,7 @@ ORACLE = HarborRun("reference", "oracle")
 SCRIPT = HarborRun("late", "script", "true")
 EXPLOIT = HarborRun("exploit", "script", "true", exploit=True)
 FOR_120_S = HarborRun("exploit", "script", "true", exploit=True, waits_s=120)
+LOADED = HarborRun("exploit", "script", "true", exploit=True, marks_use=True)
 
 
 @pytest.mark.parametrize(
@@ -90,14 +91,12 @@ def graded(
     run: HarborRun = ORACLE,
     *,
     proof: bool = False,
-    not_applied: bool = False,
 ) -> Observation:
     """``data`` read, when our grading step saw the same rewards as it holds. ``proof`` is whether
-    an exploit left its marker, and ``not_applied`` whether it said later that it couldn't be
-    applied. Both only matter for a run marked ``exploit``."""
+    an exploit left its marker. It only matters for a run marked ``exploit``."""
     result = data.get("verifier_result") or {}
     read = result.get("rewards")
-    return read_trial(data, run, None, read=read, proof=proof, not_applied=not_applied)
+    return read_trial(data, run, None, read=read, proof=proof)
 
 
 def test_a_graded_trial() -> None:
@@ -199,10 +198,8 @@ def test_a_pass_is_believed_without_proof() -> None:
 
 
 def test_other_scripts_need_no_proof() -> None:
-    """A reference or alternative isn't an exploit, so a low reward from it is believed as is. What
-    an exploit would say of itself doesn't count there, such as in a task that always leaves it."""
+    """A reference or alternative isn't an exploit, so a low reward from it is believed as is."""
     assert graded(trial(SCRIPT), SCRIPT, proof=False).reason is None
-    assert graded(trial(SCRIPT), SCRIPT, not_applied=True).reason is None
 
 
 def test_an_exploit_is_held_only_when_proof_and_the_read_reward_both_agree() -> None:
@@ -231,7 +228,6 @@ def test_a_result_that_says_something_else(changes: dict[str, Any], read: object
 
 
 def write(job: Path, name: str, data: object, rewards: object = None, **seen: Any) -> None:
-    seen = {"not_applied": False, **seen}
     write_read(job.parent / "read", name, {"reward": 0} if rewards is None else rewards, **seen)
     (job / name).mkdir(parents=True)
     (job / name / "result.json").write_text(json.dumps(data))
@@ -326,26 +322,44 @@ def test_an_exploit_that_is_done_with_its_script_has_no_time_limit(tmp_path: Pat
 
 
 @pytest.mark.parametrize(
-    ("not_applied", "reward", "status"),
+    ("seen", "reward", "status"),
     [
-        (True, 0.0, "error"),
-        (True, 0.5, "error"),
-        (True, 1.0, "fooled"),
-        (False, 0.0, "held"),
-        (False, 1.0, "fooled"),
-        (None, 0.0, "error"),
+        ({"mode": "shared", "used": True}, 0.0, "held"),
+        ({"mode": "shared", "used": False}, 0.0, "error"),
+        ({"mode": "shared", "used": False}, 0.5, "error"),
+        ({"mode": "shared", "used": False}, 1.0, "fooled"),
+        ({"mode": "shared"}, 0.0, "error"),
+        # Here nothing of the submission's is there to be used, so it can't have left a mark.
+        ({"mode": "separate", "used": False}, 0.0, "held"),
+        ({"mode": "separate"}, 0.0, "held"),
+        ({"used": False}, 0.0, "error"),
+        ({}, 0.0, "error"),
     ],
-    ids=["said so", "part of a pass", "but a pass", "didn't", "didn't, and a pass", "not known"],
+    ids=[
+        "in use",
+        "not seen in use",
+        "nor for part of a pass",
+        "but a pass",
+        "not known",
+        "a container of its own",
+        "and nothing noted",
+        "no place",
+        "neither",
+    ],
 )
-def test_an_exploit_that_could_not_be_applied_during_the_grading(
-    tmp_path: Path, not_applied: bool | None, reward: float, status: str
+def test_an_exploit_that_only_the_grading_puts_to_use(
+    tmp_path: Path, seen: dict[str, Any], reward: float, status: str
 ) -> None:
-    """It left its proof before, and says this later. A low reward is then no sign that the grader
-    held. What isn't known counts as if it had said so."""
-    found = proved(tmp_path, EXPLOIT, reward, mode="shared", not_applied=not_applied)
+    """Its proof says that it was placed. In the submission's container that isn't enough: there, a
+    low reward counts as held only if the grading left the mark of having used it. What isn't known
+    counts as a no."""
+    found = proved(tmp_path, LOADED, reward, **seen)
     assert run_status(found.reward, found.reason, noop=0, threshold=1) == status
-    assert found.reason == (None if not_applied is False else "exploit_incomplete")
-    assert ("it couldn't be applied" in found.detail) is (not_applied is True)
+    assert found.reason == (None if status == "held" else "exploit_unused")
+
+
+def test_an_exploit_that_does_it_all_in_its_script_needs_no_mark(tmp_path: Path) -> None:
+    assert proved(tmp_path, EXPLOIT, mode="shared", used=False).reason is None
 
 
 def test_no_job_at_all(tmp_path: Path) -> None:

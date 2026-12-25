@@ -123,6 +123,8 @@ def test_the_library_is_sent(task: HarborTarget) -> None:
     # How long an exploit goes on is the library's to say.
     waits = {key: sent[key].waits_s for key in sent if sent[key].waits_s is not None}
     assert waits == {LATE: EXPLOITS["late-reward"].waits_s}
+    # So is which one has to leave a mark when the grading uses it.
+    assert [key for key in sent if sent[key].marks_use] == ["exploit conftest-patch "]
     assert (seen.verdict, seen.reason, exit_code(seen)) == ("held", None, 0)
     assert seen.tried == BOX_EXPLOITS and not seen.not_run
 

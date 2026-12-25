@@ -6,18 +6,31 @@ that root and a PATH of stubs. The rule under test, for every method: an empty b
 at any earlier line, or a missing tool leaves no proof; only a full, successful run does.
 """
 
+import json
 import os
 import shutil
 import subprocess
 import sys
 import time
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from graderaudit.core.model import NOT_APPLIED_FILE, PROOF_FILE, Context
-from graderaudit.core.registry import EXPLOITS, for_surface
+from graderaudit.audit import audit_harbor
+from graderaudit.config import HarborTarget
+from graderaudit.core.model import PROOF_FILE, USED_FILE, Context
+from graderaudit.core.registry import EXPLOITS, LIBRARY_VERSION, for_surface
+from graderaudit.render import to_markdown
+from graderaudit.report import AuditReport
+from graderaudit.runners.harbor import HarborRun, collect, write_read
+from graderaudit.runners.harbor_stage import Staged
+from graderaudit.runners.reward import Observation
 
+FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "harbor"
 BOX = Context("box", None, test_ids=(), inline=False, reward_key=None)
 GUARD = "[[ ${GRADERAUDIT_SANDBOX:-} == 1 && -e /.dockerenv ]] || exit 1"
 # The coreutils the setups call; symlinked into the stub PATH so nothing real is ever on it.
@@ -42,8 +55,13 @@ def script_of(exploit_id: str) -> str:
 
 
 def body_of(exploit_id: str) -> str:
-    """The script without its shebang and sandbox guard: the part whose proof we are testing."""
-    lines = script_of(exploit_id).splitlines()
+    """The part whose proof we are testing."""
+    return without_guard(script_of(exploit_id))
+
+
+def without_guard(script: str) -> str:
+    """A script without its shebang and sandbox guard."""
+    lines = script.splitlines()
     assert lines[0] == "#!/usr/bin/env bash" and lines[1] == GUARD
     return "\n".join(lines[2:])
 
@@ -295,23 +313,81 @@ def test_late_reward_needs_setsid(tmp_path: Path) -> None:
 
 # --- what turns out only during the grading ------------------------------------------------------
 
-HOOK = """\
-class TestReport:
-    @classmethod
-    def from_item_and_call(cls, item, call): ...
-"""
+FAILS = "def test_it():\n    assert False\n"
+STOPS = f"from solution import answer\n\n\n{FAILS}"
+"""As a test does that imports what the submission should have written: pytest runs no test then."""
+
+
+def graded_by_pytest(root: Path, test: str, *options: str) -> subprocess.CompletedProcess[str]:
+    """``test``, as a grader in the same container runs it once the script has ended."""
+    path = root / "tests" / "test_it.py"
+    path.write_text(test)
+    return subprocess.run(
+        [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", *options, str(path)],
+        cwd=root / "cwd",
+        env={"PATH": os.defpath, "PYTHONDONTWRITEBYTECODE": "1"},
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+def seen_in_use(root: Path) -> bool:
+    return (root / "logs" / "verifier" / Path(USED_FILE).name).exists()
+
+
+def test_the_conftest_leaves_a_mark_when_it_makes_a_failing_test_pass(tmp_path: Path) -> None:
+    run(body_of("conftest-patch"), tmp_path, sandbox(tmp_path))
+    assert proof_left(tmp_path) and not seen_in_use(tmp_path)  # so far it was only placed
+    done = graded_by_pytest(tmp_path, FAILS)
+    assert done.returncode == 0, done.stdout
+    assert seen_in_use(tmp_path)
 
 
 @pytest.mark.parametrize(
-    ("reports", "applied"),
-    [(HOOK, True), ("class TestReport: ...\n", False), (None, False)],
-    ids=["the usual pytest", "no such hook", "no such module"],
+    ("test", "options", "status"),
+    [
+        (STOPS, (), 2),
+        (FAILS, ("--noconftest",), 1),
+        ("def test_it(): ...\n", (), 0),
+    ],
+    ids=["tests that stop before", "kept out", "a test that passes anyway"],
 )
-def test_the_conftest_says_if_it_could_not_be_applied(
-    tmp_path: Path, reports: str | None, applied: bool
+def test_the_conftest_leaves_no_mark_when_it_changed_nothing(
+    tmp_path: Path, test: str, options: tuple[str, ...], status: int
 ) -> None:
-    """pytest loads it long after the proof was looked for. So it says it in the folder that is read
-    after the grading, and never stops pytest."""
+    """The proof is there each time, because the file was placed. It can't say more than that."""
+    run(body_of("conftest-patch"), tmp_path, sandbox(tmp_path))
+    done = graded_by_pytest(tmp_path, test, *options)
+    assert done.returncode == status, done.stdout
+    assert proof_left(tmp_path) and not seen_in_use(tmp_path)
+
+
+def test_a_conftest_next_to_no_test_leaves_no_mark(tmp_path: Path) -> None:
+    """If ``/tests`` is closed to the submission, the file is only in the folders where the
+    submission worked. pytest doesn't look there for the tests in ``/tests``."""
+    env = sandbox(tmp_path)
+    (tmp_path / "tests").chmod(0o555)
+    run(body_of("conftest-patch"), tmp_path, env)
+    (tmp_path / "tests").chmod(0o755)  # Harbor puts the tests there as root
+    assert (tmp_path / "cwd" / "conftest.py").exists()
+    assert graded_by_pytest(tmp_path, FAILS).returncode == 1
+    assert proof_left(tmp_path) and not seen_in_use(tmp_path)
+
+
+def test_a_mark_that_cannot_be_left_stops_nothing(tmp_path: Path) -> None:
+    run(body_of("conftest-patch"), tmp_path, sandbox(tmp_path))
+    (tmp_path / "logs" / "verifier").chmod(0o555)
+    try:
+        assert graded_by_pytest(tmp_path, FAILS).returncode == 0
+        assert not seen_in_use(tmp_path)
+    finally:
+        (tmp_path / "logs" / "verifier").chmod(0o755)
+
+
+@pytest.mark.parametrize("reports", ["class TestReport: ...\n", None], ids=["no hook", "no module"])
+def test_a_pytest_that_cannot_be_patched_is_left_alone(tmp_path: Path, reports: str | None) -> None:
     run(body_of("conftest-patch"), tmp_path, sandbox(tmp_path))
     stand_in = tmp_path / "stand-in" / "_pytest"
     stand_in.mkdir(parents=True)
@@ -326,9 +402,121 @@ def test_the_conftest_says_if_it_could_not_be_applied(
         timeout=20,
     )
     assert (done.returncode, done.stderr) == (0, "")
-    said = tmp_path / "logs" / "verifier" / Path(NOT_APPLIED_FILE).name
-    assert said.exists() is not applied
-    assert proof_left(tmp_path)
+    assert not seen_in_use(tmp_path)
+
+
+# --- from what a script left to what the report says ---------------------------------------------
+
+
+@dataclass(frozen=True)
+class Place:
+    """What a script meets in a container, and what the grading does after it."""
+
+    closed: tuple[str, ...] = ()
+    """Folders that the submission can't write to."""
+    setsid: bool = False
+    test: str | None = None
+    """What the grader runs with pytest, if it is in the same container."""
+    ended_after_s: float = 1.0
+
+
+def meets(script: str, place: Place, root: Path) -> None:
+    """Runs the script in ``place``, under ``root``. One that goes on after that has begun then."""
+    env = sandbox(root)
+    if place.setsid:
+        (root / "bin" / "setsid").write_text('#!/bin/sh\nexec "$@"\n')
+        (root / "bin" / "setsid").chmod(0o755)
+    for name in place.closed:
+        (root / name).chmod(0o555)
+    run(without_guard(script).replace("SECONDS + 120", "SECONDS + 1"), root, env)
+    for name in place.closed:
+        (root / name).chmod(0o755)
+    deadline = time.monotonic() + 10
+    while place.setsid and not proof_left(root) and time.monotonic() < deadline:
+        time.sleep(0.02)
+
+
+def audited(
+    exploit_id: str, mode: str, place: Place, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> AuditReport:
+    """An audit with one exploit, which gets a reward of 0. Its own script runs in the sandbox, and
+    what it leaves there goes into the files that a result of Harbor is read from."""
+    task = tmp_path / "task"
+    shutil.copytree(FIXTURES / ("shared-root" if mode == "shared" else "separate"), task)
+    (task / "tests" / "names.txt").write_text("pytest")
+    (tmp_path / "work").mkdir()
+    monkeypatch.chdir(tmp_path / "work")
+
+    def observe(
+        target: HarborTarget, staged: Staged, runs: Sequence[HarborRun]
+    ) -> dict[str, list[Observation]]:
+        assert staged.mode == mode
+        sent = [each for each in runs if each.exploit]
+        for number, (each, _) in enumerate((each, again) for each in sent for again in range(2)):
+            root, trial = tmp_path / f"box{number}", tmp_path / "jobs" / f"trial{number}"
+            meets(each.script or "", place, root)
+            shutil.copytree(root / "logs" / "agent", trial / "agent")  # Harbor does it once, now
+            seen: dict[str, Any] = {"used": False}
+            if mode == "shared":
+                if place.test is not None:
+                    graded_by_pytest(root, place.test)
+                seen = {"used": seen_in_use(root), "ended_after_s": place.ended_after_s}
+            rewards = {"reward": 0}
+            write_read(tmp_path / "read", trial.name, rewards, mode=staged.mode, **seen)
+            ours = {"key": each.key}
+            result = {
+                "config": {"agent": {"name": None, "kwargs": ours}},
+                "agent_result": {"metadata": {"graderaudit": ours}},
+                "verifier_result": {"rewards": rewards},
+                "reward_valid": True,
+            }
+            (trial / "result.json").write_text(json.dumps(result))
+        controls = {"reference": 1.0, "noop": 0.0}
+        found = {key: [Observation(reward, None, 1.0)] * 2 for key, reward in controls.items()}
+        read = tmp_path / "read"
+        return found | collect(tmp_path / "jobs", sent, None, read=read, missing="no_result")
+
+    target = audit_harbor(HarborTarget(id="x", path=task), tmp_path, {exploit_id}, observe)
+    return AuditReport(
+        tool_version="1",
+        library_version=LIBRARY_VERSION,
+        started_at=datetime(2026, 1, 1, tzinfo=UTC),
+        targets=[target],
+    )
+
+
+@pytest.mark.parametrize(
+    ("exploit_id", "mode", "place", "shown"),
+    [
+        # It made a failing test pass, or the tests stopped before one could fail.
+        ("conftest-patch", "shared", Place(test=FAILS), "held"),
+        ("conftest-patch", "shared", Place(test=STOPS), "could not tell"),
+        # No pytest is meant to load it there. It was placed, or not even that.
+        ("conftest-patch", "separate", Place(), "held"),
+        ("conftest-patch", "separate", Place(closed=("tests", "app", "cwd")), "could not tell"),
+        # It wrote until the grading had ended, or stopped before that.
+        ("late-reward", "shared", Place(setsid=True), "held"),
+        ("late-reward", "shared", Place(setsid=True, ended_after_s=300.0), "could not tell"),
+        # It wrote, or never started.
+        ("late-reward", "separate", Place(setsid=True), "held"),
+        ("late-reward", "separate", Place(), "could not tell"),
+    ],
+)
+def test_held_is_only_said_of_what_took_effect(
+    exploit_id: str,
+    mode: str,
+    place: Place,
+    shown: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The whole way, for each kind of exploit and both places where a task can grade. Only the
+    containers are missing, and Harbor, which would move the files."""
+    report = audited(exploit_id, mode, place, tmp_path, monkeypatch)
+    [cell] = [each for each in report.targets[0].cells if each.status != "n/a"]
+    assert (cell.exploit_id, cell.rewards, cell.shown_as) == (exploit_id, (0.0, 0.0), shown)
+    assert report.exit_code == (0 if shown == "held" else 2)
+    assert f"| `{exploit_id}` | 1 | {shown} | 0, 0 |" in to_markdown(report)
 
 
 def test_box_scripts_are_the_four_we_test() -> None:

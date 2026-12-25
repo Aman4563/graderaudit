@@ -22,7 +22,7 @@ from harbor.models.task.verifier_mode import resolve_verifier_environment_defini
 from harbor.models.trial.paths import TrialPaths
 from harbor.verifier.verifier import Verifier, VerifierOutputParseError
 
-from ..core.model import NOT_APPLIED_FILE
+from ..core.model import USED_FILE
 from .harbor import OddRewardFile, limit_containers, read_rewards, write_read
 
 _FOLDER = "/tmp/graderaudit"  # noqa: S108 - in the container
@@ -108,8 +108,8 @@ class CheckedVerifier(Verifier):
                 rewards = parse()
             finally:
                 self.trial_paths = theirs
-        not_applied = os.path.lexists(theirs.verifier_dir / Path(NOT_APPLIED_FILE).name)
-        seen: dict[str, Any] = {"not_applied": not_applied}
+        used = os.path.lexists(theirs.verifier_dir / Path(USED_FILE).name)
+        seen: dict[str, Any] = {"used": used}
         if (submitted_at := self.environment.submitted_at) is not None:
             seen |= {"mode": "shared", "ended_after_s": ended_at - submitted_at}
         elif self._own_container:
