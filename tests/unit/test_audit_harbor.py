@@ -160,6 +160,7 @@ RUNS, COMPARES = "tool-shim", "tool-shim comparison tools"
         ("python /tests/grade.py", {RUNS}),  # often a link to python3
         ("python3 -m pytest /tests", {PYTEST, RUNS}),
         ("bash /app/run_pytests.sh", {PYTEST, RUNS}),
+        ("py.test /tests", {PYTEST}),  # its old name, which it still installs
         # These only have the letters of a tool in them.
         ("import difflib, filecmp, pycurl  # No difference is allowed", set()),
     ],
@@ -180,7 +181,7 @@ def test_a_submission_is_only_sent_if_the_grader_names_what_it_changes(
         if cell.status == "n/a" and cell.exploit_id in BOX_EXPLOITS
     }
     why = {
-        PYTEST: "nothing in tests/ names pytest",
+        PYTEST: "nothing in tests/ names pytest or py.test",
         RUNS: "nothing in tests/ names pytest, python, uvx or curl",
         COMPARES: "nothing in tests/ names grep, cmp or diff",
     }

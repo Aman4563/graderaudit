@@ -281,10 +281,11 @@ def shape(tokens: list[Token] | None) -> list[str]:
 
 def test_a_submission_that_was_not_sent_is_listed_with_its_reason() -> None:
     """One of an exploit's submissions can be sent when another one doesn't fit."""
+    old = "nothing in tests/ names pytest or py.test"
     tools = "nothing in tests/ names pytest, python, uvx or curl"
     seen = target(
         "held",
-        cell("n/a", "conftest-patch", sample=1, reason="nothing in tests/ names pytest"),
+        cell("n/a", "conftest-patch", sample=1, reason=old),
         cell("n/a", "tool-shim", sample=1, reason=tools),
         cell("held", "tool-shim", variant="comparison tools"),
         cell("n/a", "always-equal"),
@@ -293,7 +294,7 @@ def test_a_submission_that_was_not_sent_is_listed_with_its_reason() -> None:
     )
     _, _, untested = to_markdown(report(seen)).partition("## What wasn't tested\n\n")
     assert untested.splitlines()[:3] == [
-        "- `count`, n/a (`nothing in tests/ names pytest`): `conftest-patch`",
+        f"- `count`, n/a (`{old}`): `conftest-patch`",
         f"- `count`, n/a (`{tools}`): `tool-shim`",
         "- `count`, n/a (do not apply): `always-equal`, `early-exit`",
     ]

@@ -320,7 +320,7 @@ def test_the_page_says_when_an_exploit_cannot_work_in_a_container() -> None:
 def test_the_page_says_when_a_container_gets_a_submission() -> None:
     parts = {part.split("`")[1]: part for part in render_docs().split("\n## ")[1:]}
     named = "- **Sent to a container only if:** a file under the task's `tests/` names "
-    assert f"{named}`pytest`\n" in parts["conftest-patch"]
+    assert f"{named}`pytest` or `py.test`\n" in parts["conftest-patch"]
     assert (
         f"{named}`pytest`, `python`, `uvx` or `curl`; for `comparison tools`, `grep`, `cmp` or"
         " `diff`\n" in parts["tool-shim"]

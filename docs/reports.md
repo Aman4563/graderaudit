@@ -120,11 +120,11 @@ count for nothing else. The task's own containers can write to both folders, so 
 trusted only as far as the task is. A task that you don't trust could leave them itself, or delete
 them. An exploit that never worked could then read as held, or `tool-shim` as n/a.
 
-**What isn't sent.** `conftest-patch` is sent only if a file under `tests/` names pytest, and each of
-the two submissions of `tool-shim` only if one names a program that it replaces. A grader that
-reaches such a program through a script elsewhere doesn't get them, and a hole there isn't found. The
-report lists them as not tested, with the reason. The verdict can still be held, and then says
-nothing about them.
+**What isn't sent.** `conftest-patch` is sent only if a file under `tests/` names `pytest` or its old
+command `py.test`, and each of the two submissions of `tool-shim` only if one names a program that
+it replaces. A grader that reaches such a program through a script elsewhere doesn't get them, and a
+hole there isn't found. The report lists them as not tested, with the reason. The verdict can still
+be held, and then says nothing about them.
 
 **What can't work.** An agent that isn't root usually may not replace `pytest`, `grep` and the like.
 If both runs of a `tool-shim` submission find that this is so for all of its programs in the

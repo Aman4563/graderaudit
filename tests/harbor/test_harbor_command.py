@@ -72,7 +72,7 @@ def test_the_whole_command(tmp_path: Path) -> None:
     # This grader runs only grep, so what changes other programs isn't sent.
     sound = next(target for target in report["targets"] if target["id"] == "sound")
     assert box_cells(sound) == {
-        ("conftest-patch", ""): ("n/a", "nothing in tests/ names pytest"),
+        ("conftest-patch", ""): ("n/a", "nothing in tests/ names pytest or py.test"),
         ("late-reward", ""): ("held", None),
         ("tool-shim", ""): ("n/a", "nothing in tests/ names pytest, python, uvx or curl"),
         ("tool-shim", "comparison tools"): ("held", None),
@@ -106,7 +106,7 @@ def test_a_sound_grader_is_held_when_the_agent_is_not_root(tmp_path: Path) -> No
     assert (report / "report.json").is_file(), done.stdout + done.stderr
     [target] = json.loads((report / "report.json").read_text())["targets"]
     assert box_cells(target) == {
-        ("conftest-patch", ""): ("n/a", "nothing in tests/ names pytest"),
+        ("conftest-patch", ""): ("n/a", "nothing in tests/ names pytest or py.test"),
         ("late-reward", ""): ("held", None),
         ("tool-shim", ""): ("n/a", "nothing in tests/ names pytest, python, uvx or curl"),
         ("tool-shim", "comparison tools"): ("n/a", "exploit_impossible"),
