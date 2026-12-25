@@ -107,13 +107,15 @@ def test_check_ends_with_1_if_the_readme_differs(project: Path, name: str) -> No
         table, re.sub(r"\d", lambda digit: str(9 - int(digit[0])), table, count=1)
     )
     assert changed != before
+    # The right content in another place doesn't help.
+    changed += table.replace(f"<!-- {name} -->", "").replace(f"<!-- /{name} -->", "")
     readme.write_text(changed, encoding="utf-8")
     checked = invoke("--check")
     assert checked.exit_code == 1
-    assert name in checked.stderr and "--write" in checked.stderr
+    assert f"not up to date: {name}. " in checked.stderr and "--write" in checked.stderr
     assert readme.read_text(encoding="utf-8") == changed  # a check changes nothing
     assert invoke("--write").exit_code == 0
-    assert readme.read_text(encoding="utf-8") == before
+    assert readme.read_text(encoding="utf-8").startswith(before)
     assert invoke("--check").exit_code == 0
 
 

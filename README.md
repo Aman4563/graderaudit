@@ -72,7 +72,7 @@ was sent has a clear result, and none passed. **Could not tell** means that a re
 | **Correct answers are sent too** | Otherwise a grader that never gives marks would look perfect | You write a correct answer for each sample, and other ways to say it |
 | **Everything is sent twice** | One lucky pass must not decide. If the runs differ, that is never called held | Twice the time, and a weakness that rarely shows can still be missed |
 | **In a Harbor task, a low reward alone never counts as held** | An exploit that crashed gets a low reward too. So it has to leave a mark once it took effect | More graders end as "could not tell", some sound ones among them |
-| **The container is treated as hostile** | The exploit runs in it. So it has no network, and only the reward and the existence of our own marks count | A grader that downloads something can't be audited. Code in the grader's own process can still [forge a reward](docs/reward-runner.md#can-a-submission-forge-the-result), and a hostile task the marks |
+| **The container is treated as hostile** | The exploit runs in it. So it has no network, and only the reward and the existence of our own marks count | A grader that has to download something fails there. Code in the grader's own process can still [forge a reward](docs/reward-runner.md#can-a-submission-forge-the-result), and a hostile task the marks |
 
 ## Use it on your own graders
 
@@ -135,9 +135,8 @@ Report: graderaudit-report
 In a [Harbor](https://github.com/harbor-framework/harbor) task, an agent works in a container, and a
 script grades what it leaves there. The audit runs the exploits in the agent's place, on a copy of the
 task. It needs Docker Compose 2.39.3 or newer. Building a task runs its Dockerfile with a network, so
-audit only tasks that you would build anyway.
-
-The clone from above has an example whose grader runs in the agent's own container:
+audit only tasks that you would build anyway. The clone from above has an example whose grader runs in
+the agent's own container:
 
 <!-- run in graderaudit, exit status 1 -->
 ```sh
@@ -224,8 +223,8 @@ npm run vendor && npm run build && npm run preview
   weaknesses may exist, above all ones that only your task has.
 - **A trick that passes may never be learned.** The audit shows that a grader can be fooled, not that
   a model finds out how during training.
-- **No network.** If the grader, or the solution of a Harbor task, has to download something, the
-  verdict is void.
+- **No network.** There is none while an answer is made or graded. A Harbor task whose solution or
+  grader has to download something is void.
 - **The grader's memory.** The container for reward functions protects it from other processes more
   than some training setups do. So held says nothing about tricks that read it there.
 - **The playground** was tested in Chromium, Firefox and WebKit on a computer, not on a phone or in
@@ -237,18 +236,15 @@ As their own pages described them on 25 December 2026. They weren't tested for t
 
 - [BenchJack](https://github.com/benchjack/benchjack) scans a whole benchmark with static analysis and
   an AI coding agent. graderaudit uses no model: it runs the same list every time.
-- [envaudit](https://github.com/aryanpatel-ctrl/envaudit) audits and certifies Harbor tasks, with
-  static rules, replayed exploits and optional attacks by a model. graderaudit takes plain Python
-  reward functions as well as Harbor tasks.
+- [envaudit](https://github.com/aryanpatel-ctrl/envaudit) audits Harbor tasks with static rules,
+  replayed exploits and optional attacks by a model. graderaudit also takes Python reward functions.
 - [ratctl](https://huggingface.co/spaces/adityss/ratctl-verifier-auditor) scans an environment's code
   for known weak patterns. graderaudit runs the grader, so a finding is a reward that it really gave.
 - [`vf-validate`](https://github.com/PrimeIntellect-ai/verifiers/blob/main/docs/debugging.md) checks
-  that a task's own solution passes and that doing nothing doesn't. graderaudit runs these two as
-  controls, beside the exploits.
+  that a task's own solution passes and that doing nothing doesn't. Here, these are the controls.
 
 ## Contributing and policies
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has the setup, the tests, and what a new exploit needs. The
 [disclosure policy](docs/DISCLOSURE.md) also says how to report a problem in graderaudit itself. Tasks
 of other projects are referenced by commit, never copied: see the [data terms](docs/DATA_TERMS.md).
-Licensed under [Apache-2.0](LICENSE).

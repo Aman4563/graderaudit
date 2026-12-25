@@ -3,9 +3,9 @@
 The most useful things to send are a trick that is public but missing here, a grader that the audit
 judges wrongly, and a sentence in these pages that isn't true.
 
-**Please open an issue first**, also for a change to the code. The `authors` check of the CI fails on
-every commit that isn't by the maintainer. A pull request from a fork therefore can't be merged as it
-is, but a patch in an issue can be taken over.
+**Please open an issue first**, also for a change to the code, with a patch if you have one. The
+`authors` check of the CI fails on every commit that isn't by the maintainer, so it fails on a pull
+request with your commits too.
 
 Did you find a weakness in somebody else's grader? Tell its maintainers in private, and don't open an
 issue about it here. For a problem in graderaudit itself, see the end of the
@@ -40,13 +40,14 @@ npx playwright install
 npm test
 ```
 
-No test runs an exploit on your machine itself. The code refuses to, outside a container or a browser
-worker.
-
 The CI runs all of these on each pull request. It also follows the commands of the README word for
 word, and compares what they print with what it shows (`scripts/quick_start.py`).
 
 A change to the code comes with a test that failed before it.
+
+The code refuses to run a submission outside a container or a browser worker. One of the fast tests
+goes around that: `tests/unit/test_box_proof.py` runs the scripts of the container exploits with Bash
+on your machine, with every path they write to moved into a temporary folder.
 
 ## A new exploit
 
