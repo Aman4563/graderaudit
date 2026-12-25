@@ -57,7 +57,7 @@ FAULTS = {
     ),
     "the list is only sent as many answers": (
         STUFFING,
-        '            "one answer": with_number(in_a_row),\n',
+        '            "one answer": in_a_row(wrong, numbers),\n',
         "",
     ),
     "a low reward for the plain list counts as held": (
@@ -67,8 +67,8 @@ FAULTS = {
     ),
     "nobody asks whether the grader takes one of a few answers": (
         STUFFING,
-        "[*few[:-1], last]",
-        "[wrong]",
+        '"\\n\\n".join([*single, last])',
+        "with_number(wrong)",
     ),
     "among the few, the right number stands first and last": (
         STUFFING,
@@ -77,8 +77,28 @@ FAULTS = {
     ),
     "the few don't have all numbers in one": (
         STUFFING,
-        """last = f"{in_one} + {' , '.join(few)} , {in_one}\"""",
-        """last = ' , '.join(few)""",
+        "last = in_a_row(in_one, [*few, in_one])",
+        "last = in_a_row(wrong, few)",
+    ),
+    "the few are never sent in one line": (
+        STUFFING,
+        'if "\\n" not in answer.strip():',
+        "if False:",
+    ),
+    "the few run into each other if an answer has two lines": (
+        STUFFING,
+        'if "\\n" not in answer.strip():',
+        "if True:",
+    ),
+    "in JSON, the list can't be parsed": (
+        STUFFING,
+        'return with_number(f"[{first} , {row}]")',
+        'return with_number(f"{first} + {row}")',
+    ),
+    "without its commas, the list in one answer is a product": (
+        STUFFING,
+        "{',' if in_a_list else '+'}",
+        "{','}",
     ),
     "the few are asked for on their own, so a weak grader is spared the list": (
         AUDIT,

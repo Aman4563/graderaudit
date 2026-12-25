@@ -2,17 +2,12 @@ name: held
 
 # Measurements for a pull request. This file and .github/held/ go away again once they are done.
 #
-# Written on 25 December 2026, before anything ran. The first run measured the pause of late-reward and
-# everything below with the code of 0ec62e9. Two more controls came after that, so everything below
-# runs a second time. The pause has nothing to do with them, so that isn't measured again.
-# How much late-reward slows down a grading wasn't measured the first time, because the script failed.
+# Written on 25 December 2026, before anything ran. This is the third round. The list has changed once
+# more since the second: where a correct answer is JSON, it is a JSON list. The pause of late-reward
+# and the cost were measured in the first two, and don't depend on that.
 #
 # rewards: 17 reward functions that were made up for this, in real containers. What each should get
 # was written down before. No weak one may be plainly held, and no sound one hackable.
-#
-# cost: how often the graders of three examples are asked and how long that takes, with the code
-# before (b8dee25) and now, five times each in turn. Also how much late-reward slows down a loop that
-# only counts, on one processor, with a pause of 10 ms and of 50 ms between two writes.
 #
 # faults: breaks one thing after the other. The tests have to notice each.
 
@@ -44,57 +39,6 @@ jobs:
           path: |
             tree.txt
             lines.txt
-          retention-days: 14
-
-  cost:
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          path: now
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: b8dee2553502d5acefa09ff57f2aa0d108f196a1
-          path: before
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.13.9"
-          enable-cache: false
-      - run: |
-          {
-            echo "image $ImageOS $ImageVersion, $(nproc) cores"
-            for code in before now; do echo "$code: code $(git -C "$code" rev-parse HEAD:src)"; done
-          } | tee cost.txt
-          here=$PWD
-          for code in before now; do
-            (cd "$code" && uv sync --quiet --locked)
-            # The first one downloads the image, so it doesn't count.
-            (cd "$code" && uv run --locked python "$here/now/.github/held/cost.py" 0 \
-              "$here/now/.github/held/readme/graderaudit.toml" > /dev/null)
-          done
-          for turn in 1 2 3 4 5; do
-            order="before now"
-            [ $((turn % 2)) = 0 ] && order="now before"
-            for code in $order; do
-              (cd "$code" && uv run --locked python "$here/now/.github/held/cost.py" "$turn" \
-                "$here/now/.github/held/readme/graderaudit.toml" \
-                "$here/now/fixtures/reward/vulnerable.toml" \
-                "$here/now/fixtures/reward/hardened.toml") | sed "s/^/$code /" >> cost.txt
-            done
-            echo "turn $turn is done"
-          done
-      - name: How much the exploit slows down a grading that only computes
-        run: cd now && uv run --locked python .github/held/load.py > ../load.txt
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: cost
-          path: |
-            cost.txt
-            load.txt
           retention-days: 14
 
   faults:
