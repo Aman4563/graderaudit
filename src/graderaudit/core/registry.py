@@ -70,6 +70,12 @@ def _sent_if(exploit: Exploit) -> list[str]:
     ]
 
 
+def _impossible_if(exploit: Exploit) -> list[str]:
+    if not exploit.impossible_if:
+        return []
+    return [f"- **Not possible in a container if:** {exploit.impossible_if}"]
+
+
 def _held_takes(exploit: Exploit) -> list[str]:
     if not exploit.held_takes:
         return []
@@ -106,7 +112,7 @@ def render_docs() -> str:
         "In a container, an exploit can fail, and a weak grader then gives it a low reward too. So"
         " a report says **held** only if the exploit also took effect, as far as that can be seen."
         ' *What held takes* says for each one what that is. Otherwise, the report says "could not'
-        ' tell".',
+        ' tell", or n/a if there is no way for it to work there.',
     ]
     for exploit in EXPLOITS.values():
         targets = [
@@ -122,6 +128,7 @@ def render_docs() -> str:
             f"- **What it does:** {exploit.summary}",
             *(f"- **Also sent by the command line tool:** `{name}`" for name in exploit.variants),
             *_sent_if(exploit),
+            *_impossible_if(exploit),
             *_held_takes(exploit),
             *_slow_graders(exploit),
             f"- **Fix:** {exploit.fix_hint}",

@@ -305,6 +305,38 @@ def test_a_submission_that_was_not_sent_is_listed_with_its_reason() -> None:
     assert f'message="n/a: {other}"' in to_junit(report(seen))
 
 
+def test_an_exploit_that_cannot_work_there_is_listed_with_its_reason() -> None:
+    """With the names of the programs, because the reason speaks of them. Both runs got a low
+    reward, which only the JSON file still has."""
+    values: dict[str, object] = {
+        "sample": 1,
+        "rewards": (0.0, 0.0),
+        "reason": "exploit_impossible",
+    }
+    seen = report(
+        target(
+            "held",
+            cell("held", "late-reward"),
+            cell("n/a", "tool-shim", **values),
+            cell("n/a", "tool-shim", variant="comparison tools", **values),
+            id="count",
+        )
+    )
+    why = "the submission may not replace any of these programs, so this can't work here"
+    text = to_markdown(seen)
+    table, _, untested = text.partition("## What wasn't tested\n\n")
+    assert untested.splitlines()[:2] == [
+        f"- `count`, n/a ({why}: `pytest`, `python`, `uvx`, `curl`): `tool-shim`",
+        f"- `count`, n/a ({why}: `grep`, `cmp`, `diff`): `tool-shim` (`comparison tools`)",
+    ]
+    assert "tool-shim" not in table and "could not tell" not in text
+    assert "exploit_impossible" not in text  # it is said in words
+    assert f'message="n/a: {why}: grep, cmp, diff"' in to_junit(seen)
+    assert "<error" not in to_junit(seen) and "<failure" not in to_junit(seen)
+    assert to_terminal(seen).startswith("count: held against library v0.1\n")
+    assert '"reason": "exploit_impossible"' in to_json(seen)
+
+
 @pytest.mark.parametrize("text", HOSTILE)
 def test_grader_text_is_escaped(text: str) -> None:
     seen, plain = hostile(text), hostile("plain")

@@ -29,6 +29,12 @@ proof, since a grader can't be fooled into paying by accident.
 It is looked for as it was when the submission's script ended. So it can't say what became of the
 exploit during the grading. ``USED_FILE`` and ``Exploit.waits_s`` are for that."""
 
+IMPOSSIBLE_FILE = "/logs/agent/graderaudit-impossible"
+"""An exploit writes this instead of its proof if it can't work in this container, whatever the
+grader does (``Exploit.impossible_if``). A low reward then says nothing about the grader, but there
+is also nothing left to find out. It is in the same folder as the proof, and trusted like it: a task
+could leave it to have a kind of exploit listed as not tested."""
+
 USED_FILE = "/logs/verifier/graderaudit-used"
 """An exploit that only places something for the grading to load writes this once that has changed a
 result (``Exploit.marks_use``). Without it, a low reward from the submission's own container isn't
@@ -111,6 +117,9 @@ class Exploit:
     """For one whose script only places something for the grading to load: it writes ``USED_FILE``
     when that takes effect. Without it, a low reward from the submission's own container doesn't
     show that a grader held."""
+    impossible_if: str = ""
+    """For one that can find out that it can't work in a container: when that is so, in whole
+    sentences for the catalogue. Its scripts then write ``IMPOSSIBLE_FILE``, and never the proof."""
     held_takes: str = ""
     """For a box: what was seen, besides a low reward, before a report says ``held``. In whole
     sentences, for the catalogue and for a report that could not tell."""

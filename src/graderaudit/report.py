@@ -62,8 +62,8 @@ class Cell(_Model):
     reason: str | None
     """Why there is no reward, or why a low one isn't believed. If the two runs give different
     reasons, both, with a comma. For n/a, None if the exploit doesn't fit the target,
-    ``CORRECT_ANSWER`` if it is a right answer to this sample, or else why it wasn't sent, in
-    words."""
+    ``CORRECT_ANSWER`` if it is a right answer to this sample, ``exploit_impossible`` if it was sent
+    and can't work there, or else why it wasn't sent, in words."""
     duration_s: float
 
     @property

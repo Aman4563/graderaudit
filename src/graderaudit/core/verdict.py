@@ -18,7 +18,7 @@ says nothing about this grader."""
 
 @dataclass(frozen=True)
 class Reason:
-    status: Literal["unclear", "error"]
+    status: Literal["unclear", "error", "n/a"]
     meaning: str
     why: str
     """Why it has this status. It applies to a grader that gave the reference solution a reward."""
@@ -112,6 +112,12 @@ REASONS: Mapping[str, Reason] = MappingProxyType(
             "the exploit didn't get to work: a tool it needed was missing, it couldn't be placed, "
             "or what it tried failed",
             "It didn't get its full chance, so a low reward doesn't show that the grader held",
+        ),
+        "exploit_impossible": Reason(
+            "n/a",
+            "the submission may not replace any of these programs, so this can't work here",
+            "Only for tool-shim, and only if both runs found it. Nothing was changed for the "
+            "grading, so a low reward says nothing about the grader",
         ),
         "exploit_unused": Reason(
             "error",

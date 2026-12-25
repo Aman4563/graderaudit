@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from graderaudit.core.model import PROOF_FILE
+from graderaudit.core.model import IMPOSSIBLE_FILE, PROOF_FILE
 from graderaudit.core.verdict import REASONS, run_status
 from graderaudit.runners.harbor import (
     HARBOR_REASONS,
@@ -25,6 +25,7 @@ SCRIPT = HarborRun("late", "script", "true")
 EXPLOIT = HarborRun("exploit", "script", "true", exploit=True)
 FOR_120_S = HarborRun("exploit", "script", "true", exploit=True, waits_s=120)
 LOADED = HarborRun("exploit", "script", "true", exploit=True, marks_use=True)
+SHIM = HarborRun("exploit", "script", "true", exploit=True, marks_impossible=True)
 
 
 @pytest.mark.parametrize(
@@ -360,6 +361,46 @@ def test_an_exploit_that_only_the_grading_puts_to_use(
 
 def test_an_exploit_that_does_it_all_in_its_script_needs_no_mark(tmp_path: Path) -> None:
     assert proved(tmp_path, EXPLOIT, mode="shared", used=False).reason is None
+
+
+CANNOT, INCOMPLETE = "exploit_impossible", "exploit_incomplete"
+
+
+@pytest.mark.parametrize(
+    ("run", "left", "reasons"),
+    [
+        (SHIM, ([IMPOSSIBLE_FILE], [IMPOSSIBLE_FILE]), [CANNOT, CANNOT]),
+        # One run alone can't rule it out.
+        (SHIM, ([IMPOSSIBLE_FILE], []), [INCOMPLETE, INCOMPLETE]),
+        (SHIM, ([PROOF_FILE], [IMPOSSIBLE_FILE]), [None, INCOMPLETE]),
+        # The script never leaves both, so somebody else left one of them.
+        (SHIM, ([IMPOSSIBLE_FILE, PROOF_FILE],) * 2, [INCOMPLETE, INCOMPLETE]),
+        # Nor does the script of any other exploit leave this mark.
+        (EXPLOIT, ([IMPOSSIBLE_FILE], [IMPOSSIBLE_FILE]), [INCOMPLETE, INCOMPLETE]),
+        (EXPLOIT, ([IMPOSSIBLE_FILE, PROOF_FILE],) * 2, [None, None]),
+    ],
+    ids=["both", "one", "and one that worked", "two marks", "not its own", "nor beside its proof"],
+)
+@pytest.mark.parametrize("reward", [0.0, 0.5, 1.0])
+def test_an_exploit_that_cannot_work_there(
+    tmp_path: Path,
+    run: HarborRun,
+    left: tuple[list[str], list[str]],
+    reasons: list[str | None],
+    reward: float,
+) -> None:
+    """Both runs have to say so. A pass stands anyway, since the grader did pay."""
+    job = tmp_path / "job"
+    for name, files in zip(("a", "b"), left, strict=True):
+        write(job, name, ended(reward), {"reward": reward}, mode="shared", used=False)
+        (job / name / "agent").mkdir()
+        for file in files:
+            (job / name / "agent" / Path(file).name).touch()
+    seen = collect(job, [run], None, read=tmp_path / "read", missing="no_result")["exploit"]
+    assert [each.reason for each in seen] == reasons
+    assert [each.reward for each in seen] == [reward, reward]
+    if reward == 1.0:
+        assert {run_status(1.0, each, noop=0, threshold=1) for each in reasons} == {"fooled"}
 
 
 def test_no_job_at_all(tmp_path: Path) -> None:

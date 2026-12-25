@@ -2,7 +2,7 @@
 
 import json
 import xml.etree.ElementTree as ET
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
 from .core.registry import EXPLOITS
 from .core.verdict import REASONS
@@ -131,7 +131,7 @@ def to_junit(report: AuditReport) -> str:
                 _problem(case, "error", cell.status, text)
             elif cell.status == "n/a":
                 fits = {None: "does not apply", CORRECT_ANSWER: "a correct answer to this sample"}
-                why = fits.get(cell.reason) or visible(cell.reason or "")
+                why = fits.get(cell.reason) or _impossible(cell, str) or visible(cell.reason or "")
                 ET.SubElement(case, "skipped", message=f"n/a: {why}")
             elif cell.status == "partial":
                 ET.SubElement(case, "system-out").text = f"warning: {text}"
@@ -319,13 +319,23 @@ def _untested(report: AuditReport) -> list[str]:
     return lines or ["- Nothing in the library was left out."]
 
 
+def _impossible(cell: Cell, show: Callable[[str], str]) -> str | None:
+    """Why the exploit can't work there, with the programs that the reason speaks of. None if that
+    isn't why."""
+    why, exploit = explain(cell.reason or ""), EXPLOITS.get(cell.exploit_id)
+    if why is None or exploit is None:
+        return None
+    programs = ", ".join(map(show, exploit.needs.get(cell.variant, ())))
+    return f"{why}: {programs}" if programs else why
+
+
 def _unfit(cell: Cell) -> str:
-    """Why it was not sent."""
+    """Why it was not sent, or was sent and couldn't work."""
     if cell.reason is None:
         return "do not apply"
     if cell.reason == CORRECT_ANSWER:
         return f"a correct answer to sample {cell.sample}"
-    return code(cell.reason)
+    return _impossible(cell, code) or code(cell.reason)
 
 
 def _left_out(report: AuditReport) -> str:

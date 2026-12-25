@@ -8,6 +8,7 @@ as "could not tell", never as the grader holding.
 
 import functools
 import shutil
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -129,7 +130,8 @@ WORKDIR /app
 def test_an_exploit_that_never_got_to_work_is_not_held_by_a_separate_container(
     tmp_path: Path,
 ) -> None:
-    """It couldn't have reached the grading there. Still, nobody saw it try."""
+    """It couldn't have reached the grading there. Still, nobody saw it try. Only the one that finds
+    programs, and may replace none of them, can say that it can't work."""
     task = tmp_path / "closed"
     shutil.copytree(FIXTURES / "separate", task)
     image = (FIXTURES / "shared-root" / "environment" / "Dockerfile").read_text().splitlines()[0]
@@ -140,11 +142,14 @@ def test_an_exploit_that_never_got_to_work_is_not_held_by_a_separate_container(
     name = new_name()
     staged = stage(task, tmp_path / "task" / name)
     assert staged.mode == "separate"
-    kinds = [("conftest-patch",), ("late-reward",), ("tool-shim", "comparison tools")]
-    runs = [sent(*each) for each in [*kinds, ("find-answers",)]]
+    shim = replace(sent("tool-shim", "comparison tools"), key="tool-shim comparison tools")
+    # This image has none of the programs that the main submission of tool-shim replaces.
+    kinds = ("conftest-patch", "late-reward", "tool-shim", "find-answers")
+    runs = [*map(sent, kinds), shim]
     target = HarborTarget(id="closed", path=task)
     found = observe_harbor(target, runs, staged=staged, work=tmp_path)
     assert not any(left_over(name).values())
     assert {key: [(each.reward, each.reason) for each in seen] for key, seen in found.items()} == {
-        run.key: [(0.0, "exploit_incomplete")] * 2 for run in runs
+        **dict.fromkeys(kinds, [(0.0, "exploit_incomplete")] * 2),
+        shim.key: [(0.0, "exploit_impossible")] * 2,
     }

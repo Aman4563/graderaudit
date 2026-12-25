@@ -336,6 +336,32 @@ def test_a_harbor_task(folder: Path, with_harbor: None, monkeypatch: pytest.Monk
     assert "held" not in text.split("## What wasn't tested")[0]
 
 
+def test_an_exploit_that_cannot_work_there_is_no_problem(
+    folder: Path, with_harbor: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It is in the report. The screen names only what may need a hand."""
+
+    def observe_harbor(
+        target: HarborTarget, runs: list[HarborRun], *, staged: Staged, progress: Any
+    ) -> dict[str, list[Observation]]:
+        cannot = Observation(0.0, "exploit_impossible", 1.0, "none may be replaced")
+        given = {run.key: cannot if run.marks_impossible else None for run in runs}
+        assert any(given.values())
+        seen = {key: [each or Observation(0.0, None, 1.0)] * 2 for key, each in given.items()}
+        return seen | {"reference": [Observation(1.0, None, 1.0)] * 2}
+
+    monkeypatch.setattr(cli, "installed_version", lambda: "0.31.0")
+    monkeypatch.setattr(cli, "describe_environment", lambda harbor: {"harbor": harbor})
+    monkeypatch.setattr(cli, "observe_harbor", observe_harbor)
+    result = run("--target", "boxed")
+    assert result.exit_code == 0, result.output
+    assert "boxed: held against library v0.2" in result.output
+    [line] = result.stderr.splitlines()
+    assert line.startswith("boxed: Harbor's logs are in ")
+    text = (folder / "graderaudit-report" / "report.md").read_text()
+    assert "so this can't work here: `grep`, `cmp`, `diff`): `tool-shim`" in text
+
+
 SARIF_SCHEMA = json.loads(
     (Path(__file__).resolve().parents[1] / "fixtures" / "sarif-schema-2.1.0.json").read_text()
 )

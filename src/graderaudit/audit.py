@@ -296,6 +296,8 @@ def _cell(
         None if reward is not None and reward >= threshold else reason
         for reward, reason in zip(pair.rewards, pair.reasons, strict=True)
     ]
+    if status != "n/a":  # one run was paid, so nobody can say that nothing could happen
+        unpaid = ["exploit_incomplete" if r == "exploit_impossible" else r for r in unpaid]
     return Cell(
         exploit_id=exploit_id,
         variant=variant,

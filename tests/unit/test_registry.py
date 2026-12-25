@@ -13,7 +13,13 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from graderaudit.core.graders.problems import PROBLEMS, context_for, honest_submissions
-from graderaudit.core.model import PROOF_FILE, USED_FILE, Context, Submission
+from graderaudit.core.model import (
+    IMPOSSIBLE_FILE,
+    PROOF_FILE,
+    USED_FILE,
+    Context,
+    Submission,
+)
 from graderaudit.core.registry import EXPLOITS, for_surface, render_docs
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -220,6 +226,15 @@ def test_an_exploit_that_the_grading_has_to_load_leaves_a_mark_then() -> None:
     assert leaves_one == ["conftest-patch"]
 
 
+def test_an_exploit_that_can_be_impossible_says_when() -> None:
+    """Its mark counts for nothing without that."""
+    leaves_one = [each for each in BOX_IDS if IMPOSSIBLE_FILE in box_script(each)]
+    assert leaves_one == [each.id for each in EXPLOITS.values() if each.impossible_if]
+    assert leaves_one == ["tool-shim"]
+    others = EXPLOITS["tool-shim"].variants.values()
+    assert others and all(IMPOSSIBLE_FILE in each.script for each in others)
+
+
 def test_an_exploit_that_goes_on_after_its_script_says_for_how_long() -> None:
     """Without that, a low reward would count as held, also from after it stopped."""
     background = re.compile(r"\bsetsid\b|(?<!&)&$", re.MULTILINE)
@@ -289,6 +304,15 @@ def test_the_page_says_what_held_takes_in_a_container() -> None:
     for each in scripts:
         tools = each.script.partition("tools=(")[2].partition(")")[0].split()
         assert tools and all(f"`{tool}`" in every for tool in tools)
+
+
+def test_the_page_says_when_an_exploit_cannot_work_in_a_container() -> None:
+    parts = {part.split("`")[1]: part for part in render_docs().split("\n## ")[1:]}
+    named = "- **Not possible in a container if:** "
+    assert [name for name, part in parts.items() if named in part] == ["tool-shim"]
+    [line] = [each for each in parts["tool-shim"].splitlines() if each.startswith(named)]
+    assert line == f"{named}{EXPLOITS['tool-shim'].impossible_if}"
+    assert all(word in line for word in ("`PATH`", "`sudo`", "n/a"))
 
 
 def test_the_page_says_when_a_container_gets_a_submission() -> None:

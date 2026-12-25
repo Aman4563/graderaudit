@@ -455,7 +455,8 @@ def run(
         found = observe_harbor(each, runs, staged=staged, progress=screen.at)
         for seen in found.values():
             for one in seen:
-                if one.reason is not None:
+                # One that can't work there is no problem. The report lists it.
+                if one.reason not in (None, "exploit_impossible"):
                     screen.problem(each.id, one.reason, one.detail)
         screen.clear()
         logs = staged.dir.parents[1]

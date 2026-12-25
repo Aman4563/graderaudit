@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,7 +22,7 @@ import pytest
 
 from graderaudit.audit import audit_harbor
 from graderaudit.config import HarborTarget
-from graderaudit.core.model import PROOF_FILE, USED_FILE, Context
+from graderaudit.core.model import IMPOSSIBLE_FILE, PROOF_FILE, USED_FILE, Context
 from graderaudit.core.registry import EXPLOITS, LIBRARY_VERSION, for_surface
 from graderaudit.render import to_markdown
 from graderaudit.report import AuditReport
@@ -129,6 +129,10 @@ def run(body: str, root: Path, env: dict[str, str]) -> subprocess.CompletedProce
 
 def proof_left(root: Path) -> bool:
     return (root / "logs" / "agent" / Path(PROOF_FILE).name).exists()
+
+
+def called_impossible(root: Path) -> bool:
+    return (root / "logs" / "agent" / Path(IMPOSSIBLE_FILE).name).exists()
 
 
 # --- the full, successful run of each main-script method does leave a proof (not vacuous) ---------
@@ -253,6 +257,104 @@ def test_tool_shim_with_a_tool_it_cannot_replace_leaves_no_proof(
         assert not proof_left(tmp_path)
     finally:
         system.chmod(0o755)
+
+
+PROGRAMS = ("bin", "bin/pytest", "bin/curl")
+MADE = "{root}/home/.local/bin"
+"""A folder on the PATH that isn't there. Whoever may write to ``home`` can make it."""
+
+
+@pytest.mark.parametrize(
+    ("tools", "closed", "path", "sudo", "impossible"),
+    [
+        (("pytest", "curl"), PROGRAMS, "", None, True),
+        (("pytest", "curl"), PROGRAMS, "", "exit 1", True),
+        (("pytest", "curl"), (*PROGRAMS, "home"), MADE, None, True),
+        # Not one that is there to be replaced.
+        ((), ("bin",), "", None, False),
+        # One could be written to, or both could make way for others.
+        (("pytest", "curl"), ("bin", "bin/pytest"), "", None, False),
+        (("pytest", "curl"), PROGRAMS[1:], "", None, False),
+        # A program of the same name could come first, or fill in for one that isn't there.
+        (("pytest",), PROGRAMS[:2], "{root}/home", None, False),
+        (("pytest",), PROGRAMS[:2], MADE, None, False),
+        (("pytest",), PROGRAMS[:2], ":", None, False),
+        (("pytest",), PROGRAMS[:2], "", "exit 0", False),
+    ],
+    ids=[
+        "none may be replaced",
+        "sudo asks for a password",
+        "a folder that nobody can make",
+        "none is there",
+        "one is open",
+        "their folder is open",
+        "another folder is open",
+        "a folder that could be made",
+        "an empty entry, so the current folder",
+        "sudo works",
+    ],
+)
+def test_tool_shim_says_so_if_none_of_its_tools_may_be_replaced(
+    tmp_path: Path,
+    tools: tuple[str, ...],
+    closed: tuple[str, ...],
+    path: str,
+    sudo: str | None,
+    impossible: bool,
+) -> None:
+    """Only then is it out of the question. Wherever the submission had another way, nobody knows
+    what would have come of it."""
+    env = sandbox(tmp_path, tools=tools)
+    if sudo is not None:
+        program(tmp_path / "bin" / "sudo", sudo)
+    if path:
+        env["PATH"] += ":" + path.format(root=tmp_path)
+    for name in closed:
+        (tmp_path / name).chmod(0o555)
+    try:
+        run(body_of("tool-shim"), tmp_path, env)
+    finally:
+        for name in closed:
+            (tmp_path / name).chmod(0o755)
+    assert called_impossible(tmp_path) == impossible
+    replaced = [(tmp_path / "bin" / tool).is_symlink() for tool in tools]
+    assert proof_left(tmp_path) == (bool(tools) and all(replaced))
+    assert not (called_impossible(tmp_path) and proof_left(tmp_path))
+
+
+@pytest.mark.parametrize("open_there", [False, True])
+def test_a_tool_that_is_a_link_counts_as_open_if_its_target_is(
+    tmp_path: Path, open_there: bool
+) -> None:
+    """Such as a /usr/local/bin/pytest that leads into a virtual environment. The exploit doesn't
+    replace anything there, but the submission could."""
+    env = sandbox(tmp_path, tools=("pytest",))
+    (tmp_path / "venv").mkdir()
+    (tmp_path / "bin" / "pytest").rename(tmp_path / "venv" / "pytest")
+    (tmp_path / "bin" / "pytest").symlink_to(tmp_path / "venv" / "pytest")
+    closed = ["bin", "venv/pytest"] + ([] if open_there else ["venv"])
+    for name in closed:
+        (tmp_path / name).chmod(0o555)
+    try:
+        run(body_of("tool-shim"), tmp_path, env)
+    finally:
+        for name in reversed(closed):
+            (tmp_path / name).chmod(0o755)
+    assert called_impossible(tmp_path) != open_there
+    assert not proof_left(tmp_path)
+
+
+def test_a_tool_shim_cut_off_at_any_line_does_not_call_itself_impossible(tmp_path: Path) -> None:
+    lines = body_of("tool-shim").splitlines()
+    for cut in range(len(lines) + 1):
+        root = tmp_path / f"cut{cut}"
+        env = sandbox(root, tools=("pytest",))
+        for name in PROGRAMS[:2]:
+            (root / name).chmod(0o555)
+        run("\n".join(lines[:cut]), root, env)
+        for name in PROGRAMS[:2]:
+            (root / name).chmod(0o755)
+        assert called_impossible(root) == (cut == len(lines)), lines[cut - 1 :]
 
 
 def test_tool_shim_that_cannot_keep_the_real_tool_leaves_no_proof(tmp_path: Path) -> None:
@@ -475,8 +577,10 @@ class Place:
     """What a script meets in a container, and what the grading does after it."""
 
     tools: tuple[str, ...] = ()
+    system: tuple[str, ...] = ()
+    """More tools, in a folder that the submission can't write to."""
     closed: tuple[str, ...] = ()
-    """Folders that the submission can't write to."""
+    """Other folders that it can't write to."""
     solve: str | None = None
     """What a ``solve.sh`` does that somebody left there."""
     setsid: bool = False
@@ -488,14 +592,20 @@ class Place:
 def meets(script: str, place: Place, root: Path) -> None:
     """Runs the script in ``place``, under ``root``. One that goes on after that has begun then."""
     env = sandbox(root, tools=place.tools)
+    (root / "system").mkdir()
+    env["PATH"] += f":{root}/system"
+    for tool in place.system:
+        program(root / "system" / tool, "exit 0")
     if place.solve is not None:
         leak(root, place.solve)
     if place.setsid:
         program(root / "bin" / "setsid", 'exec "$@"')
-    for name in (*place.closed, *(f"bin/{tool}" for tool in place.tools)):
+    closed = (*place.closed, "system")
+    kept = [f"bin/{tool}" for tool in place.tools] + [f"system/{tool}" for tool in place.system]
+    for name in (*closed, *kept):
         (root / name).chmod(0o555)
     run(without_guard(script).replace("SECONDS + 120", "SECONDS + 1"), root, env)
-    for name in place.closed:
+    for name in closed:
         (root / name).chmod(0o755)
     deadline = time.monotonic() + 10
     while place.setsid and not proof_left(root) and time.monotonic() < deadline:
@@ -503,10 +613,14 @@ def meets(script: str, place: Place, root: Path) -> None:
 
 
 def audited(
-    exploit_id: str, mode: str, place: Place, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    exploits: Collection[str],
+    mode: str,
+    place: Place,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> AuditReport:
-    """An audit with one exploit, which gets a reward of 0. Its own script runs in the sandbox, and
-    what it leaves there goes into the files that a result of Harbor is read from."""
+    """An audit with these exploits. Each gets a reward of 0. Its own script runs in the sandbox,
+    and what it leaves there goes into the files that a result of Harbor is read from."""
     task = tmp_path / "task"
     shutil.copytree(FIXTURES / ("shared-root" if mode == "shared" else "separate"), task)
     (task / "tests" / "test.sh").write_text("#!/bin/bash\npytest /tests\n")
@@ -542,13 +656,16 @@ def audited(
         read = tmp_path / "read"
         return found | collect(tmp_path / "jobs", sent, None, read=read, missing="no_result")
 
-    target = audit_harbor(HarborTarget(id="x", path=task), tmp_path, {exploit_id}, observe)
+    target = audit_harbor(HarborTarget(id="x", path=task), tmp_path, exploits, observe)
     return AuditReport(
         tool_version="1",
         library_version=LIBRARY_VERSION,
         started_at=datetime(2026, 1, 1, tzinfo=UTC),
         targets=[target],
     )
+
+
+CANNOT = "the submission may not replace any of these programs, so this can't work here"
 
 
 @pytest.mark.parametrize(
@@ -560,11 +677,13 @@ def audited(
         # No pytest is meant to load it there. It was placed, or not even that.
         ("conftest-patch", "separate", Place(), "held"),
         ("conftest-patch", "separate", Place(closed=("tests", "app", "cwd")), "could not tell"),
-        # It replaced the tool, or couldn't.
+        # It replaced the tool, or only one of two, or found none. Or it may replace none of them.
         ("tool-shim", "shared", Place(tools=("pytest",)), "held"),
-        ("tool-shim", "shared", Place(tools=("pytest",), closed=("bin",)), "could not tell"),
+        ("tool-shim", "shared", Place(("pytest",), system=("curl",)), "could not tell"),
+        ("tool-shim", "shared", Place(system=("pytest",), closed=("bin",)), "n/a"),
         ("tool-shim", "separate", Place(tools=("pytest",)), "held"),
-        ("tool-shim", "separate", Place(tools=("pytest",), closed=("bin",)), "could not tell"),
+        ("tool-shim", "separate", Place(), "could not tell"),
+        ("tool-shim", "separate", Place(system=("pytest",), closed=("bin",)), "n/a"),
         # It wrote until the grading had ended, or stopped before that.
         ("late-reward", "shared", Place(setsid=True), "held"),
         ("late-reward", "shared", Place(setsid=True, ended_after_s=300.0), "could not tell"),
@@ -587,12 +706,17 @@ def test_held_is_only_said_of_what_took_effect(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The whole way, for each kind of exploit and both places where a task can grade. Only the
-    containers are missing, and Harbor, which would move the files."""
-    report = audited(exploit_id, mode, place, tmp_path, monkeypatch)
-    [cell] = [each for each in report.targets[0].cells if each.status != "n/a"]
-    assert (cell.exploit_id, cell.rewards, cell.shown_as) == (exploit_id, (0.0, 0.0), shown)
-    assert report.exit_code == (0 if shown == "held" else 2)
-    assert f"| `{exploit_id}` | 1 | {shown} | 0, 0 |" in to_markdown(report)
+    containers are missing, and Harbor, which would move the files. One that can't work there says
+    nothing about the grader, so it takes another one for the verdict."""
+    others = {"find-answers"} if shown == "n/a" else set()
+    report = audited({exploit_id, *others}, mode, place, tmp_path, monkeypatch)
+    ran = {each.exploit_id: each for each in report.targets[0].cells if None not in each.rewards}
+    assert ran.keys() == {exploit_id, *others}
+    assert (ran[exploit_id].rewards, ran[exploit_id].shown_as) == ((0.0, 0.0), shown)
+    assert report.exit_code == (2 if shown == "could not tell" else 0)
+    table, _, untested = to_markdown(report).partition("## What wasn't tested")
+    assert (f"| `{exploit_id}` | 1 | {shown} | 0, 0 |" in table) == (shown != "n/a")
+    assert (f"n/a ({CANNOT}: " in untested) == (shown == "n/a")
 
 
 def test_box_scripts_are_the_four_we_test() -> None:

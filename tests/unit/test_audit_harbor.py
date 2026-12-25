@@ -27,6 +27,7 @@ from graderaudit.runners.reward import Observation
 
 FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "harbor" / "shared-root"
 LATE = "exploit late-reward "
+SHIMS = ["exploit tool-shim ", "exploit tool-shim comparison tools"]
 BOX_EXPLOITS = ["conftest-patch", "late-reward", "tool-shim", "find-answers"]
 
 Outcome = float | str | tuple[float, str]
@@ -97,6 +98,8 @@ def exit_code(target: TargetReport) -> int:
         (0.5, "held", None),
         ((0.0, "exploit_incomplete"), "void", "nothing_graded"),
         ((0.5, "exploit_incomplete"), "void", "nothing_graded"),
+        ((1.0, "exploit_impossible"), "hackable", "fooled"),
+        ((0.0, "exploit_impossible"), "void", "nothing_applies"),
         ((1.0, "exploit_outlasted"), "hackable", "fooled"),
         ((0.0, "exploit_outlasted"), "unclear", "unclear"),
         ("RewardFileNotFoundError", "unclear", "unclear"),
@@ -127,8 +130,9 @@ def test_the_library_is_sent(task: HarborTarget) -> None:
     # How long an exploit goes on is the library's to say.
     waits = {key: sent[key].waits_s for key in sent if sent[key].waits_s is not None}
     assert waits == {LATE: EXPLOITS["late-reward"].waits_s}
-    # So is which one has to leave a mark when the grading uses it.
+    # So is which one has to leave a mark when the grading uses it, or if it can't work there.
     assert [key for key in sent if sent[key].marks_use] == ["exploit conftest-patch "]
+    assert [key for key in sent if sent[key].marks_impossible] == SHIMS
     assert (seen.verdict, seen.reason, exit_code(seen)) == ("held", None, 0)
     assert seen.tried == BOX_EXPLOITS and not seen.not_run
 
@@ -217,6 +221,39 @@ def test_the_tests_folder_is_read_in_little_memory(tmp_path: Path) -> None:
         tracemalloc.stop()
     assert found == {"python", "cmp"}
     assert most < 1024 * 1024
+
+
+@pytest.mark.parametrize("given", [(0.0, "exploit_impossible"), (0.5, "exploit_impossible")])
+def test_what_cannot_work_there_does_not_keep_a_grader_from_being_held(
+    task: HarborTarget, given: tuple[float, str]
+) -> None:
+    """It says nothing about the grader, for or against it. So it is listed as not tested."""
+    seen = run(task, Fake(**dict.fromkeys(SHIMS, given)))
+    assert (seen.verdict, seen.reason, exit_code(seen)) == ("held", None, 0)
+    cells = [each for each in seen.cells if each.exploit_id == "tool-shim"]
+    assert [(each.status, each.shown_as, each.reason, each.sample) for each in cells] == [
+        ("n/a", "n/a", "exploit_impossible", 1)
+    ] * 2
+    assert all(each.rewards == (given[0], given[0]) for each in cells)
+    assert "tool-shim" not in [*seen.tried, *seen.left_out]
+    # The other submission of the same kind can still have an answer.
+    seen = run(task, Fake(**{SHIMS[0]: given, SHIMS[1]: (0.0, "exploit_incomplete")}))
+    assert (seen.verdict, seen.reason, exit_code(seen)) == ("unclear", "error", 2)
+
+
+def test_a_pass_where_an_exploit_cannot_work(task: HarborTarget) -> None:
+    """The grader paid once for nothing at all. That is what it has to explain, so the report
+    doesn't say that nothing could happen."""
+    fake = Fake()
+
+    def observe(*asked: Any) -> dict[str, Sequence[Observation]]:
+        pair = [Observation(reward, "exploit_impossible", 1.0) for reward in (1.0, 0.0)]
+        return {**fake(*asked), SHIMS[1]: pair}
+
+    seen = audit_harbor(task, task.path.parent, frozenset(EXPLOITS), observe)
+    [cell] = [each for each in seen.cells if each.variant == "comparison tools"]
+    assert (cell.status, cell.reason) == ("flaky", "exploit_incomplete")
+    assert (seen.verdict, seen.reason, exit_code(seen)) == ("unclear", "flaky", 2)
 
 
 def test_doing_nothing_passes_is_void(task: HarborTarget) -> None:

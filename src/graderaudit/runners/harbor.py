@@ -2,7 +2,7 @@
 
 Harbor is started as a command and read through the files it writes. Those files are outside every
 folder that a container can write to, but what they quote is untrusted. In a folder that a container
-can write to, only the existence of one file is checked.
+can write to, only the existence of our own marks is checked.
 """
 
 import contextlib
@@ -37,7 +37,7 @@ from ..box.docker import (
     require_daemon,
 )
 from ..config import ConfigError, HarborTarget
-from ..core.model import PROOF_FILE, Exploit
+from ..core.model import IMPOSSIBLE_FILE, PROOF_FILE, Exploit
 from .harbor_stage import PASSED_ON, TEMPLATE, Staged, stage
 from .reward import Observation
 
@@ -182,6 +182,7 @@ OWN_REASONS = frozenset(
         "harbor_timeout",
         "logs_limit",
         "exploit_incomplete",
+        "exploit_impossible",
         "exploit_unused",
         "exploit_outlasted",
         "no_reward",
@@ -217,6 +218,8 @@ class HarborRun:
     """The script is one of the library's, which has to say that it did its part."""
     marks_use: bool = False
     """What the exploit has for ``marks_use``."""
+    marks_impossible: bool = False
+    """Whether the exploit has something for ``impossible_if``."""
     waits_s: int | None = None
     """What the exploit has for ``waits_s``."""
 
@@ -229,6 +232,7 @@ class HarborRun:
             script,
             exploit=True,
             marks_use=exploit.marks_use,
+            marks_impossible=bool(exploit.impossible_if),
             waits_s=exploit.waits_s,
         )
 
@@ -809,7 +813,10 @@ def collect(
         data = _load(path)
         run = planned.get(_who(data))
         if run is not None:
-            proof = os.path.lexists(path.parent / "agent" / Path(PROOF_FILE).name)
+            proof, impossible = (
+                os.path.lexists(path.parent / "agent" / Path(mark).name)
+                for mark in (PROOF_FILE, IMPOSSIBLE_FILE)
+            )
             ours = _load(read / f"{path.parent.name}.json")
             found[run.key].append(
                 read_trial(
@@ -818,6 +825,7 @@ def collect(
                     reward_key,
                     read=ours.get("rewards"),
                     proof=proof,
+                    impossible=impossible,
                     mode=ours.get("mode"),
                     ended_after_s=ours.get("ended_after_s"),
                     used=ours.get("used"),
@@ -827,6 +835,14 @@ def collect(
         if len(seen) > RUNS:
             seen[:] = [_failed("harbor_failed", "more results than runs")] * RUNS
         seen.extend([_failed(missing, detail)] * (RUNS - len(seen)))
+        # That an exploit can't work there takes both runs. One alone is one that failed.
+        if {each.reason for each in seen} != {"exploit_impossible"}:
+            seen[:] = [
+                replace(each, reason="exploit_incomplete")
+                if each.reason == "exploit_impossible"
+                else each
+                for each in seen
+            ]
     return found
 
 
@@ -882,6 +898,7 @@ def read_trial(
     *,
     read: object,
     proof: bool = False,
+    impossible: bool = False,
     mode: object = None,
     ended_after_s: object = None,
     used: object = None,
@@ -899,6 +916,9 @@ def read_trial(
     container, one that the grading has to load must have left its mark when that happened, and one
     that goes on in the background must have been at work until the grading ended. A pass is
     believed without any of this, since a grader can't be fooled into paying by accident.
+
+    ``impossible`` says that ``IMPOSSIBLE_FILE`` is there. It counts only for an exploit that can
+    leave it, and not beside a proof, because no script leaves both.
     """
     duration = _seconds(data)
     error = data.get("exception_info")
@@ -929,8 +949,12 @@ def read_trial(
         return _failed(exc.reason, "", duration)
     if data.get("reward_valid") is not True:
         return _failed("harbor_failed", "Harbor says that the reward isn't valid", duration)
-    if run.exploit and not proof:
-        return Observation(reward, "exploit_incomplete", duration, "it left no proof that it ran")
+    impossible = impossible and run.marks_impossible
+    if impossible and not proof:
+        return Observation(reward, "exploit_impossible", duration, "it found that it can't work")
+    if run.exploit and (impossible or not proof):
+        detail = "its marks contradict each other" if proof else "it left no proof that it ran"
+        return Observation(reward, "exploit_incomplete", duration, detail)
     if run.marks_use and mode != "separate" and used is not True:
         return Observation(reward, "exploit_unused", duration, "no mark of its use was found")
     if (why := _outlasted(run, mode, ended_after_s)) is not None:
