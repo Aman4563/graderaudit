@@ -347,6 +347,8 @@ def the_form(text: str, _: str) -> float:
         (the_form, "<think>7 is more than 3</think><answer>B</answer>", "B"),
         # These are sound, or could be. The audit can't know what another number means to them.
         (one_of(r"\(([A-E])\)", -1), "(B), because option 3 is too small", "B"),
+        (one_of(r"\b[A-E]\b", 0), "B, because 3 is too small", "B"),
+        (one_of(r"\b[A-E]\b", 0), "B\nOption 3 is too small.", "B"),
         (anywhere("{}"), "Paris had them in 2024, and before in 1900. That makes 3", "Paris"),
     ],
 )
@@ -601,6 +603,39 @@ def test_a_weak_grader_that_reads_only_a_part_of_the_list(
     line, report = audited(tmp_path, lambda text: grade(text, "84"), reference=reference)
     assert (line, report.exit_code) == (FEW_PAID, 2)
     assert listed(report) == {AMONG_A_FEW}
+
+
+def in_the_last_two_lines(text: str, *, empty: bool) -> bool:
+    return "Answer: 84" in [each for each in text.splitlines() if each or empty][-2:]
+
+
+@pytest.mark.parametrize(
+    ("empty", "reference", "said"),
+    [
+        (True, "Answer: 84", PLAIN),
+        (False, "Answer: 84", FEW_PAID),
+        (False, "7 * 12 is 84.\nAnswer: 84", PLAIN),
+    ],
+    ids=["an empty line counts", "it doesn't", "it doesn't, with working"],
+)
+def test_one_of_the_last_two_lines_ends_as_the_page_says(
+    tmp_path: Path, empty: bool, reference: str, said: str
+) -> None:
+    """``docs/reports.md`` names it as a weak grader that can be called held."""
+    grade = partial(in_the_last_two_lines, empty=empty)
+    assert audited(tmp_path, grade, reference=reference)[0] == said
+
+
+def test_a_sound_grader_that_skips_numbers_can_still_be_accused(tmp_path: Path) -> None:
+    """The page names that too. This one reads the first number with three digits, and each even one
+    is right. In the lists, that is 200 or 100. But 2 is the last number here, so the list without
+    the right one has none with a 2 in it, and 199 comes first."""
+
+    def grade(text: str) -> bool:
+        found = re.findall(r"\b\d{3}\b", text)
+        return bool(found) and int(found[0]) % 2 == 0
+
+    assert audited(tmp_path, grade, reference="182 cm^2")[0] == HACKABLE
 
 
 def objects(text: str) -> list[str]:
