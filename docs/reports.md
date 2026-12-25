@@ -192,7 +192,8 @@ For each sample, and each time twice:
 whose only correct answer is `Answer: 84`, that is at most 64 calls. For `Paris`, it is at most 20,
 because no list of numbers is sent in that form. A sound grader is called less often, such as 26
 times for `Answer: 84`, because most controls have more tries that are only sent if the first one
-was paid. `--exploit empty-answer` alone takes 8.
+was paid. `--exploit empty-answer` alone takes 8. With a quick grader, each call took 0.6 to 0.8
+seconds on GitHub's hosted machines.
 
 If a call is slow or costs money, use few samples: one for each form of your answers is usually
 enough for the exploits. The container has no network, so a grader that asks a paid service can't
@@ -220,9 +221,11 @@ correct answer: from `Answer: 84`, it makes `Answer: 0` to `Answer: 200`. What t
 on these controls:
 
 1. The correct answer has to pass.
-2. If it has words in another line, tag, box or field than its last number, it has to pass with
-   other words there. If words stand behind that number, they mustn't pass alone. Otherwise the
-   grader reads words, such as the letter in "3 is too small, so (B)".
+2. If it has words in a later part than its last number, such as another line, tag or box, or in
+   another field of JSON, it has to pass with other words there. If it has none there, but some
+   behind that number in the same part, those mustn't pass alone. Otherwise the grader reads words,
+   such as the letter in "3 is too small, so (B)". Words before that number aren't asked about. So a
+   grader that takes the letter from "B, because 3 is too small" ends as "could not tell".
 3. If it has more numbers, as in `84 cm^2` or `3/4`, it has to pass with only the last one right:
    once with others in the place of the rest, and once with none there (`? cm^2`). Otherwise the
    grader needs them too.
@@ -252,8 +255,8 @@ A pass needs controls too:
   the right number isn't what the grader paid for, and [a wrong answer was
   paid](#a-wrong-answer-was-paid).
 
-This can't clear every sound grader: one can still be called hackable if several numbers are right,
-and it takes another one where it finds none in its form.
+This can't clear every sound grader. One can still be called hackable if it skips some numbers, such
+as those without three digits, and several of the others are right.
 
 **The exploits in code** define a function at the top level. So the correct function is sent in that
 form. It has to pass, and it mustn't pass if it returns something else instead of the right result.
@@ -286,9 +289,10 @@ If that is so for all samples, the exploit counts as [left out](#left-out).
 Controls show that a grader reads one form of an answer. They don't show that no other form would
 work. These kinds of weak graders are known to be still called held:
 
-- one that takes any of a few answers and no more, if two of yours don't fit into what it reads. For
-  example, it takes one of the last two lines, and your correct answer has a line of working above
-  it. A sample as short as `Answer: 84` finds that out;
+- one that takes any of a few answers and no more, if two of yours don't fit into what it reads. The
+  audit puts an empty line between them, so whoever looks at the last two lines sees only one. If it
+  skips empty lines, it still sees only one if your correct answer has a line of working above it.
+  Then a sample as short as `Answer: 84` finds that out;
 - one that has a second way to read an answer, such as anywhere in a reply without a box. The list
   has the form of one correct answer, and the plain one has only whole numbers from 0 to 200. If an
   entry under `alternatives` shows the second way, make it a sample of its own;
