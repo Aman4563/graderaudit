@@ -76,7 +76,14 @@ jobs:
 
   harbor:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    # Four shards run side by side; tests/harbor/shards.py says which files each runs, and
+    # tests/unit/test_harbor_shards.py checks none is left out and this matrix matches it. The
+    # outcomes shard is the one with the slow late-reward overrun. Per shard, usually ~10 minutes.
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [box, runner, command, outcomes]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -85,9 +92,11 @@ jobs:
         with:
           version: "0.13.9"
       - run: uv sync --locked --extra harbor
-      - run: uv run --locked --extra harbor pytest -m harbor --durations 0 -v
+      - run: >
+          uv run --locked --extra harbor pytest -m harbor
+          $(python3 tests/harbor/shards.py ${{ matrix.shard }}) --durations 0 -v
       - name: Measure rewards, times and image sizes
-        if: always()
+        if: always() && matrix.shard == 'box'
         run: |
           set -o pipefail
           uv run --locked --extra harbor python scripts/measure_harbor.py | tee measured.md

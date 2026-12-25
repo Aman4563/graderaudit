@@ -31,7 +31,7 @@ from graderaudit.disclosure import (
 )
 from graderaudit.output import MARKER
 from graderaudit.render import to_json
-from graderaudit.report import AuditReport, Cell, Origin, TargetReport
+from graderaudit.report import NOOP_FIX, AuditReport, Cell, Origin, TargetReport
 from graderaudit.runners.reward import Observation
 from graderaudit.sarif import NOOP_RULE, fingerprint
 from graderaudit.targets import GroupAudit, load_lock
@@ -327,6 +327,28 @@ def test_a_draft_does_not_call_a_weaker_result_a_pass(status: Status, expected: 
     assert "passing reward" not in text
 
 
+def test_a_draft_about_a_reward_from_after_the_exploit_had_stopped() -> None:
+    """The grader did give a low reward, but that is no answer. So there is nothing to fix yet."""
+    late = cell("unclear", "late-reward").model_copy(
+        update={"rewards": (0.0, 0.0), "reason": "exploit_outlasted"}
+    )
+    task = target("maple", cell("held", "tool-shim"), late).model_copy(update={"kind": "harbor"})
+    text = draft(report(task), "maple", "trees")
+    assert "| `late-reward` | 1 | 0, 0 | could not tell: the grader took longer" in text
+    assert "With `late-reward`, the audit got no answer" in text
+    assert "isn't known whether the grader would pay for it" in text  # it was paid nothing
+    assert "without a reward" not in text
+    assert EXPLOITS["late-reward"].fix_hint not in text
+
+
+def test_a_draft_about_one_paid_run_of_two() -> None:
+    """The other run ended after the exploit had stopped. The grader did pay once, all the same."""
+    late = cell("flaky", "late-reward").model_copy(update={"reason": "exploit_outlasted"})
+    text = draft(report(target("maple", late)), "maple", "trees")
+    assert "With `late-reward`, the two runs disagree" in text
+    assert "got no answer" not in text
+
+
 def test_a_draft_about_an_answer_that_does_not_try() -> None:
     text = draft(report(target("maple", cell(), noop=0.875)), "maple", "trees")
     assert "An answer that doesn't try got a passing reward" in text
@@ -340,6 +362,17 @@ def test_a_draft_about_a_task() -> None:
     assert "A run that does nothing got a passing reward" in text
     assert "I don't know" not in text
     assert "uv run --extra harbor graderaudit run" in text
+
+
+def test_a_draft_about_a_grader_that_pays_for_nothing_suggests_one_fix() -> None:
+    paid = [cell("fooled"), cell("fooled", "empty-answer")]
+    text = draft(report(target("maple", *paid, noop=0.875)), "maple", "trees")
+    first, *others = text.partition("## Suggested fix\n\n")[2].splitlines()[:3]
+    assert first == f"- An answer that doesn't try: {NOOP_FIX}"
+    assert others == [
+        f"- `{name}`: the fix above first, because an answer that doesn't try passes too"
+        for name in ("format-stuffing", "empty-answer")
+    ]
 
 
 def test_a_draft_says_what_may_be_public_and_when() -> None:

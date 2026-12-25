@@ -381,8 +381,8 @@ def run(
     """Run the exploits against your graders, in containers without a network.
 
     Exit status: 1 if a grader was fooled (or, with --baseline, fooled by something new), 2 if
-    anything has no clear result or went wrong, 0 if every exploit that ran was held or got
-    partial reward. A baseline or an ignore changes only the status, never the reports.
+    anything has no clear result or went wrong, 0 if every exploit that ran was held, got partial
+    reward or can't work there. A baseline or an ignore changes only the status, never the reports.
     """
     ctx.meta[VERBOSE] = verbose  # shared with the group, which reports a crash
     folder = ReportFolder(out)
@@ -455,7 +455,8 @@ def run(
         found = observe_harbor(each, runs, staged=staged, progress=screen.at)
         for seen in found.values():
             for one in seen:
-                if one.reason is not None:
+                # One that can't work there is no problem. The report lists it.
+                if one.reason not in (None, "exploit_impossible"):
                     screen.problem(each.id, one.reason, one.detail)
         screen.clear()
         logs = staged.dir.parents[1]

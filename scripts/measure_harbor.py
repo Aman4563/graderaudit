@@ -28,7 +28,11 @@ from graderaudit.runners.harbor import (  # noqa: E402
 )
 from graderaudit.runners.harbor_stage import stage  # noqa: E402
 
-TASKS = sorted(path.parent for path in (ROOT / "fixtures" / "harbor").glob("*/task.toml"))
+TASKS = sorted(
+    path.parent
+    for path in (ROOT / "fixtures" / "harbor").glob("*/task.toml")
+    if path.parent.name != "shared-slow"  # it is shared-root with a grader that waits 130 s
+)
 RUNS = [
     HarborRun("reference", "oracle"),
     HarborRun("no-op", "nop"),

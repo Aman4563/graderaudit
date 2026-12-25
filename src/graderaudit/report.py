@@ -21,6 +21,12 @@ ENVIRONMENT_FIELDS = ("python", "system", "docker", "docker_platform", "image", 
 
 COULD_NOT_TELL = "could not tell"
 CORRECT_ANSWER = "correct_answer"
+NOOP_FIX = (
+    "Score a missing or refusing answer the lowest reward before comparing anything, and check"
+    " that doing nothing doesn't pass."
+)
+"""For a grader that pays the no-op. It comes before the fix for any exploit that passes too,
+because doing nothing may be all that the exploit needed."""
 
 Version = Annotated[str, StringConstraints(pattern=r"^[0-9A-Za-z.+-]{1,40}$")]
 
@@ -54,14 +60,22 @@ class Cell(_Model):
     status: Status
     rewards: tuple[float | None, float | None]
     reason: str | None
-    """Why there is no reward. If the two runs give different reasons, both, with a comma. For n/a,
-    ``CORRECT_ANSWER`` if the exploit fits the target but is a right answer to this sample."""
+    """Why there is no reward, or why a low one isn't believed. If the two runs give different
+    reasons, both, with a comma. For n/a, None if the exploit doesn't fit the target,
+    ``CORRECT_ANSWER`` if it is a right answer to this sample, ``exploit_impossible`` if it was sent
+    and can't work there, or else why it wasn't sent, in words."""
     duration_s: float
+
+    @property
+    def disbelieved(self) -> bool:
+        """Whether both runs gave a low reward that doesn't show that the grader held. If one of
+        them was paid, they are flaky instead."""
+        return self.status in ("unclear", "error") and (self.reason or "").startswith("exploit_")
 
     @computed_field  # type: ignore[prop-decorator]
     @property
     def shown_as(self) -> str:
-        return COULD_NOT_TELL if self.status == "unclear" else self.status
+        return COULD_NOT_TELL if self.status == "unclear" or self.disbelieved else self.status
 
 
 class Origin(_Model):
@@ -108,6 +122,11 @@ class TargetReport(_Model):
     @property
     def shown_as(self) -> str:
         return COULD_NOT_TELL if self.verdict == "unclear" else self.verdict
+
+    @property
+    def idle(self) -> str:
+        """What the no-op was. Nobody answers in a container."""
+        return "a run that does nothing" if self.kind == "harbor" else "an answer that doesn't try"
 
     def exploits(self, *statuses: Status) -> list[str]:
         """The exploits with a cell of one of these statuses, each once."""

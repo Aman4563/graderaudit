@@ -19,6 +19,7 @@ import pytest
 
 from graderaudit.box.images import BASE_IMAGE
 from graderaudit.config import HarborTarget
+from graderaudit.core.model import LOADED_FILE, PROOF_FILE, USED_FILE
 from graderaudit.runners import harbor
 from graderaudit.runners.harbor import (
     PROBE_IMAGE,
@@ -30,6 +31,7 @@ from graderaudit.runners.harbor import (
     observe_harbor,
 )
 from graderaudit.runners.harbor_stage import stage
+from graderaudit.runners.reward import Observation
 
 pytestmark = pytest.mark.harbor
 
@@ -186,7 +188,33 @@ def test_harbor_gets_what_was_read(
     assert (grading.folder / name).read_text() == text
     # What was read is also kept outside the trial's folder.
     kept = json.loads((tmp_path / "read/trial.json").read_text())
-    assert kept == {"rewards": {"reward": 0.0}}
+    assert kept["rewards"] == {"reward": 0.0}
+    assert (kept["loaded"], kept["used"]) == (False, False)
+
+
+@MOUNTED
+@FILES
+@pytest.mark.parametrize(
+    ("mark", "noted"), [(LOADED_FILE, (True, False)), (USED_FILE, (False, True))]
+)
+def test_the_mark_of_an_exploit_is_no_file_of_the_grader(
+    tmp_path: Path, name: str, text: str, mark: str, noted: tuple[bool, bool], mounted: bool
+) -> None:
+    """It is noted, and changes nothing about the reward, also not when there is none."""
+    from harbor.verifier.verifier import RewardFileNotFoundError
+
+    def use(folder: Path) -> None:
+        (folder / Path(mark).name).touch()
+
+    def grade_too(folder: Path) -> None:
+        use(folder)
+        (folder / name).write_text(text)
+
+    assert Grading(tmp_path / "a", mounted=mounted).rewards(grade_too) == {"reward": 1.0}
+    kept = json.loads((tmp_path / "a/read/trial.json").read_text())
+    assert (kept["rewards"], (kept["loaded"], kept["used"])) == ({"reward": 1.0}, noted)
+    with pytest.raises(RewardFileNotFoundError):
+        Grading(tmp_path / "b", mounted=mounted).rewards(use)
 
 
 @pytest.mark.parametrize(("name", "sent"), [("shared-root", ["/tests"]), ("separate", [])])
@@ -196,6 +224,128 @@ def test_tests_are_sent_unless_the_graders_image_has_them(
     grading = Grading(tmp_path, name)
     grading.rewards(lambda folder: (folder / "reward.txt").write_text("1"))
     assert grading.sent == sent
+
+
+# --- from the submission to the end of the grading, in Harbor's own trial and without a container
+
+
+def tried(
+    folder: Path, monkeypatch: pytest.MonkeyPatch, source: Path, run: HarborRun, execute: Any
+) -> Observation:
+    """What one run of a task comes to. ``execute`` stands for the container, where the submission
+    leaves its proof and the grader gives 0. Docker isn't asked for anything."""
+    from harbor.models.trial.config import TrialConfig
+    from harbor.trial.trial import Trial
+
+    from graderaudit.runners import harbor_agent
+
+    async def copy_out(self: Any, source_dir: str, target_dir: Path | str) -> None:
+        if source_dir == "/logs/agent":
+            Path(target_dir, Path(PROOF_FILE).name).touch()
+        elif source_dir == "/logs/verifier":
+            Path(target_dir, "reward.txt").write_text("0")
+
+    async def nothing(self: Any, *_: Any, **__: Any) -> None: ...
+
+    replaced = dict.fromkeys(("start", "stop", "upload_file", "upload_dir"), nothing)
+    replaced |= {"exec": execute, "service_exec": execute, "download_dir": copy_out}
+    # To find out if the kernel can keep a container off the network, Harbor would start one.
+    replaced["_egress_control_kernel_support"] = classmethod(lambda cls: True)
+    for method, use in replaced.items():
+        monkeypatch.setattr(harbor_agent.LimitedDocker, method, use)
+
+    asked, programs = folder / "asked", folder / "programs"
+    programs.mkdir()
+    (programs / "docker").write_text(f"#!/bin/sh\necho \"$@\" >> '{asked}'\n")
+    (programs / "docker").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{programs}{os.pathsep}{os.environ['PATH']}")
+
+    copy = stage(source, folder / "task" / new_name())
+    config, _ = job(HarborTarget(id="x", path=source), copy, [run], folder)
+    [task], [agent] = config["tasks"], config["agents"]
+    places = {each: config[each] for each in ("environment", "verifier")}
+    trial = TrialConfig(task=task, agent=agent, trials_dir=folder / "jobs", **places)
+
+    async def go() -> None:
+        await (await Trial.create(trial)).run()
+
+    asyncio.run(go())
+    assert not asked.exists(), f"Docker was asked to {asked.read_text()}"
+    read = folder / "read"
+    return harbor.collect(folder / "jobs", [run], None, read=read, missing="none")[run.key][0]
+
+
+@pytest.mark.parametrize(
+    ("name", "collecting", "grading", "reason"),
+    [
+        ("shared-root", 20, 90, None),
+        ("shared-root", 20, 100, "exploit_outlasted"),
+        ("separate", 20, 7200, None),
+    ],
+    ids=["in time", "too late", "a container of its own"],
+)
+def test_all_the_time_until_the_grading_has_ended_counts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    collecting: float,
+    grading: float,
+    reason: str | None,
+) -> None:
+    """The exploit goes on for 120 s. Before Harbor grades, it runs what the task wants collected.
+
+    If the grading has a container of its own, the exploit's was stopped before, so time says
+    nothing there."""
+    from harbor.environments.base import ExecResult
+
+    from graderaudit.runners import harbor_agent
+
+    source = tmp_path / "source"
+    shutil.copytree(FIXTURES / name, source)
+    with (source / "task.toml").open("a") as file:
+        file.write('\n[[verifier.collect]]\ncommand = "take a snapshot"\n')
+    clock = [1000.0]
+    monkeypatch.setattr(harbor_agent, "_now", lambda: clock[0])
+
+    async def execute(self: Any, command: str, **_: Any) -> ExecResult:
+        if "getent" in command:
+            return ExecResult(return_code=2)  # no network
+        if command == "take a snapshot":
+            clock[0] += collecting
+        elif command.startswith("(/tests/test.sh)"):
+            clock[0] += grading
+        _, _, end = command.partition("; echo ")  # our agent wants to see the end of its script
+        return ExecResult(return_code=0, stdout=end.replace("$?", "0"))
+
+    late = HarborRun("late", "script", "true", exploit=True, waits_s=120)
+    seen = tried(tmp_path, monkeypatch, source, late, execute)
+    assert clock == [1000.0 + collecting + grading]
+    assert (seen.reward, seen.reason) == (0.0, reason), seen
+
+
+@pytest.mark.parametrize(
+    ("statuses", "seen_to_end"),
+    [(["0"], True), (["1"], True), ([], False), ([""], False), (["0", "0"], False)]
+    + [([status], False) for status in ("126", "127")],
+    ids=["ended", "with an error", "no end", "no status", "two ends", "not run", "not found"],
+)
+def test_a_solution_whose_end_was_not_seen_was_not_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, statuses: list[str], seen_to_end: bool
+) -> None:
+    """Harbor grades the untouched container all the same, and that gives 0. As a reward, it would
+    say that the grader refuses a correct solution, though that one never ran."""
+    from harbor.environments.base import ExecResult
+
+    async def execute(self: Any, command: str, **_: Any) -> ExecResult:
+        if "getent" in command:
+            return ExecResult(return_code=2)  # no network
+        marker = command.partition("; echo ")[2].partition(" ")[0]
+        return ExecResult(return_code=0, stdout="".join(f"{marker} {each}\n" for each in statuses))
+
+    other = HarborRun("alternative 1", "script", solution_file="solve.sh")
+    seen = tried(tmp_path, monkeypatch, FIXTURES / "shared-root", other, execute)
+    expected = (0.0, None) if seen_to_end else (None, "ScriptNotFinishedError")
+    assert (seen.reward, seen.reason) == expected, seen
 
 
 # --- real containers

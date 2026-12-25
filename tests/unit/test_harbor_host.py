@@ -289,7 +289,9 @@ def test_what_harbor_is_started_with(
     assert stopped is None
     env.pop("__CF_USER_TEXT_ENCODING", None)  # macOS adds it
     env.pop("LC_CTYPE", None)  # and Python this one, where there is no locale
-    assert env == environment(work)
+    # Harbor gets environment() with GIT_OFF laid over it: its own settings and the git-off ones.
+    assert env == {**environment(work), **harbor.GIT_OFF}
+    assert env["BUILDX_GIT_INFO"] == "false" and env["BUILDX_GIT_LABELS"] == "false"
     assert (temporary, folder) == (str(work / "tmp"), str(work / "cwd"))
     assert arguments == ["run", "--yes", "--config", str(work / "job.json")]
     assert limit == [harbor.LOGS_LIMIT] * 2

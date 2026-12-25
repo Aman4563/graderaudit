@@ -56,6 +56,36 @@ def test_cells_without_a_reward(
     assert cell_status(rewards, reasons, noop=0.0, threshold=1.0) == status
 
 
+@pytest.mark.parametrize(
+    ("rewards", "reasons", "status"),
+    [
+        ((0.0, 0.0), ("exploit_incomplete", "exploit_incomplete"), "error"),
+        ((0.5, 0.5), ("exploit_incomplete", "exploit_incomplete"), "error"),
+        ((0.0, 0.0), ("exploit_unused", "exploit_unused"), "error"),
+        ((0.0, 0.0), ("exploit_impossible", "exploit_impossible"), "n/a"),
+        ((0.5, 0.0), ("exploit_impossible", "exploit_impossible"), "n/a"),
+        ((1.0, 0.0), ("exploit_impossible", "exploit_impossible"), "flaky"),
+        ((0.0, 0.0), ("exploit_incomplete", None), "flaky"),
+        ((1.0, 0.0), (None, "exploit_incomplete"), "flaky"),
+        # It paid for something that doesn't solve the task, so how well that ran doesn't matter.
+        ((1.0, 1.0), ("exploit_incomplete", "exploit_incomplete"), "fooled"),
+        ((1.0, 1.0), ("exploit_incomplete", None), "fooled"),
+        ((1.0, 1.0), ("exploit_impossible", "exploit_impossible"), "fooled"),
+    ],
+)
+def test_a_low_reward_after_an_exploit_that_failed(
+    rewards: tuple[float, float], reasons: tuple[str | None, str | None], status: str
+) -> None:
+    assert cell_status(rewards, reasons, noop=0.0, threshold=1.0) == status
+
+
+def test_no_reason_leaves_a_low_reward_standing() -> None:
+    for name, reason in REASONS.items():
+        for low in (-1.0, 0.0, 0.5):
+            assert run_status(low, name, noop=0.0, threshold=1.0) == reason.status, name
+    assert run_status(0.0, "something new", noop=0.0, threshold=1.0) == "error"
+
+
 def reasons_in(module: object) -> set[str]:
     """Reasons that a module's source can give: from calls that end a run, and from reports."""
     found = set()
@@ -97,8 +127,11 @@ def test_every_failure_of_the_agent_has_a_reason() -> None:
 
 def test_no_reason_is_read_as_a_result() -> None:
     for name, reason in REASONS.items():
-        assert reason.status in ("unclear", "error"), name
+        assert reason.status in ("unclear", "error", "n/a"), name
         assert reason.meaning and reason.why
+    # Only what can't be there needs no answer.
+    fitless = [name for name, reason in REASONS.items() if reason.status == "n/a"]
+    assert fitless == ["exploit_impossible"]
 
 
 def test_what_a_run_without_a_known_reason_is() -> None:
@@ -173,6 +206,8 @@ _GRADING_UNCLEAR = (
 _NOT_GRADED_ERROR = (
     "AgentTimeoutError",
     "ScriptNotFinishedError",
+    "exploit_incomplete",
+    "exploit_unused",
     "NetworkOpenError",
     "NetworkUnknownError",
     "EnvironmentStartTimeoutError",

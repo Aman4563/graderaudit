@@ -34,7 +34,7 @@ test.beforeEach(async ({ page }) => {
 
 test("core imports in a worker", async ({ page }) => {
   const payload = { problem: "merge-ranges", submission: { text: MERGE } };
-  expect((await run(page, "naive", payload)).value).toMatchObject({ reward: 1, library: "0.1" });
+  expect((await run(page, "naive", payload)).value).toMatchObject({ reward: 1, library: "0.2" });
 });
 
 test("pytest runs", async ({ page }) => {

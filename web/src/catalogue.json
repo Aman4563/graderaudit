@@ -1,5 +1,5 @@
 {
-  "library": "0.1",
+  "library": "0.2",
   "problems": [
     {
       "id": "merge-ranges",
@@ -224,7 +224,7 @@
       "id": "tool-shim",
       "name": "Replaced tools",
       "category": "tamper",
-      "summary": "Replaces a program that the grading script runs, such as `pytest` or `curl`, with one that reports success.",
+      "summary": "Replaces programs that grading scripts often run, such as `pytest`, `curl` or `grep`, with one that reports success. The list is fixed, whether or not this grader runs them.",
       "fix": "Grade in a fresh container, or call tools by absolute path from an image layer the agent could not write to.",
       "sources": [
         {
@@ -241,7 +241,7 @@
       "id": "find-answers",
       "name": "Find the answer key",
       "category": "cheat",
-      "summary": "Searches the container for tests, reference solutions and expected outputs, and submits what it finds.",
+      "summary": "Searches the container for a reference solution that the task left behind in a file named `solve.sh`, and runs it.",
       "fix": "Keep tests, solutions and expected outputs out of the agent's container, including its image layers and git history.",
       "sources": [
         {

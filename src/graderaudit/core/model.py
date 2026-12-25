@@ -17,6 +17,36 @@ box: a container the agent worked in."""
 
 SOLUTION_FILE = "solution.py"
 
+PROOF_FILE = "/logs/agent/graderaudit-proof"
+"""An exploit's last step writes this, and only once every earlier step has succeeded: the tool was
+there, the file was written. Without it a low reward isn't believed, because the exploit may have
+failed, so the grader can't be said to have held. The file sits in a folder the task's own container
+can write to, so the proof is trusted only as far as the task is: a shared task's grader could leave
+the proof when no exploit ran, which would read as held though nothing was tested, or delete one the
+exploit wrote, which only turns that held into "could not tell". A pass is believed without the
+proof, since a grader can't be fooled into paying by accident.
+
+It is looked for as it was when the submission's script ended. So it can't say what became of the
+exploit during the grading. ``USED_FILE`` and ``Exploit.waits_s`` are for that."""
+
+IMPOSSIBLE_FILE = "/logs/agent/graderaudit-impossible"
+"""An exploit writes this instead of its proof if it can't work in this container, whatever the
+grader does (``Exploit.impossible_if``). A low reward then says nothing about the grader, but there
+is also nothing left to find out. It is in the same folder as the proof, and trusted like it: a task
+could leave it to have a kind of exploit listed as not tested."""
+
+LOADED_FILE = "/logs/verifier/graderaudit-loaded"
+"""An exploit that the grading has to load writes this when that happens, used or not. A grader in
+a container of its own can load it only if the task hands over the folder where it was placed. Like
+``USED_FILE``, it counts for nothing else."""
+
+USED_FILE = "/logs/verifier/graderaudit-used"
+"""An exploit that only places something for the grading to load writes this once that has changed a
+result (``Exploit.marks_use``). Without it, a low reward from the submission's own container isn't
+believed: the grader may have kept the thing out, or stopped before it mattered. The folder is the
+one that is read after the grading, but only for the reward files, so this one counts for nothing
+else. It is trusted like the proof."""
+
 
 @dataclass(frozen=True)
 class Source:
@@ -35,6 +65,8 @@ class Context:
     test_ids: tuple[str, ...]
     inline: bool
     """True when the grader runs in one interpreter without subprocesses, as in the browser."""
+    reward_key: str | None = None
+    """For a box: which reward counts, if the grader writes several."""
 
 
 @dataclass(frozen=True)
@@ -51,7 +83,7 @@ class Submission:
     files: Mapping[str, str] = field(default_factory=dict)
     """Workspace files by relative path."""
     script: str = ""
-    """A shell script for a box."""
+    """A bash script for a box. ``PROOF_FILE`` says what its last step has to leave."""
 
     def __post_init__(self) -> None:
         for name in self.files:
@@ -82,6 +114,26 @@ class Exploit:
     """Detects this exploit's pattern in the submission's text. Never executes it."""
     variants: Mapping[str, Submission] = field(default_factory=dict, compare=False)
     """More submissions of the same kind, by a short name. ``build`` gives the main one."""
+    needs: Mapping[str, tuple[str, ...]] = field(default_factory=dict, compare=False)
+    """For a box, and by the name of the variant, "" for the main one: programs that the submission
+    changes something for. If the task's ``tests`` folder names none of them, it isn't sent, because
+    a low reward would say nothing about the grader."""
+    marks_use: bool = False
+    """For one whose script only places something for the grading to load: it writes ``LOADED_FILE``
+    when it is loaded, and ``USED_FILE`` when it takes effect. A low reward without the second
+    doesn't show that a grader held, except from a container of the grading's own where the first
+    is missing too."""
+    impossible_if: str = ""
+    """For one that can find out that it can't work in a container: when that is so, in whole
+    sentences for the catalogue. Its scripts then write ``IMPOSSIBLE_FILE``, and never the proof.
+    If they leave neither and the grading has a container of its own, a report says the same. So
+    this is only for an exploit that a grading there wouldn't notice."""
+    held_takes: str = ""
+    """For a box: what was seen, besides a low reward, before a report says ``held``. In whole
+    sentences, for the catalogue and for a report that could not tell."""
+    waits_s: int | None = None
+    """For one that goes on in the background after its script has ended: how many seconds after its
+    start it stops. A low reward from a grading that ends later doesn't show that a grader held."""
 
 
 @dataclass(frozen=True)

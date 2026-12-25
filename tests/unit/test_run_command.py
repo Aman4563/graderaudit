@@ -72,12 +72,12 @@ def test_a_clean_run_writes_all_formats(folder: Path) -> None:
     result = run()
     assert result.exit_code == 0, result.output
     out = folder / "graderaudit-report"
-    assert "held against library v0.1" in (out / "report.md").read_text()
+    assert "held against library v0.2" in (out / "report.md").read_text()
     data = json.loads((out / "report.json").read_text())
     assert data["targets"][0]["path"] == "graders/rewards.py"
     assert data["environment"] == {"docker": "29.0.0"}
     assert ET.parse(out / "junit.xml").getroot().get("tests") == str(1 + 10)
-    assert "mine: held against library v0.1" in result.stdout
+    assert "mine: held against library v0.2" in result.stdout
     assert "graderaudit-report" in result.stdout
     assert str(folder) not in "".join(p.read_text() for p in out.iterdir())
 
@@ -154,7 +154,7 @@ def test_wrong_use(folder: Path, arguments: list[str], message: str) -> None:
 def test_selected_exploits_are_named_as_such(folder: Path) -> None:
     result = run("--exploit", "early-exit", "--exploit", "always-equal", "--target", "mine")
     assert result.exit_code == 0
-    assert "held against 2 of the 3 exploits that apply in library v0.1" in result.stdout
+    assert "held against 2 of the 3 exploits that apply in library v0.2" in result.stdout
 
 
 @pytest.mark.parametrize(
@@ -317,10 +317,10 @@ def test_a_harbor_task(folder: Path, with_harbor: None, monkeypatch: pytest.Monk
         progress(1)
         assert not (staged.dir / "task.toml").is_relative_to(target.path)
         failed = Observation(None, "harbor_failed", 1.0, "OddError\nSECRET \x1b[31m")
-        return {
-            "reference": [Observation(1.0, None, 1.0)] * 2,
-            "noop": [failed, failed],
-        }
+        # Every run but the reference fails the same way, so no exploit is graded.
+        seen = {run.key: [failed, failed] for run in runs}
+        seen["reference"] = [Observation(1.0, None, 1.0)] * 2
+        return seen
 
     monkeypatch.setattr(cli, "installed_version", lambda: "0.31.0")
     monkeypatch.setattr(cli, "describe_environment", lambda harbor: {"harbor": harbor})
@@ -334,6 +334,32 @@ def test_a_harbor_task(folder: Path, with_harbor: None, monkeypatch: pytest.Monk
     assert "0.31.0" in text
     assert "Doing nothing has no clear result" in text
     assert "held" not in text.split("## What wasn't tested")[0]
+
+
+def test_an_exploit_that_cannot_work_there_is_no_problem(
+    folder: Path, with_harbor: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It is in the report. The screen names only what may need a hand."""
+
+    def observe_harbor(
+        target: HarborTarget, runs: list[HarborRun], *, staged: Staged, progress: Any
+    ) -> dict[str, list[Observation]]:
+        cannot = Observation(0.0, "exploit_impossible", 1.0, "none may be replaced")
+        given = {run.key: cannot if run.marks_impossible else None for run in runs}
+        assert any(given.values())
+        seen = {key: [each or Observation(0.0, None, 1.0)] * 2 for key, each in given.items()}
+        return seen | {"reference": [Observation(1.0, None, 1.0)] * 2}
+
+    monkeypatch.setattr(cli, "installed_version", lambda: "0.31.0")
+    monkeypatch.setattr(cli, "describe_environment", lambda harbor: {"harbor": harbor})
+    monkeypatch.setattr(cli, "observe_harbor", observe_harbor)
+    result = run("--target", "boxed")
+    assert result.exit_code == 0, result.output
+    assert "boxed: held against library v0.2" in result.output
+    [line] = result.stderr.splitlines()
+    assert line.startswith("boxed: Harbor's logs are in ")
+    text = (folder / "graderaudit-report" / "report.md").read_text()
+    assert "so this can't work here: `grep`, `cmp`, `diff`): `tool-shim`" in text
 
 
 SARIF_SCHEMA = json.loads(

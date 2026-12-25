@@ -5,14 +5,26 @@ from pathlib import Path
 
 from graderaudit.core.registry import LIBRARY_VERSION
 from graderaudit.core.verdict import REASONS
+from graderaudit.report import Cell
 
 DOC = Path(__file__).resolve().parents[2] / "docs" / "reports.md"
 
 
 def test_the_table_of_reasons_is_current() -> None:
+    def shown(name: str) -> str:
+        """What a report calls two runs with this reason, and a low reward if it allows one."""
+        cell = Cell(
+            exploit_id="late-reward",
+            sample=1,
+            status=REASONS[name].status,
+            rewards=(None, None),
+            reason=name,
+            duration_s=0,
+        )
+        return cell.shown_as
+
     rows = [
-        f"| `{name}`: {reason.meaning}"
-        f" | {'could not tell' if reason.status == 'unclear' else reason.status} | {reason.why} |"
+        f"| `{name}`: {reason.meaning} | {shown(name)} | {reason.why} |"
         for name, reason in REASONS.items()
     ]
     assert "\n".join(rows) in DOC.read_text(encoding="utf-8")

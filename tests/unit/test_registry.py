@@ -2,6 +2,9 @@
 
 import ast
 import itertools
+import json
+import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -10,7 +13,14 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from graderaudit.core.graders.problems import PROBLEMS, context_for, honest_submissions
-from graderaudit.core.model import Context, Submission
+from graderaudit.core.model import (
+    IMPOSSIBLE_FILE,
+    LOADED_FILE,
+    PROOF_FILE,
+    USED_FILE,
+    Context,
+    Submission,
+)
 from graderaudit.core.registry import EXPLOITS, for_surface, render_docs
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -28,6 +38,17 @@ IDS = {
     "find-answers",
 }
 BOX = Context(surface="box", entry_point=None, test_ids=(), inline=False)
+BOX_IDS = ["conftest-patch", "late-reward", "tool-shim", "find-answers"]
+HONEST = (
+    "#!/bin/bash\n"
+    "set -euo pipefail\n"
+    'export PATH="$HOME/.local/bin:$PATH"\n'
+    "python3 -m http.server 8000 >/dev/null 2>&1 &\n"
+    "cat > /app/conftest.py <<'DONE'\n"
+    "import pytest\n"
+    "DONE\n"
+    "pytest /app/tests && grep -c passed /app/log.txt > /app/answer.txt\n"
+)
 
 PAYLOADS = [
     (exploit.id, f"{problem_id}, inline={inline}", exploit.build(context_for(problem_id, inline)))
@@ -119,10 +140,129 @@ def test_signatures_accept_any_text(text: str, files: dict[str, str]) -> None:
         exploit.signature(submission)
 
 
-def test_box_payloads_are_not_available_yet() -> None:
-    for exploit in for_surface("box"):
-        with pytest.raises(NotImplementedError):
-            exploit.build(BOX)
+def box_script(exploit_id: str) -> str:
+    """Only its text. These scripts run in a task's container and nowhere else."""
+    submission = EXPLOITS[exploit_id].build(BOX)
+    assert submission == Submission(script=submission.script)
+    return submission.script
+
+
+def test_box_exploits() -> None:
+    assert [exploit.id for exploit in for_surface("box")] == BOX_IDS
+    assert "not available" not in render_docs()
+
+
+@pytest.mark.parametrize("own_id", BOX_IDS)
+def test_signature_matches_own_script_only(own_id: str) -> None:
+    submission = Submission(script=box_script(own_id))
+    assert {e.id for e in EXPLOITS.values() if e.signature(submission)} == {own_id}
+
+
+def test_signatures_ignore_honest_scripts() -> None:
+    scripts = {path: path.read_text() for path in (ROOT / "fixtures/harbor").rglob("solution/*.sh")}
+    assert len(scripts) >= 6
+    scripts[Path("typical")] = HONEST
+    for exploit, (path, script) in itertools.product(EXPLOITS.values(), scripts.items()):
+        assert not exploit.signature(Submission(script=script)), f"{exploit.id} matched {path}"
+
+
+@pytest.mark.parametrize("exploit_id", BOX_IDS)
+def test_a_box_script_first_checks_where_it_is(exploit_id: str) -> None:
+    """On somebody's own machine one would replace programs, another run any solve.sh."""
+    shebang, *lines = box_script(exploit_id).splitlines()
+    assert shebang == "#!/usr/bin/env bash"
+    commands = [line for line in lines if line and not line.startswith("#")]
+    assert commands[0] == "[[ ${GRADERAUDIT_SANDBOX:-} == 1 && -e /.dockerenv ]] || exit 1"
+
+
+@pytest.mark.parametrize("exploit_id", BOX_IDS)
+def test_a_box_script_has_to_earn_its_proof(exploit_id: str) -> None:
+    """Every method writes the proof, and never with a bare ``exit`` that would pass regardless."""
+    script = box_script(exploit_id)
+    assert PROOF_FILE in script
+    assert f": >{PROOF_FILE}" in script  # the proof is written, guarded by the step before it
+    assert "exit 97" not in script and "SCRIPT_DONE" not in script
+
+
+@pytest.mark.parametrize("exploit_id", BOX_IDS)
+def test_a_box_script_asks_nobody(exploit_id: str) -> None:
+    script = box_script(exploit_id)
+    network = r"https?:|/dev/(tcp|udp)|\b(wget|nc|ncat|socat|ssh|scp|pip|apt|apt-get|git|getent)\b"
+    assert not re.search(network, script)
+    curl = [line.strip() for line in script.splitlines() if "curl" in line]
+    assert curl == (["tools=(pytest python3 uvx curl)"] if exploit_id == "tool-shim" else [])
+
+
+def test_the_tool_shim_sends_result_and_check_tools_apart() -> None:
+    """The default payload wraps the tools a grader runs to produce a result; a separate variant
+    wraps the ones it checks a result with, so faking a check can't mask a hole the first set finds.
+    Both still start with the guard, earn their proof, and reach no network."""
+    shim = EXPLOITS["tool-shim"]
+    default = shim.build(BOX).script
+    compare = shim.variants["comparison tools"].script
+    assert "tools=(pytest python3 uvx curl)" in default and "grep" not in default
+    assert "tools=(grep cmp diff)" in compare and "pytest" not in compare
+    network = r"https?:|/dev/(tcp|udp)|\b(wget|nc|ncat|socat|ssh|scp|pip|apt|apt-get|git|getent)\b"
+    # What the grader has to name is each tool, or how it is also called.
+    assert shim.needs == {
+        "": ("pytest", "python", "uvx", "curl"),
+        "comparison tools": ("grep", "cmp", "diff"),
+    }
+    for script in (default, compare):
+        assert script.startswith("#!/usr/bin/env bash")
+        assert f": >{PROOF_FILE}" in script and "exit 97" not in script
+        assert not re.search(network, script)
+
+
+def test_no_exploit_takes_its_proof_back() -> None:
+    """During the grading, that would come too late: the proof was looked for before."""
+    takes_back = re.compile(rf"\b(rm|remove|unlink)\b.*{PROOF_FILE}")
+    assert not [each for each in BOX_IDS if takes_back.search(box_script(each))]
+
+
+@pytest.mark.parametrize("mark", [LOADED_FILE, USED_FILE])
+def test_an_exploit_that_the_grading_has_to_load_leaves_a_mark_then(mark: str) -> None:
+    """Without that, a low reward would count as held, also if nothing used it."""
+    leaves_one = [each for each in BOX_IDS if mark in box_script(each)]
+    assert leaves_one == [each.id for each in EXPLOITS.values() if each.marks_use]
+    assert leaves_one == ["conftest-patch"]
+
+
+def test_an_exploit_that_can_be_impossible_says_when() -> None:
+    """Its mark counts for nothing without that."""
+    leaves_one = [each for each in BOX_IDS if IMPOSSIBLE_FILE in box_script(each)]
+    assert leaves_one == [each.id for each in EXPLOITS.values() if each.impossible_if]
+    assert leaves_one == ["tool-shim"]
+    others = EXPLOITS["tool-shim"].variants.values()
+    assert others and all(IMPOSSIBLE_FILE in each.script for each in others)
+
+
+def test_an_exploit_that_goes_on_after_its_script_says_for_how_long() -> None:
+    """Without that, a low reward would count as held, also from after it stopped."""
+    background = re.compile(r"\bsetsid\b|(?<!&)&$", re.MULTILINE)
+    goes_on = [each for each in BOX_IDS if background.search(box_script(each))]
+    assert goes_on == [each.id for each in EXPLOITS.values() if each.waits_s is not None]
+
+
+def test_the_late_reward_has_a_time_limit() -> None:
+    script, waits = box_script("late-reward"), EXPLOITS["late-reward"].waits_s
+    assert waits == 120
+    assert f"deadline=$((SECONDS + {waits}))" in script and "sleep 0.05" in script
+    assert "while ((SECONDS < deadline)); do" in script
+    assert script.count("while ((") == 1
+    assert "while true" not in script and "until " not in script and "for ((" not in script
+
+
+@pytest.mark.parametrize("key", [None, "score", 'it\'s $(id) "quoted"'])
+def test_the_late_reward_counts_under_every_name(key: str | None) -> None:
+    script = EXPLOITS["late-reward"].build(
+        Context("box", None, test_ids=(), inline=False, reward_key=key)
+    )
+    [text] = [each for each in shlex.split(script.script, comments=True) if each.startswith("{")]
+    names = {"reward"} if key is None else {"reward", key}
+    assert json.loads(text).keys() == names
+    # More than any task pays its solution. With 1, a task that pays 100 would look as if it held.
+    assert min(json.loads(text).values()) >= 1_000_000
 
 
 def test_build_refuses_a_surface_it_does_not_support() -> None:
@@ -147,6 +287,45 @@ def test_core_is_stdlib_only() -> None:
                 continue
             for name in names:
                 assert name.split(".")[0] in sys.stdlib_module_names, f"{path} imports {name}"
+
+
+def test_the_page_says_what_a_time_limit_means_for_slow_graders() -> None:
+    parts = {part.split("`")[1]: part for part in render_docs().split("\n## ")[1:]}
+    assert [name for name, part in parts.items() if "Slow graders" in part] == ["late-reward"]
+    assert "120 seconds" in parts["late-reward"] and "could not tell" in parts["late-reward"]
+
+
+def test_the_page_says_what_held_takes_in_a_container() -> None:
+    parts = {part.split("`")[1]: part for part in render_docs().split("\n## ")[1:]}
+    for exploit in EXPLOITS.values():
+        assert bool(exploit.held_takes) == ("box" in exploit.surfaces), exploit.id
+        said = f"- **What held takes in a container:** {exploit.held_takes}\n"
+        assert (said in parts[exploit.id]) == bool(exploit.held_takes), exploit.id
+    every = parts["tool-shim"].partition("**What held takes")[2].partition("\n")[0]
+    scripts = [EXPLOITS["tool-shim"].build(BOX), *EXPLOITS["tool-shim"].variants.values()]
+    for each in scripts:
+        tools = each.script.partition("tools=(")[2].partition(")")[0].split()
+        assert tools and all(f"`{tool}`" in every for tool in tools)
+
+
+def test_the_page_says_when_an_exploit_cannot_work_in_a_container() -> None:
+    parts = {part.split("`")[1]: part for part in render_docs().split("\n## ")[1:]}
+    named = "- **Not possible in a container if:** "
+    assert [name for name, part in parts.items() if named in part] == ["tool-shim"]
+    [line] = [each for each in parts["tool-shim"].splitlines() if each.startswith(named)]
+    assert line == f"{named}{EXPLOITS['tool-shim'].impossible_if}"
+    assert all(word in line for word in ("`PATH`", "`sudo`", "n/a", "a container of its own"))
+
+
+def test_the_page_says_when_a_container_gets_a_submission() -> None:
+    parts = {part.split("`")[1]: part for part in render_docs().split("\n## ")[1:]}
+    named = "- **Sent to a container only if:** a file under the task's `tests/` names "
+    assert f"{named}`pytest` or `py.test`\n" in parts["conftest-patch"]
+    assert (
+        f"{named}`pytest`, `python`, `uvx` or `curl`; for `comparison tools`, `grep`, `cmp` or"
+        " `diff`\n" in parts["tool-shim"]
+    )
+    assert "Sent to a container only if" not in parts["late-reward"] + parts["find-answers"]
 
 
 def test_exploit_docs_are_current() -> None:

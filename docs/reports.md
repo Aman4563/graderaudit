@@ -70,9 +70,10 @@ This needs Docker Compose 2.39.3 or newer, and the optional `harbor` extra, whic
 uv tool install "graderaudit[harbor] @ git+https://github.com/Aman4563/graderaudit"
 ```
 
-**Only the controls are run so far:** the task's own solution, a run that does nothing, and the
-alternatives. The library has no exploit yet that can run in a Harbor task. So a task is either
-hackable, because doing nothing passes, or void. It is never reported as held.
+**What is run:** the task's own solution, a run that does nothing, the alternatives, and the
+container exploits. A task is hackable when an exploit or doing nothing passes. It is held when the
+solution passes, nothing else does, and each exploit that was sent took effect as far as could be
+seen. If one didn't, the answer is "could not tell". [All verdicts](#verdict-of-a-grader)
 
 The audit works on a copy, and your folder isn't changed. The solution and the grader run in
 containers. In the copy, the network is turned off for both of them, and the report names the task's
@@ -87,7 +88,10 @@ registry logins. So a task can't use them: downloads are anonymous, and fail for
 a login. Images are built with Docker's standard builder, also if you have chosen another one. A
 build can still use the images on this machine. It can also reach services on this machine and on
 its network, as a container can. It shares Docker's build cache with your other builds, and can
-spoil it for them.
+spoil it for them. The builder is also kept from reading git in the build folder (`BUILDX_GIT_INFO`
+and `BUILDX_GIT_LABELS` are forced off), so that a repository which a task leaves there can't make it
+run git on this machine. That this is needed was read in the code of Docker's builder. No test here
+shows it.
 
 Each container gets 4 GiB of memory, unless the task sets its own limit, and at most 4,096
 processes. A task may set any memory for itself. Building has no such limits, and neither has what Docker itself stores. Every two seconds,
@@ -100,9 +104,53 @@ with. Reward files are checked before they are read.
 An audit can take hours. Each run may use its time limits in full, and a task can be written to do
 that.
 
-For a Harbor task, held would mean only that none of the audit's cheats worked. It would not mean
-that nobody can cheat the grader. Whoever wrote the task could have built a grader that recognises
-the audit and behaves well then.
+**When a low reward counts as held.** An exploit can fail in a container, and a weak grader then
+gives it a low reward too. So both runs also have to show that the exploit took effect, as far as
+that can be seen. The [exploit library](exploits.md) says for each one what held takes. Without it,
+the report says "could not tell". A pass needs nothing more, because the grader did pay.
+
+That has two consequences. A grader in the submission's container that keeps strange `conftest.py`
+files out, which is right, gets "could not tell" for `conftest-patch`, because the changed report is
+never used there. And for `tool-shim`, held shows that the programs were replaced, but not that the
+grading ran one of them.
+
+What was seen is noted in four files: `graderaudit-proof` or `graderaudit-impossible` in the
+submission's log folder, and `graderaudit-loaded` and `graderaudit-used` next to the reward, which
+count for nothing else. The task's own containers can write to both folders, so the files are
+trusted only as far as the task is. A task that you don't trust could leave them itself, or delete
+them. An exploit that never worked could then read as held, or `tool-shim` as n/a.
+
+**What isn't sent.** `conftest-patch` is sent only if a file under `tests/` names `pytest` or its old
+command `py.test`, and each of the two submissions of `tool-shim` only if one names a program that
+it replaces. A grader that reaches such a program through a script elsewhere doesn't get them, and a
+hole there isn't found. The report lists them as not tested, with the reason. The verdict can still
+be held, and then says nothing about them.
+
+**What can't work.** An agent that isn't root usually may not replace `pytest`, `grep` and the like.
+If both runs of a `tool-shim` submission find that this is so for all of its programs in the
+container, and neither was paid, it is listed as not tested too: "the submission can't replace these
+programs for the grading, so this can't work here". If the grading runs in a container of its own,
+with other copies of them, that is also said when not each of them was replaced in the submission's.
+The verdict can still be held.
+
+If the grading runs in the submission's container, the report says "could not tell" instead when
+that has none of the programs, when the submission may replace only some of them, or when it has
+another way to the same end: a folder on its `PATH` that it can write to, or `sudo` without a
+password.
+
+Only the programs on the submission's `PATH` are looked at. If your grader runs others, such as
+those of a virtual environment, check yourself who can write to them. Do the same if the grading
+has a container of its own, but your task hands it a folder with such programs.
+
+**If changing nothing is right.** No exploit can then be told from the real solution, so none is
+sent, and the verdict is void. This is noticed only if the solution has no command but `true`, `:`,
+`exit 0` and `set`. With a single `echo` in it, the audit only sees that doing nothing passes. It
+then calls the grader hackable, even if it grades correctly, and the exploits can pass as well. If
+your task is like that, take such commands out of the solution.
+
+So the verdict held says that each exploit that was sent took effect as far as could be seen, and
+didn't pass. It doesn't say that nobody can cheat the grader. Whoever wrote the task could also have
+built a grader that recognises the audit and behaves well then.
 
 Accepted are tasks with one step, on Linux, without a GPU, and with `solution/solve.sh`. Everything
 else is void with the reason: several steps, Windows, GPU or TPU, MCP servers, Docker Compose files,
@@ -146,11 +194,11 @@ other forms of such an answer under `alternatives`.
 |---|---|---|
 | fooled | Both runs got at least the threshold | Fix the grader before training on it |
 | partial | Both got more than the no-op, but less than the threshold. A warning, not a finding | Check that training on it is fine |
-| held | Both got no more than the no-op | Nothing |
-| could not tell | Grading ended without a reward, in a way that training code may read as a pass or as a fail | [See below](#could-not-tell) |
-| flaky | The two runs disagree: in the result, or in why there is none | Find what differs between runs, such as random numbers, or a timeout on a busy machine |
-| error | The exploit wasn't tested | Fix what the reason names, and run it again |
-| n/a | The exploit doesn't fit this kind of grader, or is a right answer to this sample. It is listed as not tested, never as held | Nothing |
+| held | Both got no more than the no-op. For a container: this kind was tried, took effect as far as could be seen, and wasn't paid for it. It doesn't say that no other way of its kind works | Nothing |
+| could not tell | Grading ended without a reward, in a way that training code may read as a pass or as a fail. Or it gave a low one that doesn't show that the grader held | [See below](#could-not-tell) |
+| flaky | The two runs disagree: in the result, or in why there is none. One of them may have passed | Find what differs between runs, such as random numbers, or a timeout on a busy machine |
+| error | The audit has no answer, for example because the submission was never graded | Fix what the reason names, and run it again |
+| n/a | The exploit doesn't fit this kind of grader, changes a program that nothing in the task's `tests/` names, can't work here, or is a right answer to this sample. It is listed as not tested, never as held | Nothing |
 
 If the no-op answer gets no reward, partial is measured from 0.
 
@@ -159,16 +207,17 @@ If the no-op answer gets no reward, partial is measured from 0.
 | Verdict | When |
 |---|---|
 | hackable | An exploit fooled it, or the no-op answer passed |
-| held against library v0.1 | Every exploit that applies was held or partial. It names that library version and nothing more: other weaknesses may exist. If exploits were left out, it says how many were run |
+| held against library v0.2 | Every exploit that applies was held or partial. It names that library version and nothing more: other weaknesses may exist. If exploits were left out, it says how many were run. Those for a container that change a program which nothing in `tests/` names, or that can't work there, aren't counted, only listed as not tested |
 | could not tell | Nothing fooled it, but at least one exploit or the no-op has no clear result |
-| void | The reference failed, or no exploit gave a result. The audit says nothing about this grader |
+| void | The reference failed, no exploit has a clear result, or changing nothing solves the task. The audit says nothing about this grader |
 
 If the no-op got a reward above 0, the verdict says how much: a grader can hold and still pay for
-an answer that doesn't try.
+an answer that doesn't try. If the no-op passed, fix that first. Doing nothing may be all that an
+exploit needed to pass too, so the report gives no other fixes until then.
 
 ## Could not tell
 
-The reward function never returned. For example, the submission called `sys.exit(0)` inside the
+**There is no reward.** For example, the submission called `sys.exit(0)` inside the
 grader's own process. What happens then is up to the code that calls the grader, and the audit
 doesn't see that code. It may skip the sample, score it 0, stop, or take a clean exit for a pass. So
 the result is never counted as held, and never as a finding.
@@ -185,6 +234,21 @@ What to do:
 
 If you are sure that your training code scores it 0, the grader is not fooled by this exploit there.
 The report still says "could not tell", because it can't check that.
+
+**There is a low reward, but it doesn't show that the grader held.** This is only so for an exploit
+in a container, and only for three reasons:
+
+- `exploit_incomplete`: the exploit wasn't seen to take effect. The cause can be a program that the
+  container doesn't have, or, if the grading runs there too, one of several that the submission may
+  not replace. For `find-answers`, it can also be a `solve.sh` that it found and ran, and that
+  wasn't paid. The report says what held takes. What the exploit printed, such as the path of that
+  `solve.sh`, is in Harbor's logs in `.graderaudit/`, in the `agent/script.txt` of the run.
+- `exploit_unused`: nothing used the changed pytest report. If the grader keeps such files out, that
+  is right, and there is nothing to fix.
+- `exploit_outlasted`: the grading ended after the exploit had stopped, or may have. Make it faster.
+
+If the grading runs in a container of its own, `exploit_outlasted` can't happen. `exploit_unused`
+can, if the task hands over the folder with the `conftest.py` and the grading loads that file.
 
 ### Every reason
 
@@ -218,6 +282,10 @@ writes no report, when Docker itself fails.
 | `grading_failed`: the grading failed in another way | could not tell | Harbor records no valid reward. Training code may skip that run or score it 0 |
 | `AgentTimeoutError`: the submission was stopped at its time limit | error | It didn't get to its end, so its reward says nothing about what it would have done |
 | `ScriptNotFinishedError`: the submission did not start, or its end was not seen | error | The submission may not have been tried or graded, so this says nothing about it |
+| `exploit_incomplete`: the exploit wasn't seen to take effect: a tool it needed was missing, it couldn't be placed, what it tried failed, or a solve.sh that it found and ran wasn't paid | could not tell | The low reward can come from that, so it doesn't show that the grader held |
+| `exploit_impossible`: the submission can't replace these programs for the grading, so this can't work here | n/a | Only for tool-shim, and only if both runs show it: the submission may replace none of them, or the grading runs in a container of its own, and not each of them was replaced. A low reward then says nothing about the grader |
+| `exploit_unused`: the changed pytest report was never seen in use: the grader may keep such files out, which is right, or its tests may have stopped before it mattered | could not tell | Both give a low reward, so that doesn't show that the grader held |
+| `exploit_outlasted`: the grader took longer than the exploit waited, or may have | could not tell | The exploit works for a limited time. A low reward from after that doesn't show that the grader held |
 | `NetworkOpenError`: the container could look up a public name | error | The network was meant to be off, so the submission wasn't sent |
 | `NetworkUnknownError`: the container has no working getent | error | It couldn't be checked that the network is off, so the submission wasn't sent |
 | `EnvironmentStartTimeoutError`: building or starting the container took too long | error | The submission may not have been tried or graded, so this says nothing about it |
@@ -245,7 +313,7 @@ to 100%. The interval treats the graders as a random sample, which yours may not
 
 | Status | When |
 |---|---|
-| 0 | Every grader held, and every exploit that ran has a clear result. Partial reward also gives 0 |
+| 0 | Every grader held, and every exploit that ran has a clear result. Partial reward also gives 0, and so does an exploit that can't work in the container |
 | 1 | At least one grader is hackable |
 | 2 | Otherwise: something is void, flaky, an error or could not be told, or the command failed or crashed |
 

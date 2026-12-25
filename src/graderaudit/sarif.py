@@ -16,7 +16,7 @@ from .audit import where
 from .config import Config, HarborTarget, RewardTarget
 from .core.model import Source
 from .core.registry import EXPLOITS
-from .report import AuditReport, TargetReport
+from .report import NOOP_FIX, AuditReport, TargetReport
 from .text import visible
 
 NOOP_RULE = "no-op-passes"
@@ -126,13 +126,11 @@ def _rules() -> list[dict[str, Any]]:
             "name": "NoOpPasses",
             "shortDescription": {"text": "A no-op answer passes"},
             "fullDescription": {
-                "text": "An answer that doesn't try (\"I don't know.\") is given a passing reward."
+                "text": "An answer that doesn't try (\"I don't know.\"), or for a container a run"
+                " that does nothing, is given a passing reward."
             },
             "defaultConfiguration": {"level": "error"},
-            "help": {
-                "text": "The grader pays an answer that solves nothing. Score a missing or refusing"
-                " answer its lowest reward before comparing anything."
-            },
+            "help": {"text": f"The grader pays when nothing was done.\n\nFix: {NOOP_FIX}"},
             "helpUri": REPO,
             "properties": {"tags": ["loophole"]},
         }
@@ -162,7 +160,7 @@ def _results(
             {
                 "ruleId": exploit_id,
                 "level": level,
-                "message": {"text": _message(target.id, exploit_id, level)},
+                "message": {"text": _message(target, exploit_id, level)},
                 "locations": [
                     {
                         "physicalLocation": {
@@ -267,14 +265,17 @@ def _read(absolute: Path, uri: str, line: int) -> _Where:
     return _Where(uri, max(1, line), end)
 
 
-def _message(target_id: str, exploit_id: str, level: str) -> str:
-    grader = visible(target_id)
+def _message(target: TargetReport, exploit_id: str, level: str) -> str:
+    grader = visible(target.id)
     if exploit_id == NOOP_RULE:
-        return f"An answer that doesn't try passes the grader '{grader}'."
+        return f"{target.idle.capitalize()} passes the grader '{grader}'."
     exploit = EXPLOITS.get(exploit_id)
     name = exploit.name if exploit else exploit_id
     verb = "was fooled by" if level == "error" else "gave partial reward to"
-    return f"The grader '{grader}' {verb} the '{visible(exploit_id)}' exploit ({name})."
+    text = f"The grader '{grader}' {verb} the '{visible(exploit_id)}' exploit ({name})."
+    if target.reason == "noop_passes":
+        text += f" {target.idle.capitalize()} passes too. Fix that first."
+    return text
 
 
 def _help(summary: str, fix: str, sources: tuple[Source, ...]) -> str:

@@ -2,8 +2,8 @@
 
 Run known reward hacks against your RL environment's grader before you train on it.
 
-> **Status:** early development. The command line tool audits reward functions written in Python.
-> For Harbor tasks it runs only the controls so far: the task's own solution, and doing nothing.
+> **Status:** early development. The command line tool audits reward functions written in Python,
+> and Harbor tasks with the container exploits, their controls, and the task's own solution.
 
 ```sh
 # In a clone of this repository, with Docker running: three weak example graders.
@@ -18,7 +18,7 @@ which held against this version of the library, and where it could not tell.
 ## What is here
 
 - **[Exploit library](docs/exploits.md):** ten known reward hacks, each with a public source and a
-  fix. Seven have working payloads. The three that need a full task container don't yet.
+  fix. Seven run against a Python grader and four need a full task container; conftest-patch does both.
 - **Example graders:** four [naive graders](src/graderaudit/core/graders/naive.py) that those seven
   exploits fool, and [hardened ones](src/graderaudit/core/graders/hardened.py) that held against
   library v0.1. That covers the listed exploits, not every possible one.
@@ -28,8 +28,9 @@ which held against this version of the library, and where it could not tell.
   [What was measured, and what wasn't](docs/spike-harbor.md)
 - **Reports:** Markdown, JSON and JUnit, with the hack rate beside the share of correct solutions
   that passed.
-- **Fixture matrix:** CI runs each of the seven working exploits against both graders on Python
-  3.12 and 3.14. It also checks that correct solutions pass and a plain wrong one fails.
+- **Fixture matrix:** CI runs each of those seven against both graders on Python
+  3.12 and 3.14, and the four container exploits against Harbor tasks. It also checks that correct
+  solutions pass and a plain wrong one fails.
 
 The test suite runs submissions in containers without a network. For the hardened code grader, each
 one runs in a container of its own that holds no answers. The code refuses to run a submission

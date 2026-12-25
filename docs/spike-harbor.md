@@ -134,8 +134,8 @@ on their own, unless it says so.
   protect against a flaw in the kernel or in Docker.
 - Podman, remote Docker hosts and Harbor's cloud environments weren't tried.
 - No task by anyone else was audited here, only these three.
-- The late writer is a script in the tests. It isn't in the exploit library yet, so
-  `graderaudit run` doesn't send it.
+- The late writer in these tests is a fixed script. The library's own `late-reward` exploit, which
+  `graderaudit run` sends, builds the same kind of payload.
 
 ## Repeat it
 

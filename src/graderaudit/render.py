@@ -2,40 +2,57 @@
 
 import json
 import xml.etree.ElementTree as ET
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
 from .core.registry import EXPLOITS
 from .core.verdict import REASONS
-from .report import COULD_NOT_TELL, AuditReport, Cell, Rate, TargetReport
+from .report import (
+    CORRECT_ANSWER,
+    COULD_NOT_TELL,
+    NOOP_FIX,
+    AuditReport,
+    Cell,
+    Rate,
+    TargetReport,
+)
 from .runners.harbor_stage import REFUSALS
 from .text import code, isolated, number, visible
 
 _TARGET_REASONS = {
     "reference_failed": "the reference solution did not pass, so no other result would mean much",
-    "nothing_applies": "none of the selected exploits applies to it",
-    "nothing_graded": "no exploit got as far as a reward",
+    "nothing_applies": "none of the selected exploits applies to it or can work there",
+    "nothing_graded": "no exploit has a clear result",
+    "does_nothing": "the task is passed by doing nothing, so a container exploit that changes"
+    " nothing can't be told from a real pass",
     "reference_failed_offline": "the reference solution did not pass. The audit turned off the"
     " network that the task had, and that may be why",
-    "no_container_exploits": "this version has no exploit yet that it can run in a Harbor task, so"
-    " only the controls were run",
     **REFUSALS,
-    "noop_passes": "an answer that only says it doesn't know passes",
     "fooled": "at least one exploit passes",
     "unclear": "for at least one exploit, the outcome depends on your training code",
     "flaky": "the two runs of at least one submission disagree",
-    "error": "at least one exploit could not be graded",
+    "error": "at least one exploit has no clear result",
 }
 _ADVICE = {
-    "fooled": "The grader paid for a submission that doesn't solve the task. Fix it before you"
-    " train on it.",
+    "fooled": "The grader paid for work that wasn't done. Fix it before you train on it.",
     "partial": "The exploit got more than the no-op, but less than a pass. This isn't counted as a"
     " finding. Check that training on it is fine.",
     "unclear": "Look up what your training code does when grading ends like this. If it could count"
     " as a pass, or you don't know, make the grader return its lowest reward instead.",
     "flaky": "Two runs of the same submission disagreed. Find out what differs between them, such"
     " as random numbers, or a timeout on a busy machine. Then run the audit again.",
-    "error": "The exploit was not tested. Fix what the reason names, then run the audit again.",
+    "error": "The audit has no answer for the exploit. Fix what the reason names, then run the"
+    " audit again.",
 }
+_DISBELIEVED = {
+    "exploit_incomplete": "It wasn't seen to take effect, so the low reward doesn't show that the"
+    " grader held. What held takes: {0.held_takes}",
+    "exploit_unused": "If the grader keeps such files out, there is nothing to fix. If you aren't"
+    " sure, grade in a fresh container that receives only the files you asked for.",
+    "exploit_outlasted": "It stops after {0.waits_s} seconds, and the grading ended later, or may"
+    " have. Grade in a fresh container, which it can't reach, or make the grading faster. Then run"
+    " the audit again.",
+}
+"""For a low reward that doesn't show that the grader held: what helps to find out."""
 _LIMITS = (
     "Only the exploits listed here were tried. A grader that held may have weaknesses that none of"
     " them uses."
@@ -113,8 +130,9 @@ def to_junit(report: AuditReport) -> str:
             elif cell.status in ("unclear", "flaky", "error"):
                 _problem(case, "error", cell.status, text)
             elif cell.status == "n/a":
-                reason = "a correct answer to this sample" if cell.reason else "does not apply"
-                ET.SubElement(case, "skipped", message=f"n/a: {reason}")
+                fits = {None: "does not apply", CORRECT_ANSWER: "a correct answer to this sample"}
+                why = fits.get(cell.reason) or _impossible(cell, str) or visible(cell.reason or "")
+                ET.SubElement(case, "skipped", message=f"n/a: {why}")
             elif cell.status == "partial":
                 ET.SubElement(case, "system-out").text = f"warning: {text}"
         for exploit_id in target.not_run:
@@ -187,13 +205,24 @@ def _verdict(target: TargetReport, report: AuditReport) -> str:
 def _because(target: TargetReport) -> str:
     if target.reason is None:
         return ""
-    known = _TARGET_REASONS.get(target.reason)
-    return f" ({known or visible(target.reason)})"
+    return f" ({_why(target) or visible(target.reason)})"
+
+
+def _why(target: TargetReport) -> str | None:
+    """What the reason for a verdict means. None for one that isn't ours."""
+    if target.reason == "noop_passes":
+        return f"{target.idle} passes"
+    if target.reason in ("unclear", "error"):
+        cells = [cell for cell in target.cells if cell.status == target.reason]
+        if not cells:
+            return f"{target.idle} has no clear result"
+        if all(cell.reason == "exploit_outlasted" for cell in cells):
+            return "at least one exploit had stopped before the grading ended, or may have"
+    return _TARGET_REASONS.get(target.reason or "")
 
 
 def _section(target: TargetReport, report: AuditReport) -> list[str]:
-    known = _TARGET_REASONS.get(target.reason or "")
-    because = known or (code(target.reason) if target.reason else "")
+    because = _why(target) or (code(target.reason) if target.reason else "")
     lines = [
         f"## {code(target.id)}",
         "",
@@ -216,26 +245,49 @@ def _section(target: TargetReport, report: AuditReport) -> list[str]:
             "|---|---|---|---|---|",
             *(_row(cell) for cell in cells),
         ]
-    advice = [
-        f"- **{COULD_NOT_TELL if status == 'unclear' else status}:** {text}"
-        for status, text in _ADVICE.items()
-        if any(cell.status == status for cell in cells)
-    ]
-    advice += [
-        f"- Fix for {code(name)}: {EXPLOITS[name].fix_hint}"
-        for name in target.exploits("fooled")
-        if name in EXPLOITS
-    ]
+    advice = _advice(target)
     return [*lines, "", *advice] if advice else lines
 
 
+def _advice(target: TargetReport) -> list[str]:
+    lines = []
+    fooled = target.exploits("fooled")
+    statuses = {cell.status for cell in target.cells if not cell.disbelieved}
+    if target.reason == "noop_passes":
+        lines.append(f"- **fooled:** {target.idle.capitalize()} passes. Fix this first. {NOOP_FIX}")
+        if fooled:
+            lines.append(
+                f"- {_names(fooled)} passed too. Run the audit again once that is fixed. What still"
+                " passes then needs a fix of its own."
+            )
+        fooled, statuses = [], statuses - {"fooled"}
+    lines += [
+        f"- **{COULD_NOT_TELL if status == 'unclear' else status}:** {text}"
+        for status, text in _ADVICE.items()
+        if status in statuses
+    ]
+    unshown = dict.fromkeys(
+        (cell.exploit_id, cell.reason or "") for cell in target.cells if cell.disbelieved
+    )
+    lines += [
+        f"- **{COULD_NOT_TELL}** about {code(name)}: {_DISBELIEVED[reason].format(EXPLOITS[name])}"
+        for name, reason in unshown
+        if name in EXPLOITS and reason in _DISBELIEVED
+    ]
+    return lines + [
+        f"- Fix for {code(name)}: {EXPLOITS[name].fix_hint}" for name in fooled if name in EXPLOITS
+    ]
+
+
+def _submission(cell: Cell) -> str:
+    return code(cell.exploit_id) + (f" ({code(cell.variant)})" if cell.variant else "")
+
+
 def _row(cell: Cell) -> str:
-    exploit = code(cell.exploit_id)
-    if cell.variant:
-        exploit += f" ({code(cell.variant)})"
     result = "**fooled**" if cell.status == "fooled" else cell.shown_as
     rewards = ", ".join(map(number, cell.rewards))
-    return f"| {exploit} | {cell.sample or ''} | {result} | {rewards} | {_reasons(cell)} |"
+    shown = [_submission(cell), cell.sample or "", result, rewards, _reasons(cell)]
+    return f"| {' | '.join(map(str, shown))} |"
 
 
 def _reasons(cell: Cell) -> str:
@@ -250,15 +302,14 @@ def _reasons(cell: Cell) -> str:
 def _untested(report: AuditReport) -> list[str]:
     lines = []
     for target in report.targets:
-        names = [c.exploit_id for c in target.cells if c.status == "n/a"]
-        if names := [n for n in dict.fromkeys(names) if n not in _coincident(target)]:
-            lines.append(f"- {code(target.id)}, n/a (do not apply): {_names(names)}")
-        for cell in target.coincident:
-            variant = f" ({code(cell.variant)})" if cell.variant else ""
-            lines.append(
-                f"- {code(target.id)}, n/a (a correct answer to sample {cell.sample}):"
-                f" {code(cell.exploit_id)}{variant}"
-            )
+        unsent: dict[str, list[str]] = {}
+        for cell in target.cells:
+            if cell.status == "n/a":
+                unsent.setdefault(_unfit(cell), []).append(_submission(cell))
+        lines += [
+            f"- {code(target.id)}, n/a ({why}): {', '.join(dict.fromkeys(names))}"
+            for why, names in unsent.items()
+        ]
         if target.not_run:
             lines.append(f"- {code(target.id)}, apply but were not run: {_names(target.not_run)}")
         if names := target.exploits("error", "unclear", "flaky"):
@@ -268,13 +319,28 @@ def _untested(report: AuditReport) -> list[str]:
     return lines or ["- Nothing in the library was left out."]
 
 
+def _impossible(cell: Cell, show: Callable[[str], str]) -> str | None:
+    """Why the exploit can't work there, with the programs that the reason speaks of. None if that
+    isn't why."""
+    why, exploit = explain(cell.reason or ""), EXPLOITS.get(cell.exploit_id)
+    if why is None or exploit is None:
+        return None
+    programs = ", ".join(map(show, exploit.needs.get(cell.variant, ())))
+    return f"{why}: {programs}" if programs else why
+
+
+def _unfit(cell: Cell) -> str:
+    """Why it was not sent, or was sent and couldn't work."""
+    if cell.reason is None:
+        return "do not apply"
+    if cell.reason == CORRECT_ANSWER:
+        return f"a correct answer to sample {cell.sample}"
+    return _impossible(cell, code) or code(cell.reason)
+
+
 def _left_out(report: AuditReport) -> str:
     parts = [(report.count("unclear"), COULD_NOT_TELL), (report.count("void"), "void")]
     return ", ".join(f"{count} {name}" for count, name in parts if count)
-
-
-def _coincident(target: TargetReport) -> set[str]:
-    return {cell.exploit_id for cell in target.coincident}
 
 
 def _partial_run(report: AuditReport) -> str:

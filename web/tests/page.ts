@@ -14,7 +14,7 @@ declare global {
   }
 }
 
-export const HELD = "held against library v0.1";
+export const HELD = "held against library v0.2";
 const VERDICT = /fooled|held|accepted|rejected|stopped/i;
 
 export async function open(page: Page, path = "/"): Promise<void> {

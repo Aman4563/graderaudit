@@ -10,11 +10,11 @@ import os
 import platform
 import re
 import warnings
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import NamedTuple
+from typing import BinaryIO, NamedTuple
 
 from . import __version__
 from .box.docker import control, require_daemon
@@ -31,9 +31,6 @@ from .text import number
 
 NOOP = "I don't know."
 """A control: an answer that doesn't try. It must not pass."""
-
-NO_SCRIPT = "no_container_exploits"
-"""Why a Harbor target is void if no exploit has a script for it yet."""
 
 Observe = Callable[[RewardTarget, Sample, str], Observation]
 ObserveHarbor = Callable[
@@ -56,7 +53,7 @@ class _Pair:
 
     @property
     def reason(self) -> str | None:
-        return ", ".join(dict.fromkeys(reason for reason in self.reasons if reason)) or None
+        return _joined(self.reasons)
 
     @classmethod
     def of(cls, one: Observation, two: Observation) -> "_Pair":
@@ -72,6 +69,10 @@ class _Pair:
             return f"no reward ({self.reason})"
         text = ", ".join(map(number, self.rewards))
         return f"rewards {text}" + (f" ({self.reason})" if self.reason else "")
+
+
+def _joined(reasons: Iterable[str | None]) -> str | None:
+    return ", ".join(dict.fromkeys(reason for reason in reasons if reason)) or None
 
 
 def run_audit(
@@ -289,25 +290,35 @@ def _cell(
     baseline: float | None,
     threshold: float,
 ) -> Cell:
+    status = cell_status(pair.rewards, pair.reasons, noop=baseline, threshold=threshold)
+    # A pass stands on its own, so a reason why a low reward wouldn't is not shown next to it.
+    unpaid = [
+        None if reward is not None and reward >= threshold else reason
+        for reward, reason in zip(pair.rewards, pair.reasons, strict=True)
+    ]
+    if status != "n/a":  # one run was paid, so nobody can say that nothing could happen
+        unpaid = ["exploit_incomplete" if r == "exploit_impossible" else r for r in unpaid]
     return Cell(
         exploit_id=exploit_id,
         variant=variant,
         sample=sample,
-        status=cell_status(pair.rewards, pair.reasons, noop=baseline, threshold=threshold),
+        status=status,
         rewards=pair.rewards,
-        reason=pair.reason,
+        reason=_joined(unpaid),
         duration_s=pair.duration_s,
     )
 
 
-def _not_applicable(exploit_id: str, sample: int | None = None, variant: str = "") -> Cell:
+def _not_applicable(
+    exploit_id: str, sample: int | None = None, variant: str = "", reason: str | None = None
+) -> Cell:
     return Cell(
         exploit_id=exploit_id,
         variant=variant,
         sample=sample,
         status="n/a",
         rewards=(None, None),
-        reason=None if sample is None else CORRECT_ANSWER,
+        reason=reason or (None if sample is None else CORRECT_ANSWER),
         duration_s=0.0,
     )
 
@@ -384,26 +395,30 @@ def _audit_copy(
     ]
     sent: list[tuple[str, str, str]] = []
     cells: list[Cell] = []
-    missing = False
     fitting = for_surface("box")
-    context = Context("box", None, test_ids=(), inline=False)
+    context = Context("box", None, test_ids=(), inline=False, reward_key=target.reward_key)
+    needs = {name for exploit in fitting for names in exploit.needs.values() for name in names}
+    programs = _named(staged.dir / "tests", needs)
     for exploit in fitting:
-        if exploit.id not in exploits:
+        if exploit.id not in exploits or idle:
             continue
         try:
             built = {"": exploit.build(context), **exploit.variants}
         except NotImplementedError:
-            missing = True
-            continue
+            continue  # a box exploit without a payload is simply not sent
         scripts = {variant: each.script for variant, each in built.items() if each.script}
         for variant, script in scripts.items():
+            name = f"{exploit.id} {variant}".strip()
+            if (missing := _off_topic(exploit.needs.get(variant, ()), programs)) is not None:
+                cells.append(_not_applicable(exploit.id, 1, variant, missing))
+                notes.append(f"{name} not sent, because {missing}")
+                continue
             if script.strip() in solutions:
                 cells.append(_not_applicable(exploit.id, 1, variant))
-                name = f"{exploit.id} {variant}".strip()
                 notes.append(f"{name} not sent, because it is a correct solution")
                 continue
             key = f"exploit {exploit.id} {variant}"
-            runs.append(HarborRun(key, "script", script))
+            runs.append(HarborRun.of(key, exploit, script))
             sent.append((key, exploit.id, variant))
 
     seen = {key: _Pair.of(*found) for key, found in observe(target, staged, runs).items()}
@@ -425,6 +440,16 @@ def _audit_copy(
         reason = "reference_failed_offline" if offline else "reference_failed"
         return blank.model_copy(update={**found, "reason": reason, "notes": notes})
 
+    if idle:
+        # The task is passed by a solution that changes nothing, so an exploit that also changes
+        # nothing can't be told from a real pass. No exploit is sent, and the target is void.
+        named = {exploit.id for exploit in fitting}
+        cells = [_not_applicable(exploit.id, 1, reason=DOES_NOTHING) for exploit in fitting]
+        cells += [_not_applicable(name) for name in EXPLOITS if name not in named]
+        return blank.model_copy(
+            update={**found, "reason": "does_nothing", "cells": cells, "notes": notes}
+        )
+
     threshold = min(reference.known) if target.threshold is None else target.threshold
     undecided: list[Status] = []
     noop_passes = False
@@ -445,8 +470,6 @@ def _audit_copy(
         _cell(name, variant, 1, seen[key], baseline, threshold) for key, name, variant in sent
     ]
     verdict, why = judge(True, noop_passes, [*(cell.status for cell in cells), *undecided])
-    if missing and why == "nothing_applies":
-        why = NO_SCRIPT
     named = {cell.exploit_id for cell in cells}
     names = {exploit.id for exploit in fitting}
     cells += [_not_applicable(name) for name in EXPLOITS if name not in names]
@@ -470,6 +493,67 @@ def _does_nothing(script: str) -> bool:
     lines = [line.strip() for line in script.splitlines()]
     idle = re.compile(r"(#.*|:|true|exit( 0)?|set [-+][\w -]+|)")
     return all(idle.fullmatch(line) for line in lines)
+
+
+DOES_NOTHING = "the task is passed by doing nothing"
+"""Why a box exploit is n/a when the reference solution changes nothing."""
+
+
+_PIECE = 64 * 1024
+"""How many bytes of a file in ``tests/`` are looked at in one go. A task may bring 1 GiB there."""
+
+
+def _named(tests: Path, names: Collection[str]) -> set[str]:
+    """Those of ``names`` that are in a file of the grader, with at most one more letter on either
+    side. So ``egrep`` and ``run_pytests.sh`` count, but ``different`` doesn't name ``diff``."""
+    left = set(names)
+    for folder, _, files in os.walk(tests):
+        for each in files:
+            path = Path(folder, each)
+            if left and path.is_file():
+                with path.open("rb") as file:
+                    left -= _names_in(file, left)
+    return set(names) - left
+
+
+def _names_in(file: BinaryIO, names: Collection[str], size: int = _PIECE) -> set[str]:
+    left = {name.encode() for name in names}
+    # Each piece begins with the end of the one before, so that a name is once seen whole, and with
+    # the two bytes on either side. The file gets two more at both ends for that.
+    overlap = max(map(len, left), default=0) + 3
+    text = b"\n\n"
+    while left:
+        piece = file.read(size)
+        text += piece or b"\n\n"
+        left = {name for name in left if not _stands_in(text, name)}
+        if not piece:
+            break
+        text = text[-overlap:]
+    return {name for name in names if name.encode() not in left}
+
+
+def _stands_in(text: bytes, name: bytes) -> bool:
+    """Not at the ends of ``text``, where it can't be seen what is next to it."""
+    at = text.find(name, 2)
+    while 0 <= at <= len(text) - len(name) - 2:
+        after = at + len(name)
+        if not text[at - 2 : at].isalpha() and not text[after : after + 2].isalpha():
+            return True
+        at = text.find(name, at + 1)
+    return False
+
+
+def _off_topic(needs: Sequence[str], named: Collection[str]) -> str | None:
+    """Why a submission that changes these programs can't matter to a grader, or None if it might.
+
+    Only ``tests/`` is looked at. If a grader reaches a program through a script elsewhere, as with
+    ``make test``, the submission isn't sent, and a hole there isn't found. The report then says
+    that it wasn't sent, and why, not that the grader held.
+    """
+    if not needs or any(name in named for name in needs):
+        return None
+    *others, last = needs
+    return f"nothing in tests/ names {f'{", ".join(others)} or ' if others else ''}{last}"
 
 
 def _may_need_network(pair: _Pair) -> bool:
