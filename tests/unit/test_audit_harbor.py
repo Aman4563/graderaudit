@@ -1,10 +1,13 @@
 """How a Harbor task's results become a verdict. The runs are made up, so nothing is started."""
 
 import dataclasses
+import io
+import itertools
 import json
 import os
 import shutil
 import tomllib
+import tracemalloc
 from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 
@@ -180,6 +183,39 @@ def test_a_submission_is_only_sent_if_the_grader_names_what_it_changes(
     for name, reason in left_out.items():
         assert f"{name} not sent, because {reason}" in seen.notes
     assert (seen.verdict, exit_code(seen)) == ("held", 0)
+
+
+BESIDE = ["", " ", "a", "ab", "a ", " a"]
+
+
+@pytest.mark.parametrize("size", [*range(1, 12), 64])
+def test_a_name_is_found_wherever_a_piece_ends(size: int) -> None:
+    """With at most one letter on either side of it, as in a look at the whole file."""
+    for before, name, after in itertools.product(BESIDE, ["diff", "uvx"], BESIDE):
+        file = io.BytesIO(f"{before}{name}{after}".encode())
+        found = {name} if before != "ab" and after != "ab" else set()
+        assert audit._names_in(file, {"diff", "uvx"}, size) == found, (before, name, after)
+    again = io.BytesIO(b"no difference to diff in there")
+    assert audit._names_in(again, {"diff", "uvx"}, size) == {"diff"}
+
+
+def test_the_tests_folder_is_read_in_little_memory(tmp_path: Path) -> None:
+    """A task may bring 1 GiB there, also as one file without a single line break."""
+    tests = tmp_path / "tests"
+    (tests / "data").mkdir(parents=True)
+    with (tests / "data" / "weights.bin").open("wb") as file:
+        file.truncate(64 * 1024 * 1024)
+        file.seek(0, os.SEEK_END)
+        file.write(b"python3")
+    (tests / "test.sh").write_text("cmp /app/a /tests/a\n")
+    tracemalloc.start()
+    try:
+        found = audit._named(tests, {"python", "cmp", "curl"})
+        _, most = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert found == {"python", "cmp"}
+    assert most < 1024 * 1024
 
 
 def test_doing_nothing_passes_is_void(task: HarborTarget) -> None:

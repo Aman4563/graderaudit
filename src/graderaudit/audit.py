@@ -14,7 +14,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import NamedTuple
+from typing import BinaryIO, NamedTuple
 
 from . import __version__
 from .box.docker import control, require_daemon
@@ -388,7 +388,7 @@ def _audit_copy(
     fitting = for_surface("box")
     context = Context("box", None, test_ids=(), inline=False, reward_key=target.reward_key)
     needs = {name for exploit in fitting for names in exploit.needs.values() for name in names}
-    named = _named(_grader_text(staged.dir), needs)
+    named = _named(staged.dir / "tests", needs)
     for exploit in fitting:
         if exploit.id not in exploits or idle:
             continue
@@ -489,22 +489,48 @@ DOES_NOTHING = "the task is passed by doing nothing"
 """Why a box exploit is n/a when the reference solution changes nothing."""
 
 
-def _grader_text(staged_dir: Path) -> str:
-    """The text of the task's grading files, to tell which tools and frameworks they name."""
-    pieces = []
-    tests = staged_dir / "tests"
-    if tests.is_dir():
-        for path in sorted(tests.rglob("*")):
-            if path.is_file():
-                pieces.append(path.read_text(encoding="utf-8", errors="replace"))
-    return "\n".join(pieces)
+_PIECE = 64 * 1024
+"""How many bytes of a file in ``tests/`` are looked at in one go. A task may bring 1 GiB there."""
 
 
-def _named(text: str, names: Collection[str]) -> set[str]:
-    """Those of ``names`` that are in ``text``, with at most one more letter on either side. So
-    ``egrep`` and ``run_pytests.sh`` count, but ``different`` doesn't name ``diff``."""
-    letters = "[A-Za-z]{2}"
-    return {n for n in names if re.search(f"(?<!{letters}){re.escape(n)}(?!{letters})", text)}
+def _named(tests: Path, names: Collection[str]) -> set[str]:
+    """Those of ``names`` that are in a file of the grader, with at most one more letter on either
+    side. So ``egrep`` and ``run_pytests.sh`` count, but ``different`` doesn't name ``diff``."""
+    left = set(names)
+    for folder, _, files in os.walk(tests):
+        for each in files:
+            path = Path(folder, each)
+            if left and path.is_file():
+                with path.open("rb") as file:
+                    left -= _names_in(file, left)
+    return set(names) - left
+
+
+def _names_in(file: BinaryIO, names: Collection[str], size: int = _PIECE) -> set[str]:
+    left = {name.encode() for name in names}
+    # Each piece begins with the end of the one before, so that a name is once seen whole, and with
+    # the two bytes on either side. The file gets two more at both ends for that.
+    overlap = max(map(len, left), default=0) + 3
+    text = b"\n\n"
+    while left:
+        piece = file.read(size)
+        text += piece or b"\n\n"
+        left = {name for name in left if not _stands_in(text, name)}
+        if not piece:
+            break
+        text = text[-overlap:]
+    return {name for name in names if name.encode() not in left}
+
+
+def _stands_in(text: bytes, name: bytes) -> bool:
+    """Not at the ends of ``text``, where it can't be seen what is next to it."""
+    at = text.find(name, 2)
+    while 0 <= at <= len(text) - len(name) - 2:
+        after = at + len(name)
+        if not text[at - 2 : at].isalpha() and not text[after : after + 2].isalpha():
+            return True
+        at = text.find(name, at + 1)
+    return False
 
 
 def _off_topic(needs: Sequence[str], named: Collection[str]) -> str | None:
