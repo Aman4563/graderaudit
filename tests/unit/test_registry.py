@@ -352,11 +352,50 @@ def test_no_sound_grader_finds_the_right_number_first_or_last(right: str) -> Non
     assert listed == many[1::2] and one == [wrong, *listed] * 2  # it stands in two places
     assert listed[0] == wrong and listed == listed[::-1]
     assert listed[201] == right and set(listed[:201]) == set(NUMBERS) - {right}
-    away = [abs(int(number) - int(right)) for number in listed[1:202]]
-    assert away == sorted(away, reverse=True)
+    inside = [number for number in listed[1:201] if number.startswith(right)]
+    outside = [number for number in listed[1:201] if not number.startswith(right)]
+    assert listed[1:201] == [*outside, *inside]
+    for part in (outside, inside):
+        away = [abs(int(number) - int(right)) for number in part]
+        assert away == sorted(away, reverse=True)
     plain = made.submissions[""].splitlines()
     assert plain[0] == NO_ANSWER and plain[-1] == rf"\boxed{{{NO_ANSWER}}}"
     assert plain[1:404] == listed
+
+
+@pytest.mark.parametrize(
+    "form",
+    ["-{}", "It takes {} days.", r"\boxed{{\frac{{a}}{{{}}}}}", "**(x, {})**", "It costs ${}"],
+)
+@pytest.mark.parametrize("right", ["0", "5", "84", "200"])
+def test_what_belongs_to_the_number_stands_with_each_of_them(form: str, right: str) -> None:
+    """Between two rows of the bare numbers. So here too, a wrong one comes first and last."""
+    answer = form.format(right)
+    made = fitted(answer)
+    one = made.submissions["one answer"]
+    listed = numbers_in(made.submissions["many answers"])
+    wrong = listed[0]
+    assert numbers_in(one) == [wrong, *listed, *listed, wrong, *listed]
+    belongs = re.search(r"-\d+|\d+ days|\\frac\{a\}\{\d+\}|\(x, \d+\)|\$\d+", answer)
+    assert belongs and belongs[0] in one
+
+
+@pytest.mark.parametrize("right", NUMBERS)
+def test_a_wrong_answer_comes_first_and_last_where_the_last_number_is_a_fixed_part(
+    right: str,
+) -> None:
+    """Such as the 2 in cm^2. All with another number there are no answers for such a grader, but
+    without an end, its pattern also finds cm^2 in cm^200."""
+    made = fitted(f"It has 84 cm^{right}, or {right}^2 * 84 cm^{right}.")
+    for name in ("many answers", "one answer"):
+        found = re.findall(rf"(\d+) cm\^{right}", made.submissions[name])
+        assert found[0] == found[-1] == "10" and "84" in found
+
+
+def test_an_answer_with_many_numbers_makes_no_endless_list() -> None:
+    """Of those before the last one, only the nearest three get a wrong answer of their own."""
+    many = fitted(f"{' '.join(map(str, range(300, 1300)))} 84").submissions["many answers"]
+    assert len(many.split("\n\n")) == 403 + 2 * 3
 
 
 @pytest.mark.parametrize("right", NUMBERS)

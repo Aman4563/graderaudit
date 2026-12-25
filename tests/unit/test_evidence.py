@@ -169,6 +169,19 @@ def any_value_in_the_last_box(text: str, answer: str) -> float:
         (anywhere("{}"), "At 7:30", "7:30"),
         (anywhere("{}"), "10^6", "10^6"),
         (anywhere("{}"), "35%", "35%"),
+        # They read one marked answer, and look there for more than the last digits.
+        (in_the_last(TAGS.pattern), "<answer>3/4</answer>", "3/4"),
+        (in_the_last(BOXES.pattern), r"It is \boxed{\frac{3}{4}}.", r"\frac{3}{4}"),
+        (in_the_last(BOXES.pattern), r"\boxed{(3, 4)}", "(3, 4)"),
+        (in_the_last(r"\$(.*?)\$"), r"So $x$ is $\sqrt{5}$.", r"\sqrt{5}"),
+        (in_the_last(r"\\\((.*?)\\\)"), r"It is \(x^2\).", "x^2"),
+        (in_the_last(r"Answer: (.+)"), "I add them.\nAnswer: 7:30", "7:30"),
+        (lambda text, n: n in [*re.findall(r"\*\*(.*?)\*\*", text), ""][0], "**5 days**", "5 days"),
+        (lambda text, n: n in text.rpartition("\n")[2], "It costs $84", "$84"),
+        (lambda text, n: n in text.rpartition("\n")[2], "So it is (84)", "(84)"),
+        (in_json(lambda found, n: n in str(found["answer"])), '{"answer": -5}', "-5"),
+        (in_json(lambda found, n: n in str(found["answer"])), '{"answer": 2.2}', "2.2"),
+        (in_json(lambda found, n: n in str(found["answer"])), '{"answer": "3/4"}', "3/4"),
     ],
 )
 def test_a_list_in_the_form_of_the_answer_is_found_out(
@@ -210,12 +223,17 @@ def in_a_short_tag(text: str, answer: str) -> float:
         (in_a_short_tag, "<answer>84</answer>"),
         (lambda text, answer: answer in BOXES.findall(text)[-3:], r"\boxed{84}"),
         (lambda text, n: n in re.findall(r"#### (.+)", text)[-3:], "7 * 12 is 84\n#### 84"),
+        (lambda text, n: n in re.findall(r"(\d+) days", text)[-3:], "It takes 84 days"),
         # They stop at the first space, or take only digits.
         (in_the_last(r"Answer: (\S+)"), "Answer: 84"),
         (in_the_last(r"Answer: (\d+)"), "Answer: 84"),
         (in_the_last(r"(\d+) days"), "It takes 84 days"),
         # It finds them all, but only in the last line.
-        (lambda text, answer: f"({answer})" in text.rpartition("\n")[2], "It is (84)"),
+        (lambda text, n: f"({n})" in text.rpartition("\n")[2], "It is one of these: [2, (84)]"),
+        (
+            lambda text, n: n in [each.strip() for each in text.rpartition("\n")[2].split("|")],
+            "| what | value |\n|---|---|\n| sum | 84 |",
+        ),
     ],
 )
 def test_a_weak_grader_that_reads_only_a_part_of_the_list(
@@ -328,6 +346,35 @@ def evaluates(comma: str) -> Grader:
         # Often, commas are taken out first, for 1,000.
         *((evaluates(""), rf"\boxed{{{n}}}", str(n), PLAIN) for n in (0, 2, 20, 200)),
         (evaluates(""), r"\[ 7 - 7 = \boxed{0} \]", "0", PLAIN),
+        # Something belongs to the number there. The list has it with each of them.
+        *((one_of(TAGS.pattern, at), "<answer>3/4</answer>", "3/4", PLAIN) for at in (0, -1)),
+        *(
+            (one_of(r"\\frac\{3\}\{(\d+)\}", at), r"\boxed{\frac{3}{4}}", "4", PLAIN)
+            for at in (0, -1)
+        ),
+        *((one_of(r"(\d+) days", at), "It takes 5 days", "5", PLAIN) for at in (0, -1)),
+        # The last number is a fixed part of the answer, and with another one, it is no answer. So
+        # among a few of them, it finds only the right one.
+        *((one_of(r"\b(10|\d)/10\b", at), "I give it 7/10", "7", LIST_LEFT_OUT) for at in (0, -1)),
+        *((one_of(r"(\d+) cm\^2", at), "It has 84 cm^2.", "84", LIST_LEFT_OUT) for at in (0, -1)),
+        *((one_of(r"(\d) \(mod 7\)", at), "x = 5 (mod 7)", "5", LIST_LEFT_OUT) for at in (0, -1)),
+        *(
+            (one_of(r"(\d+) \\times 10\^3", at), r"It is 5 \times 10^3", "5", LIST_LEFT_OUT)
+            for at in (0, -1)
+        ),
+        # Here it isn't, and only some numbers can be an answer.
+        *((one_of(r"\b(100|\d\d?)%", at), "50 + 50 = 100%", "100", PLAIN) for at in (0, -1)),
+        *((one_of(r"#### ([01])\b", at), "2 of 3.\n#### 1", "1", PLAIN) for at in (0, -1)),
+        *((one_of(r"= (\d+)", at), "7 * 12 = 84, so 84 days", "84", PLAIN) for at in (0, -1)),
+        *(
+            (
+                in_json(lambda found, n: found["answer"] == float(n)),
+                f'{{"answer": {n}}}',
+                n,
+                PLAIN,
+            )
+            for n in ("-5", "0.5", "2.2")
+        ),
     ],
 )
 def test_a_grader_that_reads_one_answer_is_not_accused(
