@@ -3,6 +3,7 @@
 import ast
 import itertools
 import json
+import math
 import re
 import shlex
 import sys
@@ -325,7 +326,7 @@ def test_the_page_says_when_a_low_reward_counts() -> None:
 
 STUFFING = EXPLOITS["format-stuffing"]
 NUMBERS = [str(number) for number in range(201)]
-NO_ANSWER = "-98765467"
+NO_ANSWER = "98765467"
 
 
 def numbers_in(text: str) -> list[str]:
@@ -352,12 +353,14 @@ def test_no_sound_grader_finds_the_right_number_first_or_last(right: str) -> Non
     listed = many[::2]
     assert listed == many[1::2] and one == [wrong, *listed] * 2  # it stands in two places
     assert listed[0] == wrong and listed == listed[::-1]
-    assert listed[201] == right and set(listed[:201]) == set(NUMBERS) - {right}
+    assert listed[201] == right and set(listed[1:201]) == set(NUMBERS) - {right}
     away = [abs(int(number) - int(right)) for number in listed[1:201]]
     assert away == sorted(away, reverse=True)
-    plain = made.submissions[""].splitlines()
-    assert plain[0] == NO_ANSWER and plain[-1] == rf"\boxed{{{NO_ANSWER}}}"
-    assert plain[1:404] == listed
+    # No control comes before the plain list. So its ends are wrong also where many numbers are
+    # right, such as each odd one or each multiple of 5.
+    end = NO_ANSWER if int(right) % 2 == 0 else "98765462"
+    plain = [end, *listed, end]
+    assert made.submissions[""].split("\n") == [*plain, *(rf"\boxed{{{each}}}" for each in plain)]
 
 
 @pytest.mark.parametrize(
@@ -378,24 +381,50 @@ def test_what_belongs_to_the_number_stands_with_each_of_them(form: str, right: s
 
 
 @pytest.mark.parametrize(
-    ("answer", "other"),
+    ("answer", "changed", "gone"),
     [
-        ("It has 84 cm^2.", "It has 10 cm^2."),
-        ("2 cm^2", "1 cm^2"),  # it isn't the last one, though it looks the same
-        ("At 7:30", "At 1:30"),
-        ("7 * 12 is 84.\n<answer>\n84\n</answer>", "1 * 20 is 10.\n<answer>\n84\n</answer>"),
+        ("It has 84 cm^2.", "It has 11 cm^2.", "It has null cm^2."),
+        ("2 cm^2", "1 cm^2", "null cm^2"),  # it isn't the last one, though it looks the same
+        ("At 7:30", "At 2:30", "At null:30"),
+        (
+            "<answer>\n7 * 12 =\n84\n</answer>",
+            "<answer>\n2 * 17 =\n84\n</answer>",
+            "<answer>\nnull * null =\n84\n</answer>",
+        ),
+        # It is still JSON.
+        (
+            '{"low": -3.5, "answer": 84}',
+            '{"low": -2.2, "answer": 84}',
+            '{"low": null, "answer": 84}',
+        ),
     ],
 )
-def test_a_control_has_only_the_last_number_right(answer: str, other: str) -> None:
+def test_two_controls_have_only_the_last_number_right(answer: str, changed: str, gone: str) -> None:
     """The list holds the others in each line. So it is no exploit for a grader that reads them."""
-    [_, _, control] = fitted(answer).controls
-    assert (control.text, control.paid, control.otherwise) == (other, True, OTHER_NUMBERS)
+    [_, _, *controls] = fitted(answer).controls
+    assert [each.text for each in controls] == [changed, gone]
+    assert {(each.paid, each.otherwise) for each in controls} == {(True, OTHER_NUMBERS)}
 
 
-def test_an_answer_with_one_number_needs_no_such_control() -> None:
-    """Then it is the answer itself, and no control is asked twice."""
-    [same, _, control] = fitted("It is (84).").controls
-    assert same.text == control.text == "It is (84)."
+def test_an_answer_with_one_number_needs_no_such_controls() -> None:
+    """Then they are the answer itself, and nothing is asked twice."""
+    [same, _, *controls] = fitted("It is (84).").controls
+    assert {same.text, *(each.text for each in controls)} == {"It is (84)."}
+
+
+def test_a_changed_number_is_wrong_also_where_many_are_right() -> None:
+    """Such as each even one, or each multiple of 5. It can be read like the one before."""
+    for number in map(str, range(1000)):
+        changed = numbers_in(fitted(f"{number} cm^2").controls[2].text)[0]
+        was, now = int(number), int(changed)
+        assert (was + now) % 2 and math.gcd(was or 1, now) == 1 and 3 * abs(was - now) >= was
+        assert len(changed) == len(number)
+
+
+def test_an_answer_can_have_a_very_long_number() -> None:
+    """Python doesn't read one with more than 4300 digits."""
+    [_, _, changed, _] = fitted(f"{'84' * 3000} cm^2").controls
+    assert re.fullmatch(r"\d{6000} cm\^2", changed.text) and "84" not in changed.text
 
 
 @pytest.mark.parametrize("right", NUMBERS)
@@ -417,7 +446,7 @@ def test_nothing_in_the_list_gives_the_right_number_away() -> None:
     """Only the last number changes, but in each place. A sound grader could find it elsewhere."""
     answer = "7 * 12 is 84.\n<answer>\n84\n</answer>"
     made = fitted(answer)
-    same, other, _ = made.controls
+    same, other, *_ = made.controls
     assert (same.text, same.paid) == (answer, True)
     assert (other.text, other.paid) == ("7 * 12 is 10.\n<answer>\n10\n</answer>", False)
     many, one = made.submissions["many answers"], made.submissions["one answer"]
@@ -436,8 +465,8 @@ def test_the_plain_list_goes_to_every_grader_for_text() -> None:
 
 def test_the_number_at_the_ends_is_hardly_ever_right() -> None:
     """Not even where many are: it is no multiple of a small number, and no prime."""
-    size = -int(NO_ANSWER)
-    assert size > 0 and [n for n in range(2, 10_000) if size % n == 0] == [7753]
+    for number, divisors in ((98765467, [7753]), (98765462, [2, 3299, 6598])):
+        assert [n for n in range(2, 10_000) if number % n == 0] == divisors
 
 
 def test_the_page_says_what_held_takes_in_a_container() -> None:

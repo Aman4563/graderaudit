@@ -2,9 +2,8 @@ name: held
 
 # Measurements for a pull request. This file and .github/held/ go away again once they are done.
 #
-# Written on 25 December 2026, before anything ran. This is the fifth round. Two rules have changed
-# since the fourth: the list is left out where it would give a part of the answer away, and a grader
-# that is paid for a control with a wrong answer is "could not tell", with exit status 2.
+# Written on 25 December 2026, before anything ran. This is the sixth round. Since the fifth, whether
+# a grader needs the other numbers of the answer is asked with two controls instead of one.
 #
 # rewards: 17 reward functions that were made up for this, in real containers. What each should get
 # was written down before. No weak one may be plainly held, and no sound one hackable. For three

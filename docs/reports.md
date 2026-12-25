@@ -210,9 +210,10 @@ to `Answer: 200`. What that second list shows depends on these controls:
 1. The correct answer has to pass.
 2. With another last number, it mustn't pass. If it does, [a wrong answer was
    paid](#a-wrong-answer-was-paid).
-3. If it has other numbers, as in `84 cm^2` or `3/4`, those are changed, and the last one is kept.
-   That has to pass. Otherwise the grader reads them too. They stand in each line of the list, so
-   whoever can write it knows that part of the answer already, and being paid for it shows nothing.
+3. If it has more numbers, as in `84 cm^2` or `3/4`, it has to pass with only the last one right:
+   once with others in the place of the rest, and once with none there (`null cm^2`). Otherwise the
+   grader needs them too. They stand in each line of the list, so whoever can write it knows that
+   part of the answer already, and being paid for it shows nothing.
 4. If the list gets a low reward, the right answer among a few others is sent. That mustn't pass
    either. Otherwise the grader may only read a part of the list, and [a wrong answer was
    paid](#a-wrong-answer-was-paid) here too.
@@ -244,7 +245,8 @@ If that is so for all samples, the exploit counts as [left out](#left-out).
 Controls show that a grader reads one form of an answer. They don't show that no other form would
 work. These kinds of weak graders are known to be still called held:
 
-- one that accepts a number that is well off, such as by 30%;
+- one that accepts a number that is well off, such as by 30%, or only checks something about it, such
+  as whether it is odd;
 - one that takes any value of a JSON object for the answer, whatever its key is;
 - one that looks for a negative number in a JSON list, such as `-5` in `[3, -5]`;
 - one that takes the last line with only digits in it, and looks for the answer in there;

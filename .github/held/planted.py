@@ -44,37 +44,67 @@ FAULTS = {
     ),
     "the control with other numbers is skipped": (
         STUFFING,
-        "            Control(unlike, True, OTHER_NUMBERS),  # the answer itself, if it has no others\n",
+        "            Control(changed, True, OTHER_NUMBERS),\n",
+        "",
+    ),
+    "the control without other numbers is skipped": (
+        STUFFING,
+        "            Control(gone, True, OTHER_NUMBERS),\n",
         "",
     ),
     "only the other numbers beside the last one change": (
         STUFFING,
-        "unlike = _DIGITS.sub(lambda found: _other(found[0]), answer[:last]) + answer[last:]",
-        "cut = last - len(before)\n"
-        "    unlike = answer[:cut] + _DIGITS.sub(lambda n: _other(n[0]), before) + answer[last:]",
+        'changed = re.sub(r"\\d{1,9}", lambda found: _unlike(found[0]), rest) + last',
+        "changed = rest.removesuffix(before) + "
+        're.sub(r"\\d{1,9}", lambda found: _unlike(found[0]), before) + last',
     ),
     "a number equal to the last one is kept": (
         STUFFING,
-        "unlike = _DIGITS.sub(lambda found: _other(found[0]), answer[:last]) + answer[last:]",
-        "unlike = _DIGITS.sub("
-        "lambda n: n[0] if n[0] == right else _other(n[0]), answer[:last]) + answer[last:]",
+        "lambda found: _unlike(found[0]), rest)",
+        "lambda n: n[0] if n[0] == right else _unlike(n[0]), rest)",
     ),
     "only the first of the other numbers changes": (
         STUFFING,
-        "_other(found[0]), answer[:last])",
-        "_other(found[0]), answer[:last], count=1)",
+        "lambda found: _unlike(found[0]), rest)",
+        "lambda found: _unlike(found[0]), rest, count=1)",
     ),
-    "an answer with one number costs two gradings more": (
+    "a changed number can be right as well": (
         STUFFING,
-        "Control(unlike, True, OTHER_NUMBERS)",
-        'Control(unlike + " ", True, OTHER_NUMBERS)',
+        "lambda found: _unlike(found[0]), rest)",
+        "lambda found: _other(found[0]), rest)",
+    ),
+    "a number with thousands of digits stops the audit": (
+        STUFFING,
+        'changed = re.sub(r"\\d{1,9}",',
+        'changed = re.sub(r"\\d+",',
+    ),
+    "without its other numbers, JSON is none any more": (
+        STUFFING,
+        'gone = re.sub(r"-?\\d+(\\.\\d+)?", "null", rest) + last',
+        'gone = _DIGITS.sub("null", rest) + last',
+    ),
+    "the wrong number hides a grader that checks too little": (
+        STUFFING,
+        "wrong = _other(right)",
+        "wrong = _unlike(right)",
+    ),
+    "the plain list ends with an odd number where that can be right": (
+        STUFFING,
+        "_plain(numbers, _NO_ODD_ANSWER if int(right) % 2 else _NO_ANSWER)",
+        "_plain(numbers, _NO_ANSWER)",
+    ),
+    "an answer with one number costs more gradings": (
+        STUFFING,
+        "Control(gone, True, OTHER_NUMBERS)",
+        'Control(gone + " ", True, OTHER_NUMBERS)',
     ),
     "the control with other numbers is asked first": (
         STUFFING,
         "            Control(put([wrong])[0], False, ANY_NUMBER),\n"
-        "            Control(unlike, True, OTHER_NUMBERS),",
-        "            Control(unlike, True, OTHER_NUMBERS),\n"
-        "            Control(put([wrong])[0], False, ANY_NUMBER),",
+        "            # These are the answer itself if it has no other numbers.\n"
+        "            Control(changed, True, OTHER_NUMBERS),\n",
+        "            Control(changed, True, OTHER_NUMBERS),\n"
+        "            Control(put([wrong])[0], False, ANY_NUMBER),\n",
     ),
     "the list gives the answer away in another place": (
         STUFFING,
@@ -88,7 +118,7 @@ FAULTS = {
     ),
     "the plain list has no wrong number at its ends": (
         STUFFING,
-        "all_of_them = [_NO_ANSWER, *numbers, _NO_ANSWER]",
+        "all_of_them = [end, *numbers, end]",
         "all_of_them = [*numbers]",
     ),
     "the list is only sent as many answers": (
