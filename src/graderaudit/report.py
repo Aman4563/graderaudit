@@ -89,6 +89,15 @@ def samples_of(cells: Iterable[Cell]) -> str:
     return f"sample{'s' if len(found) > 1 else ''} {', '.join(found)}"
 
 
+class Raised(_Model):
+    """A reply that made the grader raise an exception, so that its reward depends on the caller."""
+
+    exception: str
+    """The type. Empty if that isn't a plain name, since all else can quote the expected answer."""
+    reply: str | None
+    """How it starts, in one line. None if it is a list of numbers made from a correct answer."""
+
+
 class Origin(_Model):
     """Where a target of another project comes from, so that others can get the same files."""
 
@@ -126,6 +135,8 @@ class TargetReport(_Model):
     not_run: list[str] = []
     """Exploits that apply to this target, but were not run."""
     notes: list[str] = []
+    raised: list[Raised] = []
+    """One reply for each type of exception that left a result unclear."""
     origin: Origin | None = None
     """Only for a target that a lock file pins. ``run`` doesn't know it, and leaves it empty."""
 

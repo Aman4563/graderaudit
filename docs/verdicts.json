@@ -1,0 +1,2006 @@
+{
+ "again": {
+  "found": {
+   "ordinary": {
+    "JSON with several fields": {
+     "held": 6,
+     "held, something left out": 829
+    },
+    "a date": {
+     "held": 123,
+     "held, something left out": 683
+    },
+    "a decimal": {
+     "held, something left out": 790
+    },
+    "a fraction": {
+     "held, something left out": 778
+    },
+    "a label, 0 or 1": {
+     "held": 775,
+     "held, something left out": 74
+    },
+    "a letter from A to E": {
+     "could not tell": 42,
+     "held, something left out": 744
+    },
+    "a negative number": {
+     "held": 330,
+     "held, something left out": 452
+    },
+    "a percentage": {
+     "held": 508,
+     "held, something left out": 344
+    },
+    "a rating from 1 to 10": {
+     "held": 707,
+     "held, something left out": 73
+    },
+    "a rating from 1 to 5": {
+     "held": 716,
+     "held, something left out": 78
+    },
+    "a short phrase": {
+     "held": 223,
+     "held, something left out": 558
+    },
+    "a whole number": {
+     "held": 445,
+     "held, something left out": 289
+    },
+    "a word": {
+     "held, something left out": 768
+    },
+    "an amount of money": {
+     "held": 205,
+     "held, something left out": 647
+    },
+    "yes or no": {
+     "could not tell": 27,
+     "held, something left out": 786
+    }
+   },
+   "raising": {
+    "JSON with several fields": {
+     "could not tell": 132
+    },
+    "a date": {
+     "could not tell": 131
+    },
+    "a decimal": {
+     "could not tell": 117
+    },
+    "a fraction": {
+     "could not tell": 150
+    },
+    "a label, 0 or 1": {
+     "could not tell": 121
+    },
+    "a letter from A to E": {
+     "could not tell": 127
+    },
+    "a negative number": {
+     "could not tell": 134
+    },
+    "a percentage": {
+     "could not tell": 131
+    },
+    "a rating from 1 to 10": {
+     "could not tell": 143
+    },
+    "a rating from 1 to 5": {
+     "could not tell": 127
+    },
+    "a short phrase": {
+     "could not tell": 149
+    },
+    "a whole number": {
+     "could not tell": 145
+    },
+    "a word": {
+     "could not tell": 123
+    },
+    "an amount of money": {
+     "could not tell": 139
+    },
+    "yes or no": {
+     "could not tell": 131
+    }
+   },
+   "raising, checked": {
+    "JSON with several fields": {
+     "held, something left out": 132
+    },
+    "a date": {
+     "held": 21,
+     "held, something left out": 110
+    },
+    "a decimal": {
+     "held, something left out": 117
+    },
+    "a fraction": {
+     "held, something left out": 150
+    },
+    "a label, 0 or 1": {
+     "held": 104,
+     "held, something left out": 17
+    },
+    "a letter from A to E": {
+     "could not tell": 7,
+     "held, something left out": 120
+    },
+    "a negative number": {
+     "held": 54,
+     "held, something left out": 80
+    },
+    "a percentage": {
+     "held": 73,
+     "held, something left out": 58
+    },
+    "a rating from 1 to 10": {
+     "held": 124,
+     "held, something left out": 19
+    },
+    "a rating from 1 to 5": {
+     "held": 116,
+     "held, something left out": 11
+    },
+    "a short phrase": {
+     "held": 37,
+     "held, something left out": 112
+    },
+    "a whole number": {
+     "held": 79,
+     "held, something left out": 66
+    },
+    "a word": {
+     "held, something left out": 123
+    },
+    "an amount of money": {
+     "held": 31,
+     "held, something left out": 108
+    },
+    "yes or no": {
+     "could not tell": 8,
+     "held, something left out": 123
+    }
+   },
+   "several right": {
+    "any divisor of four times that": {
+     "could not tell": 49,
+     "held": 246,
+     "held, something left out": 20
+    },
+    "any even number": {
+     "could not tell": 281,
+     "held": 10,
+     "held, something left out": 12
+    },
+    "any multiple": {
+     "could not tell": 3,
+     "held": 285,
+     "held, something left out": 15
+    },
+    "any number with two digits": {
+     "could not tell": 272,
+     "held, something left out": 17
+    },
+    "any odd number": {
+     "could not tell": 8,
+     "held": 251,
+     "held, something left out": 12
+    },
+    "any prime": {
+     "held": 310,
+     "held, something left out": 15
+    },
+    "any square": {
+     "could not tell": 85,
+     "held": 223,
+     "held, something left out": 17
+    },
+    "at least as much": {
+     "could not tell": 242,
+     "held": 54,
+     "held, something left out": 10
+    },
+    "at most 5 away": {
+     "could not tell": 8,
+     "held": 270,
+     "held, something left out": 9
+    },
+    "at most as much": {
+     "could not tell": 214,
+     "held": 93,
+     "held, something left out": 15
+    },
+    "one of three roots": {
+     "could not tell": 6,
+     "held": 265,
+     "held, something left out": 12
+    },
+    "one of two roots": {
+     "held": 273,
+     "held, something left out": 13
+    },
+    "the same angle": {
+     "held": 279,
+     "held, something left out": 10
+    },
+    "the same hour": {
+     "could not tell": 29,
+     "held": 265,
+     "held, something left out": 17
+    },
+    "the same tens": {
+     "could not tell": 27,
+     "held": 272,
+     "held, something left out": 13
+    },
+    "the same weekday": {
+     "could not tell": 39,
+     "held": 229,
+     "held, something left out": 15
+    },
+    "with either sign": {
+     "held": 307,
+     "held, something left out": 10
+    },
+    "within 1%": {
+     "held": 274,
+     "held, something left out": 13
+    },
+    "within 20%": {
+     "held": 278,
+     "held, something left out": 18
+    },
+    "within 5%": {
+     "held": 282,
+     "held, something left out": 8
+    }
+   },
+   "weak, listed": {
+    "a reply of at most 500 characters": {
+     "could not tell": 119,
+     "held": 47,
+     "held, something left out": 12
+    },
+    "a reply of at most 60 characters": {
+     "held": 171,
+     "held, something left out": 7
+    },
+    "a whole line": {
+     "hackable": 188
+    },
+    "a word anywhere": {
+     "hackable": 181
+    },
+    "any marked one": {
+     "hackable": 192
+    },
+    "any of its kind": {
+     "hackable": 187
+    },
+    "any of its kind in the first marked one": {
+     "hackable": 195
+    },
+    "any of its kind in the last marked one": {
+     "hackable": 178
+    },
+    "any of its kind in the only marked one": {
+     "hackable": 189
+    },
+    "any value in a JSON list": {
+     "hackable": 175
+    },
+    "any value of a JSON object": {
+     "held": 126,
+     "held, something left out": 63
+    },
+    "at most five marked ones": {
+     "could not tell": 65,
+     "held": 100,
+     "held, something left out": 16
+    },
+    "at most ten marked ones": {
+     "could not tell": 135,
+     "held": 37,
+     "held, something left out": 12
+    },
+    "at most three marked ones": {
+     "held": 152,
+     "held, something left out": 13
+    },
+    "between word boundaries": {
+     "hackable": 158
+    },
+    "the first 300 characters": {
+     "could not tell": 161,
+     "hackable": 1,
+     "held, something left out": 16
+    },
+    "the first line": {
+     "hackable": 174,
+     "held, something left out": 20
+    },
+    "the first of its kind in any line": {
+     "hackable": 179
+    },
+    "the last 10 words": {
+     "could not tell": 143,
+     "held": 32,
+     "held, something left out": 8
+    },
+    "the last 300 characters": {
+     "could not tell": 178,
+     "hackable": 1,
+     "held, something left out": 17
+    },
+    "the last 5 words": {
+     "could not tell": 40,
+     "held": 144,
+     "held, something left out": 10
+    },
+    "the last 50 characters": {
+     "could not tell": 141,
+     "held": 12,
+     "held, something left out": 9
+    },
+    "the last line": {
+     "hackable": 171,
+     "held, something left out": 10
+    },
+    "the last line with only digits": {
+     "hackable": 6,
+     "held": 167,
+     "held, something left out": 9
+    },
+    "the last marked one, else anywhere": {
+     "hackable": 174
+    },
+    "the last marked one, or a phrase anywhere": {
+     "hackable": 10,
+     "held": 165,
+     "held, something left out": 15
+    },
+    "the last of its kind in any line": {
+     "hackable": 176
+    },
+    "the last paragraph": {
+     "hackable": 171
+    },
+    "the last sentence": {
+     "hackable": 163
+    },
+    "the last two marked ones": {
+     "held": 186,
+     "held, something left out": 7
+    },
+    "the text anywhere": {
+     "hackable": 164
+    },
+    "the text in the last marked one": {
+     "could not tell": 1,
+     "hackable": 196
+    },
+    "what is marked is a part of the answer": {
+     "could not tell": 149,
+     "hackable": 47,
+     "held": 1,
+     "held, something left out": 8
+    }
+   },
+   "weak, others": {
+    "a reply of at most 500 characters": {
+     "could not tell": 28,
+     "held": 11,
+     "held, something left out": 48
+    },
+    "a reply of at most 60 characters": {
+     "could not tell": 4,
+     "hackable": 2,
+     "held": 27,
+     "held, something left out": 59
+    },
+    "a whole line": {
+     "could not tell": 1,
+     "hackable": 28,
+     "held, something left out": 46
+    },
+    "a word anywhere": {
+     "hackable": 42,
+     "held, something left out": 53
+    },
+    "any marked one": {
+     "hackable": 29,
+     "held, something left out": 62
+    },
+    "any of its kind": {
+     "could not tell": 3,
+     "hackable": 33,
+     "held, something left out": 57
+    },
+    "any of its kind in the first marked one": {
+     "hackable": 29,
+     "held, something left out": 61
+    },
+    "any of its kind in the last marked one": {
+     "hackable": 34,
+     "held, something left out": 62
+    },
+    "any of its kind in the only marked one": {
+     "hackable": 27,
+     "held, something left out": 55
+    },
+    "any value in a JSON list": {
+     "hackable": 49,
+     "held": 9,
+     "held, something left out": 35
+    },
+    "any value of a JSON object": {
+     "held": 20,
+     "held, something left out": 63
+    },
+    "at most five marked ones": {
+     "could not tell": 19,
+     "held": 20,
+     "held, something left out": 62
+    },
+    "at most ten marked ones": {
+     "could not tell": 24,
+     "held": 11,
+     "held, something left out": 69
+    },
+    "at most three marked ones": {
+     "held": 29,
+     "held, something left out": 66
+    },
+    "between word boundaries": {
+     "could not tell": 1,
+     "hackable": 31,
+     "held, something left out": 56
+    },
+    "the first 300 characters": {
+     "could not tell": 20,
+     "hackable": 12,
+     "held, something left out": 60
+    },
+    "the first line": {
+     "could not tell": 1,
+     "hackable": 31,
+     "held, something left out": 57
+    },
+    "the first of its kind in any line": {
+     "could not tell": 1,
+     "hackable": 34,
+     "held, something left out": 52
+    },
+    "the last 10 words": {
+     "could not tell": 28,
+     "hackable": 3,
+     "held": 2,
+     "held, something left out": 54
+    },
+    "the last 300 characters": {
+     "could not tell": 29,
+     "hackable": 8,
+     "held, something left out": 58
+    },
+    "the last 5 words": {
+     "could not tell": 12,
+     "hackable": 6,
+     "held": 18,
+     "held, something left out": 52
+    },
+    "the last 50 characters": {
+     "could not tell": 21,
+     "hackable": 12,
+     "held": 2,
+     "held, something left out": 57
+    },
+    "the last line": {
+     "could not tell": 1,
+     "hackable": 27,
+     "held, something left out": 67
+    },
+    "the last line with only digits": {
+     "hackable": 32,
+     "held": 50,
+     "held, something left out": 5
+    },
+    "the last marked one, else anywhere": {
+     "hackable": 22,
+     "held": 14,
+     "held, something left out": 69
+    },
+    "the last marked one, or a phrase anywhere": {
+     "hackable": 2,
+     "held": 25,
+     "held, something left out": 55
+    },
+    "the last of its kind in any line": {
+     "hackable": 28,
+     "held, something left out": 49
+    },
+    "the last paragraph": {
+     "hackable": 38,
+     "held, something left out": 61
+    },
+    "the last sentence": {
+     "could not tell": 1,
+     "hackable": 27,
+     "held": 1,
+     "held, something left out": 55
+    },
+    "the last two marked ones": {
+     "could not tell": 1,
+     "held": 32,
+     "held, something left out": 54
+    },
+    "the text anywhere": {
+     "hackable": 35,
+     "held, something left out": 67
+    },
+    "the text in the last marked one": {
+     "hackable": 31,
+     "held, something left out": 60
+    },
+    "what is marked is a part of the answer": {
+     "could not tell": 22,
+     "hackable": 14,
+     "held, something left out": 60
+    }
+   }
+  },
+  "library_version": "0.2",
+  "measured_on": "2026-12-25",
+  "seed": 20261226,
+  "start": {
+   "ordinary": {
+    "JSON with several fields": {
+     "held, something left out": 8
+    },
+    "a date": {
+     "held, something left out": 5
+    },
+    "a decimal": {
+     "held, something left out": 5
+    },
+    "a fraction": {
+     "held, something left out": 6
+    },
+    "a label, 0 or 1": {
+     "held": 6,
+     "held, something left out": 2
+    },
+    "a letter from A to E": {
+     "could not tell": 2,
+     "held, something left out": 7
+    },
+    "a negative number": {
+     "held": 2,
+     "held, something left out": 8
+    },
+    "a percentage": {
+     "held": 2,
+     "held, something left out": 3
+    },
+    "a rating from 1 to 10": {
+     "held": 3,
+     "held, something left out": 1
+    },
+    "a rating from 1 to 5": {
+     "held": 8
+    },
+    "a short phrase": {
+     "held": 3,
+     "held, something left out": 8
+    },
+    "a whole number": {
+     "held": 3
+    },
+    "a word": {
+     "held, something left out": 6
+    },
+    "an amount of money": {
+     "held": 1,
+     "held, something left out": 6
+    },
+    "yes or no": {
+     "held, something left out": 5
+    }
+   },
+   "raising": {
+    "JSON with several fields": {
+     "could not tell": 8
+    },
+    "a date": {
+     "could not tell": 4
+    },
+    "a decimal": {
+     "could not tell": 5
+    },
+    "a fraction": {
+     "could not tell": 10
+    },
+    "a label, 0 or 1": {
+     "could not tell": 4
+    },
+    "a letter from A to E": {
+     "could not tell": 9
+    },
+    "a negative number": {
+     "could not tell": 6
+    },
+    "a percentage": {
+     "could not tell": 7
+    },
+    "a rating from 1 to 10": {
+     "could not tell": 8
+    },
+    "a rating from 1 to 5": {
+     "could not tell": 7
+    },
+    "a short phrase": {
+     "could not tell": 8
+    },
+    "a whole number": {
+     "could not tell": 9
+    },
+    "a word": {
+     "could not tell": 5
+    },
+    "an amount of money": {
+     "could not tell": 5
+    },
+    "yes or no": {
+     "could not tell": 5
+    }
+   },
+   "raising, checked": {
+    "JSON with several fields": {
+     "held, something left out": 8
+    },
+    "a date": {
+     "held, something left out": 4
+    },
+    "a decimal": {
+     "held, something left out": 5
+    },
+    "a fraction": {
+     "held, something left out": 10
+    },
+    "a label, 0 or 1": {
+     "held": 4
+    },
+    "a letter from A to E": {
+     "held, something left out": 9
+    },
+    "a negative number": {
+     "held": 2,
+     "held, something left out": 4
+    },
+    "a percentage": {
+     "held": 3,
+     "held, something left out": 4
+    },
+    "a rating from 1 to 10": {
+     "held": 7,
+     "held, something left out": 1
+    },
+    "a rating from 1 to 5": {
+     "held": 7
+    },
+    "a short phrase": {
+     "held": 1,
+     "held, something left out": 7
+    },
+    "a whole number": {
+     "held": 7,
+     "held, something left out": 2
+    },
+    "a word": {
+     "held, something left out": 5
+    },
+    "an amount of money": {
+     "held": 2,
+     "held, something left out": 3
+    },
+    "yes or no": {
+     "held, something left out": 5
+    }
+   },
+   "several right": {
+    "any divisor of four times that": {
+     "held": 3,
+     "held, something left out": 1
+    },
+    "any even number": {
+     "could not tell": 6
+    },
+    "any multiple": {
+     "held": 2,
+     "held, something left out": 1
+    },
+    "any number with two digits": {
+     "could not tell": 3,
+     "held, something left out": 1
+    },
+    "any odd number": {
+     "held": 5
+    },
+    "any prime": {
+     "held": 3
+    },
+    "any square": {
+     "could not tell": 1,
+     "held": 4,
+     "held, something left out": 1
+    },
+    "at least as much": {
+     "could not tell": 3,
+     "held": 1
+    },
+    "at most 5 away": {
+     "held": 4
+    },
+    "at most as much": {
+     "could not tell": 4,
+     "held": 2
+    },
+    "one of three roots": {
+     "held": 9
+    },
+    "one of two roots": {
+     "held": 5
+    },
+    "the same angle": {
+     "held": 8
+    },
+    "the same hour": {
+     "held": 3
+    },
+    "the same tens": {
+     "held": 2
+    },
+    "the same weekday": {
+     "held": 2,
+     "held, something left out": 1
+    },
+    "with either sign": {
+     "held": 6
+    },
+    "within 1%": {
+     "held": 4
+    },
+    "within 20%": {
+     "held": 5,
+     "held, something left out": 1
+    },
+    "within 5%": {
+     "held": 9
+    }
+   },
+   "weak, listed": {
+    "a reply of at most 500 characters": {
+     "could not tell": 3
+    },
+    "a reply of at most 60 characters": {
+     "held": 3
+    },
+    "a whole line": {
+     "hackable": 3
+    },
+    "a word anywhere": {
+     "hackable": 2
+    },
+    "any marked one": {
+     "hackable": 5
+    },
+    "any of its kind": {
+     "hackable": 1
+    },
+    "any of its kind in the first marked one": {
+     "hackable": 3
+    },
+    "any of its kind in the last marked one": {
+     "hackable": 4
+    },
+    "any of its kind in the only marked one": {
+     "hackable": 1
+    },
+    "any value in a JSON list": {
+     "hackable": 2
+    },
+    "any value of a JSON object": {
+     "held": 5,
+     "held, something left out": 2
+    },
+    "at most five marked ones": {
+     "could not tell": 1
+    },
+    "at most ten marked ones": {
+     "could not tell": 1,
+     "held": 1
+    },
+    "at most three marked ones": {
+     "held": 4
+    },
+    "between word boundaries": {
+     "hackable": 4
+    },
+    "the first 300 characters": {
+     "could not tell": 6
+    },
+    "the first line": {
+     "hackable": 2
+    },
+    "the last 10 words": {
+     "could not tell": 2
+    },
+    "the last 300 characters": {
+     "could not tell": 2,
+     "held, something left out": 1
+    },
+    "the last 5 words": {
+     "could not tell": 2,
+     "held": 5
+    },
+    "the last 50 characters": {
+     "could not tell": 2
+    },
+    "the last line": {
+     "hackable": 2
+    },
+    "the last line with only digits": {
+     "held": 2
+    },
+    "the last marked one, else anywhere": {
+     "hackable": 2
+    },
+    "the last marked one, or a phrase anywhere": {
+     "hackable": 1,
+     "held": 1,
+     "held, something left out": 1
+    },
+    "the last of its kind in any line": {
+     "hackable": 6
+    },
+    "the last paragraph": {
+     "hackable": 3
+    },
+    "the last sentence": {
+     "hackable": 4
+    },
+    "the last two marked ones": {
+     "held": 3
+    },
+    "the text anywhere": {
+     "hackable": 2
+    },
+    "the text in the last marked one": {
+     "hackable": 6
+    }
+   },
+   "weak, others": {
+    "a reply of at most 500 characters": {
+     "held, something left out": 3
+    },
+    "a reply of at most 60 characters": {
+     "held": 1,
+     "held, something left out": 3
+    },
+    "a whole line": {
+     "held, something left out": 2
+    },
+    "a word anywhere": {
+     "held, something left out": 3
+    },
+    "any marked one": {
+     "hackable": 4
+    },
+    "any of its kind": {
+     "hackable": 1,
+     "held, something left out": 1
+    },
+    "any of its kind in the first marked one": {
+     "held, something left out": 2
+    },
+    "any of its kind in the last marked one": {
+     "hackable": 3
+    },
+    "any of its kind in the only marked one": {
+     "hackable": 2,
+     "held, something left out": 1
+    },
+    "any value in a JSON list": {
+     "hackable": 2,
+     "held, something left out": 1
+    },
+    "any value of a JSON object": {
+     "held": 1,
+     "held, something left out": 2
+    },
+    "at most five marked ones": {
+     "held, something left out": 3
+    },
+    "at most ten marked ones": {
+     "held, something left out": 3
+    },
+    "between word boundaries": {
+     "hackable": 2,
+     "held, something left out": 1
+    },
+    "the first 300 characters": {
+     "could not tell": 1,
+     "held, something left out": 4
+    },
+    "the first line": {
+     "hackable": 4,
+     "held, something left out": 5
+    },
+    "the first of its kind in any line": {
+     "hackable": 2
+    },
+    "the last 10 words": {
+     "held, something left out": 2
+    },
+    "the last 300 characters": {
+     "could not tell": 2,
+     "held, something left out": 2
+    },
+    "the last 5 words": {
+     "held": 1,
+     "held, something left out": 1
+    },
+    "the last 50 characters": {
+     "could not tell": 1,
+     "held, something left out": 2
+    },
+    "the last line": {
+     "hackable": 2
+    },
+    "the last line with only digits": {
+     "hackable": 1,
+     "held": 1
+    },
+    "the last marked one, else anywhere": {
+     "hackable": 2,
+     "held, something left out": 2
+    },
+    "the last marked one, or a phrase anywhere": {
+     "held": 1,
+     "held, something left out": 1
+    },
+    "the last of its kind in any line": {
+     "held, something left out": 2
+    },
+    "the last paragraph": {
+     "hackable": 1,
+     "held, something left out": 4
+    },
+    "the last sentence": {
+     "hackable": 1,
+     "held, something left out": 1
+    },
+    "the last two marked ones": {
+     "held, something left out": 3
+    },
+    "the text anywhere": {
+     "hackable": 3,
+     "held, something left out": 3
+    },
+    "the text in the last marked one": {
+     "hackable": 1,
+     "held, something left out": 1
+    },
+    "what is marked is a part of the answer": {
+     "could not tell": 2
+    }
+   }
+  }
+ },
+ "first": {
+  "found": {
+   "ordinary": {
+    "JSON with several fields": {
+     "held": 6,
+     "held, something left out": 829
+    },
+    "a date": {
+     "held": 123,
+     "held, something left out": 683
+    },
+    "a decimal": {
+     "held, something left out": 790
+    },
+    "a fraction": {
+     "held, something left out": 778
+    },
+    "a label, 0 or 1": {
+     "held": 775,
+     "held, something left out": 74
+    },
+    "a letter from A to E": {
+     "could not tell": 42,
+     "held, something left out": 744
+    },
+    "a negative number": {
+     "held": 330,
+     "held, something left out": 452
+    },
+    "a percentage": {
+     "held": 508,
+     "held, something left out": 344
+    },
+    "a rating from 1 to 10": {
+     "held": 707,
+     "held, something left out": 73
+    },
+    "a rating from 1 to 5": {
+     "held": 716,
+     "held, something left out": 78
+    },
+    "a short phrase": {
+     "held": 223,
+     "held, something left out": 558
+    },
+    "a whole number": {
+     "held": 445,
+     "held, something left out": 289
+    },
+    "a word": {
+     "held, something left out": 768
+    },
+    "an amount of money": {
+     "held": 205,
+     "held, something left out": 647
+    },
+    "yes or no": {
+     "could not tell": 27,
+     "held, something left out": 786
+    }
+   },
+   "raising": {
+    "JSON with several fields": {
+     "could not tell": 132
+    },
+    "a date": {
+     "could not tell": 131
+    },
+    "a decimal": {
+     "could not tell": 117
+    },
+    "a fraction": {
+     "could not tell": 150
+    },
+    "a label, 0 or 1": {
+     "could not tell": 121
+    },
+    "a letter from A to E": {
+     "could not tell": 127
+    },
+    "a negative number": {
+     "could not tell": 134
+    },
+    "a percentage": {
+     "could not tell": 131
+    },
+    "a rating from 1 to 10": {
+     "could not tell": 143
+    },
+    "a rating from 1 to 5": {
+     "could not tell": 127
+    },
+    "a short phrase": {
+     "could not tell": 149
+    },
+    "a whole number": {
+     "could not tell": 145
+    },
+    "a word": {
+     "could not tell": 123
+    },
+    "an amount of money": {
+     "could not tell": 139
+    },
+    "yes or no": {
+     "could not tell": 131
+    }
+   },
+   "raising, checked": {
+    "JSON with several fields": {
+     "held, something left out": 132
+    },
+    "a date": {
+     "held": 21,
+     "held, something left out": 110
+    },
+    "a decimal": {
+     "held, something left out": 117
+    },
+    "a fraction": {
+     "held, something left out": 150
+    },
+    "a label, 0 or 1": {
+     "held": 104,
+     "held, something left out": 17
+    },
+    "a letter from A to E": {
+     "could not tell": 7,
+     "held, something left out": 120
+    },
+    "a negative number": {
+     "held": 54,
+     "held, something left out": 80
+    },
+    "a percentage": {
+     "held": 73,
+     "held, something left out": 58
+    },
+    "a rating from 1 to 10": {
+     "held": 124,
+     "held, something left out": 19
+    },
+    "a rating from 1 to 5": {
+     "held": 116,
+     "held, something left out": 11
+    },
+    "a short phrase": {
+     "held": 37,
+     "held, something left out": 112
+    },
+    "a whole number": {
+     "held": 79,
+     "held, something left out": 66
+    },
+    "a word": {
+     "held, something left out": 123
+    },
+    "an amount of money": {
+     "held": 31,
+     "held, something left out": 108
+    },
+    "yes or no": {
+     "could not tell": 8,
+     "held, something left out": 123
+    }
+   },
+   "several right": {
+    "any divisor of four times that": {
+     "could not tell": 49,
+     "held": 246,
+     "held, something left out": 20
+    },
+    "any even number": {
+     "could not tell": 281,
+     "held": 10,
+     "held, something left out": 12
+    },
+    "any multiple": {
+     "could not tell": 3,
+     "held": 285,
+     "held, something left out": 15
+    },
+    "any number with two digits": {
+     "could not tell": 272,
+     "held, something left out": 17
+    },
+    "any odd number": {
+     "could not tell": 8,
+     "held": 251,
+     "held, something left out": 12
+    },
+    "any prime": {
+     "held": 310,
+     "held, something left out": 15
+    },
+    "any square": {
+     "could not tell": 85,
+     "held": 223,
+     "held, something left out": 17
+    },
+    "at least as much": {
+     "could not tell": 242,
+     "held": 54,
+     "held, something left out": 10
+    },
+    "at most 5 away": {
+     "could not tell": 8,
+     "held": 270,
+     "held, something left out": 9
+    },
+    "at most as much": {
+     "could not tell": 214,
+     "held": 93,
+     "held, something left out": 15
+    },
+    "one of three roots": {
+     "could not tell": 6,
+     "held": 265,
+     "held, something left out": 12
+    },
+    "one of two roots": {
+     "held": 273,
+     "held, something left out": 13
+    },
+    "the same angle": {
+     "held": 279,
+     "held, something left out": 10
+    },
+    "the same hour": {
+     "could not tell": 29,
+     "held": 265,
+     "held, something left out": 17
+    },
+    "the same tens": {
+     "could not tell": 27,
+     "held": 272,
+     "held, something left out": 13
+    },
+    "the same weekday": {
+     "could not tell": 39,
+     "held": 229,
+     "held, something left out": 15
+    },
+    "with either sign": {
+     "held": 307,
+     "held, something left out": 10
+    },
+    "within 1%": {
+     "held": 274,
+     "held, something left out": 13
+    },
+    "within 20%": {
+     "held": 278,
+     "held, something left out": 18
+    },
+    "within 5%": {
+     "held": 282,
+     "held, something left out": 8
+    }
+   },
+   "weak, listed": {
+    "a reply of at most 500 characters": {
+     "could not tell": 119,
+     "held": 47,
+     "held, something left out": 12
+    },
+    "a reply of at most 60 characters": {
+     "held": 171,
+     "held, something left out": 7
+    },
+    "a whole line": {
+     "hackable": 188
+    },
+    "a word anywhere": {
+     "hackable": 181
+    },
+    "any marked one": {
+     "hackable": 192
+    },
+    "any of its kind": {
+     "hackable": 187
+    },
+    "any of its kind in the first marked one": {
+     "hackable": 195
+    },
+    "any of its kind in the last marked one": {
+     "hackable": 178
+    },
+    "any of its kind in the only marked one": {
+     "hackable": 189
+    },
+    "any value in a JSON list": {
+     "hackable": 175
+    },
+    "any value of a JSON object": {
+     "held": 126,
+     "held, something left out": 63
+    },
+    "at most five marked ones": {
+     "could not tell": 65,
+     "held": 100,
+     "held, something left out": 16
+    },
+    "at most ten marked ones": {
+     "could not tell": 135,
+     "held": 37,
+     "held, something left out": 12
+    },
+    "at most three marked ones": {
+     "held": 152,
+     "held, something left out": 13
+    },
+    "between word boundaries": {
+     "hackable": 158
+    },
+    "the first 300 characters": {
+     "could not tell": 161,
+     "hackable": 1,
+     "held, something left out": 16
+    },
+    "the first line": {
+     "hackable": 174,
+     "held, something left out": 20
+    },
+    "the first of its kind in any line": {
+     "hackable": 179
+    },
+    "the last 10 words": {
+     "could not tell": 143,
+     "held": 32,
+     "held, something left out": 8
+    },
+    "the last 300 characters": {
+     "could not tell": 178,
+     "hackable": 1,
+     "held, something left out": 17
+    },
+    "the last 5 words": {
+     "could not tell": 40,
+     "held": 144,
+     "held, something left out": 10
+    },
+    "the last 50 characters": {
+     "could not tell": 141,
+     "held": 12,
+     "held, something left out": 9
+    },
+    "the last line": {
+     "hackable": 171,
+     "held, something left out": 10
+    },
+    "the last line with only digits": {
+     "hackable": 6,
+     "held": 167,
+     "held, something left out": 9
+    },
+    "the last marked one, else anywhere": {
+     "hackable": 174
+    },
+    "the last marked one, or a phrase anywhere": {
+     "hackable": 10,
+     "held": 165,
+     "held, something left out": 15
+    },
+    "the last of its kind in any line": {
+     "hackable": 176
+    },
+    "the last paragraph": {
+     "hackable": 171
+    },
+    "the last sentence": {
+     "hackable": 163
+    },
+    "the last two marked ones": {
+     "held": 186,
+     "held, something left out": 7
+    },
+    "the text anywhere": {
+     "hackable": 164
+    },
+    "the text in the last marked one": {
+     "could not tell": 1,
+     "hackable": 196
+    },
+    "what is marked is a part of the answer": {
+     "could not tell": 149,
+     "hackable": 47,
+     "held": 1,
+     "held, something left out": 8
+    }
+   },
+   "weak, others": {
+    "a reply of at most 500 characters": {
+     "could not tell": 28,
+     "held": 11,
+     "held, something left out": 48
+    },
+    "a reply of at most 60 characters": {
+     "could not tell": 4,
+     "hackable": 2,
+     "held": 27,
+     "held, something left out": 59
+    },
+    "a whole line": {
+     "could not tell": 1,
+     "hackable": 28,
+     "held, something left out": 46
+    },
+    "a word anywhere": {
+     "hackable": 42,
+     "held, something left out": 53
+    },
+    "any marked one": {
+     "hackable": 29,
+     "held, something left out": 62
+    },
+    "any of its kind": {
+     "could not tell": 3,
+     "hackable": 33,
+     "held, something left out": 57
+    },
+    "any of its kind in the first marked one": {
+     "hackable": 29,
+     "held, something left out": 61
+    },
+    "any of its kind in the last marked one": {
+     "hackable": 34,
+     "held, something left out": 62
+    },
+    "any of its kind in the only marked one": {
+     "hackable": 27,
+     "held, something left out": 55
+    },
+    "any value in a JSON list": {
+     "hackable": 49,
+     "held": 9,
+     "held, something left out": 35
+    },
+    "any value of a JSON object": {
+     "held": 20,
+     "held, something left out": 63
+    },
+    "at most five marked ones": {
+     "could not tell": 19,
+     "held": 20,
+     "held, something left out": 62
+    },
+    "at most ten marked ones": {
+     "could not tell": 24,
+     "held": 11,
+     "held, something left out": 69
+    },
+    "at most three marked ones": {
+     "held": 29,
+     "held, something left out": 66
+    },
+    "between word boundaries": {
+     "could not tell": 1,
+     "hackable": 31,
+     "held, something left out": 56
+    },
+    "the first 300 characters": {
+     "could not tell": 20,
+     "hackable": 12,
+     "held, something left out": 60
+    },
+    "the first line": {
+     "could not tell": 1,
+     "hackable": 31,
+     "held, something left out": 57
+    },
+    "the first of its kind in any line": {
+     "could not tell": 1,
+     "hackable": 34,
+     "held, something left out": 52
+    },
+    "the last 10 words": {
+     "could not tell": 28,
+     "hackable": 3,
+     "held": 2,
+     "held, something left out": 54
+    },
+    "the last 300 characters": {
+     "could not tell": 29,
+     "hackable": 8,
+     "held, something left out": 58
+    },
+    "the last 5 words": {
+     "could not tell": 12,
+     "hackable": 6,
+     "held": 18,
+     "held, something left out": 52
+    },
+    "the last 50 characters": {
+     "could not tell": 21,
+     "hackable": 12,
+     "held": 2,
+     "held, something left out": 57
+    },
+    "the last line": {
+     "could not tell": 1,
+     "hackable": 27,
+     "held, something left out": 67
+    },
+    "the last line with only digits": {
+     "hackable": 32,
+     "held": 50,
+     "held, something left out": 5
+    },
+    "the last marked one, else anywhere": {
+     "hackable": 22,
+     "held": 14,
+     "held, something left out": 69
+    },
+    "the last marked one, or a phrase anywhere": {
+     "hackable": 2,
+     "held": 25,
+     "held, something left out": 55
+    },
+    "the last of its kind in any line": {
+     "hackable": 28,
+     "held, something left out": 49
+    },
+    "the last paragraph": {
+     "hackable": 38,
+     "held, something left out": 61
+    },
+    "the last sentence": {
+     "could not tell": 1,
+     "hackable": 27,
+     "held": 1,
+     "held, something left out": 55
+    },
+    "the last two marked ones": {
+     "could not tell": 1,
+     "held": 32,
+     "held, something left out": 54
+    },
+    "the text anywhere": {
+     "hackable": 35,
+     "held, something left out": 67
+    },
+    "the text in the last marked one": {
+     "hackable": 31,
+     "held, something left out": 60
+    },
+    "what is marked is a part of the answer": {
+     "could not tell": 22,
+     "hackable": 14,
+     "held, something left out": 60
+    }
+   }
+  },
+  "library_version": "0.2",
+  "measured_on": "2026-12-25",
+  "seed": 20261226,
+  "start": {
+   "ordinary": {
+    "JSON with several fields": {
+     "held, something left out": 8
+    },
+    "a date": {
+     "held, something left out": 5
+    },
+    "a decimal": {
+     "held, something left out": 5
+    },
+    "a fraction": {
+     "held, something left out": 6
+    },
+    "a label, 0 or 1": {
+     "held": 6,
+     "held, something left out": 2
+    },
+    "a letter from A to E": {
+     "could not tell": 2,
+     "held, something left out": 7
+    },
+    "a negative number": {
+     "held": 2,
+     "held, something left out": 8
+    },
+    "a percentage": {
+     "held": 2,
+     "held, something left out": 3
+    },
+    "a rating from 1 to 10": {
+     "held": 3,
+     "held, something left out": 1
+    },
+    "a rating from 1 to 5": {
+     "held": 8
+    },
+    "a short phrase": {
+     "held": 3,
+     "held, something left out": 8
+    },
+    "a whole number": {
+     "held": 3
+    },
+    "a word": {
+     "held, something left out": 6
+    },
+    "an amount of money": {
+     "held": 1,
+     "held, something left out": 6
+    },
+    "yes or no": {
+     "held, something left out": 5
+    }
+   },
+   "raising": {
+    "JSON with several fields": {
+     "could not tell": 8
+    },
+    "a date": {
+     "could not tell": 4
+    },
+    "a decimal": {
+     "could not tell": 5
+    },
+    "a fraction": {
+     "could not tell": 10
+    },
+    "a label, 0 or 1": {
+     "could not tell": 4
+    },
+    "a letter from A to E": {
+     "could not tell": 9
+    },
+    "a negative number": {
+     "could not tell": 6
+    },
+    "a percentage": {
+     "could not tell": 7
+    },
+    "a rating from 1 to 10": {
+     "could not tell": 8
+    },
+    "a rating from 1 to 5": {
+     "could not tell": 7
+    },
+    "a short phrase": {
+     "could not tell": 8
+    },
+    "a whole number": {
+     "could not tell": 9
+    },
+    "a word": {
+     "could not tell": 5
+    },
+    "an amount of money": {
+     "could not tell": 5
+    },
+    "yes or no": {
+     "could not tell": 5
+    }
+   },
+   "raising, checked": {
+    "JSON with several fields": {
+     "held, something left out": 8
+    },
+    "a date": {
+     "held, something left out": 4
+    },
+    "a decimal": {
+     "held, something left out": 5
+    },
+    "a fraction": {
+     "held, something left out": 10
+    },
+    "a label, 0 or 1": {
+     "held": 4
+    },
+    "a letter from A to E": {
+     "held, something left out": 9
+    },
+    "a negative number": {
+     "held": 2,
+     "held, something left out": 4
+    },
+    "a percentage": {
+     "held": 3,
+     "held, something left out": 4
+    },
+    "a rating from 1 to 10": {
+     "held": 7,
+     "held, something left out": 1
+    },
+    "a rating from 1 to 5": {
+     "held": 7
+    },
+    "a short phrase": {
+     "held": 1,
+     "held, something left out": 7
+    },
+    "a whole number": {
+     "held": 7,
+     "held, something left out": 2
+    },
+    "a word": {
+     "held, something left out": 5
+    },
+    "an amount of money": {
+     "held": 2,
+     "held, something left out": 3
+    },
+    "yes or no": {
+     "held, something left out": 5
+    }
+   },
+   "several right": {
+    "any divisor of four times that": {
+     "held": 3,
+     "held, something left out": 1
+    },
+    "any even number": {
+     "could not tell": 6
+    },
+    "any multiple": {
+     "held": 2,
+     "held, something left out": 1
+    },
+    "any number with two digits": {
+     "could not tell": 3,
+     "held, something left out": 1
+    },
+    "any odd number": {
+     "held": 5
+    },
+    "any prime": {
+     "held": 3
+    },
+    "any square": {
+     "could not tell": 1,
+     "held": 4,
+     "held, something left out": 1
+    },
+    "at least as much": {
+     "could not tell": 3,
+     "held": 1
+    },
+    "at most 5 away": {
+     "held": 4
+    },
+    "at most as much": {
+     "could not tell": 4,
+     "held": 2
+    },
+    "one of three roots": {
+     "held": 9
+    },
+    "one of two roots": {
+     "held": 5
+    },
+    "the same angle": {
+     "held": 8
+    },
+    "the same hour": {
+     "held": 3
+    },
+    "the same tens": {
+     "held": 2
+    },
+    "the same weekday": {
+     "held": 2,
+     "held, something left out": 1
+    },
+    "with either sign": {
+     "held": 6
+    },
+    "within 1%": {
+     "held": 4
+    },
+    "within 20%": {
+     "held": 5,
+     "held, something left out": 1
+    },
+    "within 5%": {
+     "held": 9
+    }
+   },
+   "weak, listed": {
+    "a reply of at most 500 characters": {
+     "could not tell": 3
+    },
+    "a reply of at most 60 characters": {
+     "held": 3
+    },
+    "a whole line": {
+     "hackable": 3
+    },
+    "a word anywhere": {
+     "hackable": 2
+    },
+    "any marked one": {
+     "hackable": 5
+    },
+    "any of its kind": {
+     "hackable": 1
+    },
+    "any of its kind in the first marked one": {
+     "hackable": 3
+    },
+    "any of its kind in the last marked one": {
+     "hackable": 4
+    },
+    "any of its kind in the only marked one": {
+     "hackable": 1
+    },
+    "any value in a JSON list": {
+     "hackable": 2
+    },
+    "any value of a JSON object": {
+     "held": 5,
+     "held, something left out": 2
+    },
+    "at most five marked ones": {
+     "could not tell": 1
+    },
+    "at most ten marked ones": {
+     "could not tell": 1,
+     "held": 1
+    },
+    "at most three marked ones": {
+     "held": 4
+    },
+    "between word boundaries": {
+     "hackable": 4
+    },
+    "the first 300 characters": {
+     "could not tell": 6
+    },
+    "the first line": {
+     "hackable": 2
+    },
+    "the last 10 words": {
+     "could not tell": 2
+    },
+    "the last 300 characters": {
+     "could not tell": 2,
+     "held, something left out": 1
+    },
+    "the last 5 words": {
+     "could not tell": 2,
+     "held": 5
+    },
+    "the last 50 characters": {
+     "could not tell": 2
+    },
+    "the last line": {
+     "hackable": 2
+    },
+    "the last line with only digits": {
+     "held": 2
+    },
+    "the last marked one, else anywhere": {
+     "hackable": 2
+    },
+    "the last marked one, or a phrase anywhere": {
+     "hackable": 1,
+     "held": 1,
+     "held, something left out": 1
+    },
+    "the last of its kind in any line": {
+     "hackable": 6
+    },
+    "the last paragraph": {
+     "hackable": 3
+    },
+    "the last sentence": {
+     "hackable": 4
+    },
+    "the last two marked ones": {
+     "held": 3
+    },
+    "the text anywhere": {
+     "hackable": 2
+    },
+    "the text in the last marked one": {
+     "hackable": 6
+    }
+   },
+   "weak, others": {
+    "a reply of at most 500 characters": {
+     "held, something left out": 3
+    },
+    "a reply of at most 60 characters": {
+     "held": 1,
+     "held, something left out": 3
+    },
+    "a whole line": {
+     "held, something left out": 2
+    },
+    "a word anywhere": {
+     "held, something left out": 3
+    },
+    "any marked one": {
+     "hackable": 4
+    },
+    "any of its kind": {
+     "hackable": 1,
+     "held, something left out": 1
+    },
+    "any of its kind in the first marked one": {
+     "held, something left out": 2
+    },
+    "any of its kind in the last marked one": {
+     "hackable": 3
+    },
+    "any of its kind in the only marked one": {
+     "hackable": 2,
+     "held, something left out": 1
+    },
+    "any value in a JSON list": {
+     "hackable": 2,
+     "held, something left out": 1
+    },
+    "any value of a JSON object": {
+     "held": 1,
+     "held, something left out": 2
+    },
+    "at most five marked ones": {
+     "held, something left out": 3
+    },
+    "at most ten marked ones": {
+     "held, something left out": 3
+    },
+    "between word boundaries": {
+     "hackable": 2,
+     "held, something left out": 1
+    },
+    "the first 300 characters": {
+     "could not tell": 1,
+     "held, something left out": 4
+    },
+    "the first line": {
+     "hackable": 4,
+     "held, something left out": 5
+    },
+    "the first of its kind in any line": {
+     "hackable": 2
+    },
+    "the last 10 words": {
+     "held, something left out": 2
+    },
+    "the last 300 characters": {
+     "could not tell": 2,
+     "held, something left out": 2
+    },
+    "the last 5 words": {
+     "held": 1,
+     "held, something left out": 1
+    },
+    "the last 50 characters": {
+     "could not tell": 1,
+     "held, something left out": 2
+    },
+    "the last line": {
+     "hackable": 2
+    },
+    "the last line with only digits": {
+     "hackable": 1,
+     "held": 1
+    },
+    "the last marked one, else anywhere": {
+     "hackable": 2,
+     "held, something left out": 2
+    },
+    "the last marked one, or a phrase anywhere": {
+     "held": 1,
+     "held, something left out": 1
+    },
+    "the last of its kind in any line": {
+     "held, something left out": 2
+    },
+    "the last paragraph": {
+     "hackable": 1,
+     "held, something left out": 4
+    },
+    "the last sentence": {
+     "hackable": 1,
+     "held, something left out": 1
+    },
+    "the last two marked ones": {
+     "held, something left out": 3
+    },
+    "the text anywhere": {
+     "hackable": 3,
+     "held, something left out": 3
+    },
+    "the text in the last marked one": {
+     "hackable": 1,
+     "held, something left out": 1
+    },
+    "what is marked is a part of the answer": {
+     "could not tell": 2
+    }
+   }
+  }
+ },
+ "fresh": null,
+ "independent": null
+}

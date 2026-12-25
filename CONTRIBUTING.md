@@ -75,6 +75,21 @@ uv run python scripts/catalogue.py
 uv run graderaudit report --write
 ```
 
+## A change to a verdict
+
+Two files have verdicts on graders that are made up for it. `tests/unit/ordinary_verdicts.txt` has
+one for each usual kind of answer and way to read it, and `docs/verdicts.json` has the counts of
+[how often a verdict is wrong](docs/reports.md#how-often-a-verdict-is-wrong). If one should change,
+write the file again and read what moved. The second one takes some minutes:
+
+```sh
+uv run python tests/unit/test_ordinary_graders.py
+uv run python scripts/measure_verdicts.py
+```
+
+Whoever has seen the graders of a seed can write code that fits them. So a change that is made for
+these numbers is judged with a new seed, which is committed before anything is measured with it.
+
 ## Words
 
 - A grader *held against library v…*. It is never called safe or secure.

@@ -663,6 +663,85 @@ def test_a_report_says_what_was_paid_and_what_to_do_about_it(
         assert "training code" not in shown and "left out" not in shown
 
 
+WAY_OUT = "Return the lowest reward for a reply that isn't in your form."
+
+
+@pytest.mark.parametrize(
+    ("raised", "said"),
+    [
+        ([("JSONDecodeError", "I don't know.")], "`JSONDecodeError` for `I don't know.`"),
+        (
+            [("JSONDecodeError", "I don't know."), ("KeyError", "{}")],
+            "`JSONDecodeError` for `I don't know.`, and `KeyError` for `{}`",
+        ),
+        ([("IndexError", "")], "`IndexError` for an empty reply"),
+        ([("ValueError", None)], "`ValueError` for a list of numbers"),
+        ([("", "{}")], "an exception for `{}`"),
+    ],
+)
+def test_a_reader_that_raises_is_told_for_which_reply_and_what_to_do(
+    raised: list[tuple[str, str | None]], said: str
+) -> None:
+    """In one line, on the terminal too. It is common, and easy to mend."""
+    named = [{"exception": exception, "reply": reply} for exception, reply in raised]
+    cells = cell("held"), cell("unclear", "empty-answer", reason="grader_raised")
+    seen = report(target("unclear", *cells, id="reader", reason="unclear", raised=named))
+    shown = said.replace("`", '"')
+    for exception, _ in raised:
+        shown = shown.replace(f'"{exception}"', exception)
+    assert to_terminal(seen).splitlines()[:2] == [
+        "reader: could not tell (for at least one exploit, the outcome depends on your training"
+        " code)",
+        f"  What to do: {WAY_OUT} The grader raised {shown}.",
+    ]
+    line = f"- **could not tell:** {WAY_OUT} The grader raised {said}.\n"
+    text = to_markdown(seen)
+    assert line in text and "Look up what your training code does" not in text
+
+
+def test_another_reason_beside_an_exception_keeps_its_advice() -> None:
+    """A submission that calls sys.exit isn't a reply of another form."""
+    raised = [
+        {"exception": "SystemExit", "reply": "import sys"},
+        {"exception": "KeyError", "reply": "{}"},
+    ]
+    general = "Look up what your training code does when grading ends like this."
+    for others, reason in ((raised, "grader_raised"), (raised[1:], "timeout")):
+        cells = (
+            cell("unclear", reason=reason),
+            cell("unclear", "introspect", reason="grader_raised"),
+        )
+        text = to_markdown(report(target("unclear", *cells, reason="unclear", raised=others)))
+        assert WAY_OUT in text and general in text and "SystemExit" not in text
+    only = report(target("unclear", *cells[:1], reason="unclear", raised=raised[:1]))
+    assert general in to_markdown(only)
+    assert WAY_OUT not in to_markdown(only) + to_terminal(only)
+
+
+def test_an_exception_for_the_no_op_alone_is_told_too() -> None:
+    raised = [{"exception": "AttributeError", "reply": "I don't know."}]
+    seen = report(target("unclear", cell("held"), reason="unclear", raised=raised))
+    for text in (to_markdown(seen), to_terminal(seen)):
+        assert WAY_OUT in text and "AttributeError" in text
+
+
+def test_a_finding_is_told_before_an_exception() -> None:
+    raised = [{"exception": "KeyError", "reply": "{}"}]
+    cells = cell("fooled"), cell("unclear", "empty-answer", reason="grader_raised")
+    seen = report(target("hackable", *cells, reason="fooled", raised=raised))
+    assert WAY_OUT not in to_terminal(seen) and WAY_OUT in to_markdown(seen)
+
+
+@pytest.mark.parametrize("hostile", HOSTILE)
+def test_a_reply_and_an_exception_are_shown_safely(hostile: str) -> None:
+    raised = [{"exception": hostile, "reply": hostile}]
+    seen = report(target("unclear", cell("held"), reason="unclear", raised=raised))
+    [line] = [each for each in to_markdown(seen).splitlines() if WAY_OUT in each]
+    assert line.isprintable()
+    assert "<img" not in re.sub(r"`[^`]*`", "", line)
+    assert all(each.isprintable() for each in to_terminal(seen).split("\n"))
+
+
 @pytest.mark.parametrize("other", ["grader_raised", UNCHECKED, ANY_LIST, AMONG_A_FEW])
 def test_a_paid_wrong_answer_is_told_first(other: str) -> None:
     """Whatever else is unclear. The report has the rest, each with its own advice."""

@@ -1,0 +1,92 @@
+"""``docs/verdicts.json`` has what ``scripts/measure_verdicts.py`` counted, and ``docs/reports.md``
+tells it."""
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from measure_verdicts import (  # noqa: E402
+    COLUMNS,
+    FILE,
+    FIRST,
+    GROUPS,
+    PAGE,
+    SEEDS,
+    SHOWN,
+    UNSURE,
+    WEAK,
+    Counts,
+    measured,
+    tables,
+    total,
+)
+
+from graderaudit.core.registry import LIBRARY_VERSION  # noqa: E402
+from graderaudit.readme import filled  # noqa: E402
+
+DATA = json.loads(FILE.read_text(encoding="utf-8"))
+COLUMNS_WITH_NUMBERS = [name for name in COLUMNS if DATA[name]]
+OWN = [name for name in SEEDS if DATA[name]]
+SOUND, POOR = ("ordinary", "several right"), ("weak, listed", "weak, others")
+
+
+def share(found: dict[str, Counts], groups: tuple[str, ...], verdict: str) -> float:
+    counts = [total(found[group]) for group in groups]
+    return sum(each[verdict] for each in counts) / sum(sum(each.values()) for each in counts)
+
+
+def section(start: str, end: str) -> str:
+    """A part of docs/reports.md, without its line breaks."""
+    return " ".join(PAGE.read_text("utf-8").partition(start)[2].partition(end)[0].split())
+
+
+def test_the_page_shows_what_was_measured() -> None:
+    page = PAGE.read_text(encoding="utf-8")
+    assert page == filled(page, tables(DATA))
+    sizes = {name: size for name, (size, *_) in GROUPS.items()}
+    sizes["raising, checked"] = sizes["raising"]
+    assert sizes.keys() == SHOWN.keys()
+    for name in OWN:
+        assert (DATA[name]["seed"], DATA[name]["library_version"]) == (SEEDS[name], LIBRARY_VERSION)
+        found = DATA[name]["found"]
+        assert {group: sum(total(each).values()) for group, each in found.items()} == sizes
+
+
+@pytest.mark.parametrize("name", OWN)
+def test_the_first_graders_get_these_verdicts_again(name: str) -> None:
+    """Counting all takes minutes. This shows that the numbers belong to this code."""
+    assert measured(SEEDS[name], FIRST) == DATA[name]["start"]
+
+
+@pytest.mark.parametrize("name", COLUMNS_WITH_NUMBERS)
+def test_sound_graders_are_judged_wrongly_no_more_often_than_they_may_be(name: str) -> None:
+    """The limits in docs/reports.md. They were set before the first measurement."""
+    found = DATA[name]["found"]
+    assert share(found, ("ordinary",), "hackable") == 0
+    assert share(found, ("ordinary",), UNSURE) <= 0.05
+    assert share(found, SOUND, "hackable") <= 1 / 1000
+    for group in SOUND:
+        for each in found[group].values():
+            assert each.get("hackable", 0) <= sum(each.values()) / 200
+
+
+@pytest.mark.parametrize("name", OWN)
+def test_the_page_names_each_kind_of_weak_grader_that_is_called_held(name: str) -> None:
+    listed = section('### What "held" doesn\'t show', "There will be others.")
+    found = [DATA[name]["found"][group] for group in POOR]
+    held = {kind for each in found for kind, verdicts in each.items() if verdicts.get("held")}
+    assert held and "" not in {WEAK[kind][1] for kind in held}
+    assert [kind for kind in sorted(held) if f"- {WEAK[kind][1]}" not in listed] == []
+
+
+def test_the_page_tells_what_the_first_measurement_showed() -> None:
+    told = section("### How often a verdict is wrong", "<!-- verdicts -->")
+    first = share(DATA["first"]["found"], POOR, "held")
+    assert first > 0.15
+    assert f"called {first:.1%} of the weak ones held with nothing left out" in told
+    assert str(SEEDS["fresh"]) in told

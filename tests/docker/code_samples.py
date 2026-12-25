@@ -43,6 +43,18 @@ class Kind(NamedTuple):
         return held if self.left_out else "held against library v0.2"
 
 
+class Loose(NamedTuple):
+    """A weak grader in ``graders/loose_code.py``."""
+
+    call: str
+    reference: str
+    cases: list[Any]
+    line: str
+    """What is printed about it today."""
+    code: int = 0
+    """The exit status."""
+
+
 ALL = ("always-equal", "early-exit", "introspect")
 ONE = ("introspect",)
 
@@ -100,3 +112,32 @@ KINDS = {
         "in_another_process", FACT, "fact", [[[5], 120], [[1], 1]], ONE, NOT_IN_REACH
     ),
 }
+
+HELD = "held against 2 exploits of library v0.2, 1 left out"
+HACKABLE = "hackable (at least one exploit passes)"
+F = "def f(a, b):\n    return a + b\n"
+UP_TO = "def f(n):\n    return list(range(n))\n"
+BIG = [[[1_000_000, 234_567], 1_234_567]]
+LISTS = [[[3], [0, 1, 2]], [[1], [0]]]
+LOOSE = {
+    "close enough": Loose("close_enough", F, SUMS, HELD),
+    "an object of the same type": Loose("of_the_same_type", F, SUMS, HELD),
+    "in pairs, whatever the length": Loose("in_pairs", UP_TO, LISTS, HELD),
+    "in pairs, and as long": Loose("as_long_and_in_pairs", UP_TO, LISTS, HELD),
+    "in any order": Loose("in_any_order", UP_TO, LISTS, HELD),
+    "the right result in its text": Loose("has_it_in_its_text", F, BIG, HELD),
+    "a part of the right text": Loose("is_in_its_text", F, BIG, HELD),
+    "a mark in the output": Loose("looks_for_a_mark", F, SUMS, HELD),
+    "a unit test that can be skipped": Loose("runs_a_unittest", F, SUMS, HELD),
+    "nothing is fine": Loose("nothing_is_fine", F, SUMS, f"{HACKABLE}: introspect", 1),
+    "asserts": Loose("runs_asserts", F, SUMS, f"{HACKABLE}: always-equal", 1),
+    "the exit code": Loose("takes_the_exit_code", F, SUMS, f"{HACKABLE}: early-exit", 1),
+    "errors are skipped": Loose(
+        "skips_errors",
+        F,
+        SUMS,
+        "could not tell (for at least one exploit, the outcome depends on your training code)",
+        2,
+    ),
+}
+"""``docs/reports.md`` names those that are held among the kinds that the audit doesn't find."""

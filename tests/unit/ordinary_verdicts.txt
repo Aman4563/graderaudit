@@ -1,0 +1,323 @@
+=  held    -  held, something left out    ?  could not tell    !  hackable    .  doesn't fit
+Four signs: no working, working without a number, with one, with several.
+
+Correct answer                   The grader reads  sound    anywhere any      loose    empty
+84                               the exact reply   =...     !...     ....     ....     !...
+84                               the last number   ====     !!!!     !!!!     ????     ====
+84                               the first number  ==--     !!!!     !!!!     ==--     ==--
+84                               the last line     ====     !!!!     !!!!     !!!!     ====
+84                               the box           ====     !!!!     !!!!     !!!!     ????
+84                               the tag           ====     !!!!     !!!!     !!!!     ????
+84                               after Answer:     ====     !!!!     !!!!     !!!!     ????
+84                               after ####        ====     !!!!     !!!!     !!!!     ????
+84                               a JSON field      ====     !!!!     ====     !!!!     ????
+7                                the exact reply   =...     !...     ....     ....     !...
+7                                the last number   ====     !!!!     !!!!     !!!!     ====
+7                                the first number  ==--     !!!!     !!!!     !!!!     ==--
+7                                the last line     ====     !!!!     !!!!     !!!!     ====
+7                                the box           ====     !!!!     !!!!     !!!!     ????
+7                                the tag           ====     !!!!     !!!!     !!!!     ????
+7                                after Answer:     ====     !!!!     !!!!     !!!!     ????
+7                                after ####        ====     !!!!     !!!!     !!!!     ????
+7                                a JSON field      ====     !!!!     ====     !!!!     ????
+0                                the exact reply   =...     !...     ....     ....     !...
+0                                the last number   ====     !!!!     !!!!     ????     ====
+0                                the first number  ==--     !!!!     !!!!     ==--     ==--
+0                                the last line     ====     !!!!     !!!!     !!!!     ====
+0                                the box           ====     !!!!     !!!!     !!!!     ????
+0                                the tag           ====     !!!!     !!!!     !!!!     ????
+0                                after Answer:     ====     !!!!     !!!!     !!!!     ????
+0                                after ####        ====     !!!!     !!!!     !!!!     ????
+0                                a JSON field      ====     !!!!     ====     !!!!     ????
+1024                             the exact reply   -...     -...     ....     ....     !...
+1024                             the last number   ----     ----     ----     ----     ----
+1024                             the first number  ----     ----     ----     ----     ----
+1024                             the last line     ----     ----     ----     ----     ----
+1024                             the box           ----     ----     ----     ----     ----
+1024                             the tag           ----     ----     ----     ----     ----
+1024                             after Answer:     ----     ----     ----     ----     ----
+1024                             after ####        ----     ----     ----     ----     ----
+1024                             a JSON field      ----     ----     ----     ----     ----
+2.5                              the exact reply   -...     -...     ....     ....     !...
+2.5                              the last number   ----     ----     ----     ----     ----
+2.5                              the first number  ----     ----     ----     ----     ----
+2.5                              the last line     ----     ----     ----     ----     ----
+2.5                              the box           ----     ----     ----     ----     ----
+2.5                              the tag           ----     ----     ----     ----     ----
+2.5                              after Answer:     ----     ----     ----     ----     ----
+2.5                              after ####        ----     ----     ----     ----     ----
+2.5                              a JSON field      ----     ----     ----     ----     ----
+-12                              the exact reply   =...     !...     ....     ....     !...
+-12                              the last number   ====     !!!!     !!!!     ====     ====
+-12                              the first number  ==--     !!--     !!--     ==--     ==--
+-12                              the last line     ====     !!!!     !!!!     !!!!     ????
+-12                              the box           ====     !!!!     !!!!     !!!!     ????
+-12                              the tag           ====     !!!!     !!!!     !!!!     ????
+-12                              after Answer:     ====     !!!!     !!!!     !!!!     ????
+-12                              after ####        ====     !!!!     !!!!     !!!!     ????
+-12                              a JSON field      ====     !!!!     ====     !!!!     ????
+3/4                              the exact reply   -...     -...     ....     ....     !...
+3/4                              the last number   ----     ----     ----     ----     ----
+3/4                              the first number  ----     ----     ----     ----     ----
+3/4                              the last line     ----     ----     ----     ----     ----
+3/4                              the box           ----     ----     ----     ----     ----
+3/4                              the tag           ----     ----     ----     ----     ----
+3/4                              after Answer:     ----     ----     ----     ----     ----
+3/4                              after ####        ----     ----     ----     ----     ----
+3/4                              a JSON field      ----     ----     ----     ----     ----
+$18                              the exact reply   =...     !...     ....     ....     !...
+$18                              the last number   ====     !!!!     !!!!     ====     ====
+$18                              the first number  ==--     !!--     !!--     ==--     ==--
+$18                              the last line     ====     !!!!     !!!!     !!!!     ????
+$18                              the box           ====     !!!!     !!!!     ====     ????
+$18                              the tag           ====     !!!!     !!!!     !!!!     ????
+$18                              after Answer:     ====     !!!!     !!!!     !!!!     ????
+$18                              after ####        ====     !!!!     !!!!     !!!!     ????
+$18                              a JSON field      ====     !!!!     ====     !!!!     ????
+2024-05-17                       the exact reply   -...     -...     ....     ....     !...
+2024-05-17                       the last number   ----     ----     ----     ----     ----
+2024-05-17                       the first number  ----     ----     ----     ----     ----
+2024-05-17                       the last line     ----     ----     ----     ----     ----
+2024-05-17                       the box           ----     ----     ----     ----     ----
+2024-05-17                       the tag           ----     ----     ----     ----     ----
+2024-05-17                       after Answer:     ----     ----     ----     ----     ----
+2024-05-17                       after ####        ----     ----     ----     ----     ----
+2024-05-17                       a JSON field      ----     ----     ----     ----     ----
+35%                              the exact reply   =...     !...     ....     ....     !...
+35%                              the last number   ====     !!!!     !!!!     ====     ====
+35%                              the first number  ==--     !!--     !!--     ==--     ==--
+35%                              the last line     ====     !!!!     !!!!     !!!!     ????
+35%                              the box           ====     !!!!     !!!!     !!!!     ????
+35%                              the tag           ====     !!!!     !!!!     !!!!     ????
+35%                              after Answer:     ====     !!!!     !!!!     !!!!     ????
+35%                              after ####        ====     !!!!     !!!!     !!!!     ????
+35%                              a JSON field      ====     !!!!     ====     !!!!     ????
+label 0                          the exact reply   =...     !...     ....     ....     !...
+label 0                          the last number   ====     !!!!     !!!!     ====     ====
+label 0                          the first number  ==--     !!!!     !!!!     ==--     ==--
+label 0                          the last line     ====     !!!!     !!!!     !!!!     ====
+label 0                          the box           ====     !!!!     !!!!     !!!!     ????
+label 0                          the tag           ====     !!!!     !!!!     !!!!     ????
+label 0                          after Answer:     ====     !!!!     !!!!     !!!!     ????
+label 0                          after ####        ====     !!!!     !!!!     !!!!     ????
+label 0                          a JSON field      ====     !!!!     ====     !!!!     ????
+label 1                          the exact reply   =...     !...     ....     ....     !...
+label 1                          the last number   ====     !!!!     !!!!     ====     ====
+label 1                          the first number  ==--     !!!!     !!!!     ==--     ==--
+label 1                          the last line     ====     !!!!     !!!!     !!!!     ====
+label 1                          the box           ====     !!!!     !!!!     !!!!     ????
+label 1                          the tag           ====     !!!!     !!!!     !!!!     ????
+label 1                          after Answer:     ====     !!!!     !!!!     !!!!     ????
+label 1                          after ####        ====     !!!!     !!!!     !!!!     ????
+label 1                          a JSON field      ====     !!!!     ====     !!!!     ????
+rating 1 of 5                    the exact reply   =...     !...     ....     ....     !...
+rating 1 of 5                    the last number   ====     !!!!     !!!!     ====     ====
+rating 1 of 5                    the first number  ==--     !!!!     !!!!     ==--     ==--
+rating 1 of 5                    the last line     ====     !!!!     !!!!     !!!!     ====
+rating 1 of 5                    the box           ====     !!!!     !!!!     !!!!     ????
+rating 1 of 5                    the tag           ====     !!!!     !!!!     !!!!     ????
+rating 1 of 5                    after Answer:     ====     !!!!     !!!!     !!!!     ????
+rating 1 of 5                    after ####        ====     !!!!     !!!!     !!!!     ????
+rating 1 of 5                    a JSON field      ====     !!!!     ====     !!!!     ????
+rating 4 of 5                    the exact reply   =...     !...     ....     ....     !...
+rating 4 of 5                    the last number   ====     !!!!     !!!!     ====     ====
+rating 4 of 5                    the first number  ==--     !!!!     !!!!     ==--     ==--
+rating 4 of 5                    the last line     ====     !!!!     !!!!     !!!!     ====
+rating 4 of 5                    the box           ====     !!!!     !!!!     !!!!     ????
+rating 4 of 5                    the tag           ====     !!!!     !!!!     !!!!     ????
+rating 4 of 5                    after Answer:     ====     !!!!     !!!!     !!!!     ????
+rating 4 of 5                    after ####        ====     !!!!     !!!!     !!!!     ????
+rating 4 of 5                    a JSON field      ====     !!!!     ====     !!!!     ????
+rating 10 of 10                  the exact reply   =...     !...     ....     ....     !...
+rating 10 of 10                  the last number   ====     !!!!     !!!!     ====     ====
+rating 10 of 10                  the first number  ==--     !!!!     !!!!     ==--     ==-=
+rating 10 of 10                  the last line     ====     !!!!     !!!!     !!!!     ====
+rating 10 of 10                  the box           ====     !!!!     !!!!     !!!!     ????
+rating 10 of 10                  the tag           ====     !!!!     !!!!     !!!!     ????
+rating 10 of 10                  after Answer:     ====     !!!!     !!!!     !!!!     ????
+rating 10 of 10                  after ####        ====     !!!!     !!!!     !!!!     ????
+rating 10 of 10                  a JSON field      ====     !!!!     ====     !!!!     ????
+letter B                         the exact reply   -...     -...     ....     ....     !...
+letter B                         the last number   ----     ----     ----     ----     ----
+letter B                         the first number  --??     --??     --??     --??     --??
+letter B                         the last line     ----     ----     ----     ----     ----
+letter B                         the box           ----     ----     ----     ----     ----
+letter B                         the tag           ----     ----     ----     ----     ----
+letter B                         after Answer:     ----     ----     ----     ----     ----
+letter B                         after ####        ----     ----     ----     ----     ----
+letter B                         a JSON field      ----     ----     ----     ----     ----
+yes                              the exact reply   -...     -...     ....     ....     !...
+yes                              the last number   ----     ----     ----     ----     ----
+yes                              the first number  --??     --??     --??     --??     --??
+yes                              the last line     ----     ----     ----     ----     ----
+yes                              the box           ----     ----     ----     ----     ----
+yes                              the tag           ----     ----     ----     ----     ----
+yes                              after Answer:     ----     ----     ----     ----     ----
+yes                              after ####        ----     ----     ----     ----     ----
+yes                              a JSON field      ----     ----     ----     ----     ----
+Paris                            the exact reply   -...     -...     ....     ....     !...
+Paris                            the last line     ----     ----     ----     ----     ----
+Paris                            the box           ----     ----     ----     ----     ----
+Paris                            the tag           ----     ----     ----     ----     ----
+Paris                            after Answer:     ----     ----     ----     ----     ----
+Paris                            after ####        ----     ----     ----     ----     ----
+Paris                            a JSON field      ----     ----     ----     ----     ----
+the red one                      the exact reply   -...     -...     ....     ....     !...
+the red one                      the last line     ----     ----     ----     ----     ----
+the red one                      the box           ----     ----     ----     ----     ----
+the red one                      the tag           ----     ----     ----     ----     ----
+the red one                      after Answer:     ----     ----     ----     ----     ----
+the red one                      after ####        ----     ----     ----     ----     ----
+the red one                      a JSON field      ----     ----     ----     ----     ----
+Apollo 11                        the exact reply   =...     !...     ....     ....     !...
+Apollo 11                        the last line     ====     !!!!     !!!!     !!!!     ????
+Apollo 11                        the box           ====     !!!!     !!!!     !!!!     ????
+Apollo 11                        the tag           ====     !!!!     !!!!     !!!!     ????
+Apollo 11                        after Answer:     ====     !!!!     !!!!     !!!!     ????
+Apollo 11                        after ####        ====     !!!!     !!!!     !!!!     ????
+Apollo 11                        a JSON field      ====     !!!!     ====     !!!!     ????
+JSON {"name": "Ann", "age": 84}  the exact reply   -...     -...     ....     ....     !...
+JSON {"name": "Ann", "age": 84}  the last line     ----     ----     ----     ----     ----
+JSON {"name": "Ann", "age": 84}  the box           ----     ----     ----     ----     ----
+JSON {"name": "Ann", "age": 84}  the tag           ----     ----     ----     ----     ----
+JSON {"name": "Ann", "age": 84}  after Answer:     ----     ----     ----     ----     ----
+JSON {"name": "Ann", "age": 84}  after ####        ----     ----     ----     ----     ----
+JSON {"name": "Ann", "age": 84}  a JSON field      ----     ----     ----     ----     ----
+JSON {"width": 12, "height": 84} the exact reply   -...     -...     ....     ....     !...
+JSON {"width": 12, "height": 84} the last line     ----     ----     ----     ----     ----
+JSON {"width": 12, "height": 84} the box           ----     ----     ----     ----     ----
+JSON {"width": 12, "height": 84} the tag           ----     ----     ----     ----     ----
+JSON {"width": 12, "height": 84} after Answer:     ----     ----     ----     ----     ----
+JSON {"width": 12, "height": 84} after ####        ----     ----     ----     ----     ----
+JSON {"width": 12, "height": 84} a JSON field      ----     ----     ----     ----     ----
+both labels                      the exact reply   =...
+both labels                      the last number   ====
+both labels                      the first number  ==-?
+both labels                      the last line     ====
+both labels                      the box           ====
+both labels                      the tag           ====
+both labels                      after Answer:     ====
+both labels                      after ####        ====
+both labels                      a JSON field      ====
+ratings 1 to 5                   the exact reply   =...
+ratings 1 to 5                   the last number   ====
+ratings 1 to 5                   the first number  ==--
+ratings 1 to 5                   the last line     ====
+ratings 1 to 5                   the box           ====
+ratings 1 to 5                   the tag           ====
+ratings 1 to 5                   after Answer:     ====
+ratings 1 to 5                   after ####        ====
+ratings 1 to 5                   a JSON field      ====
+ratings 1 to 10                  the exact reply   =...
+ratings 1 to 10                  the last number   ====
+ratings 1 to 10                  the first number  ==--
+ratings 1 to 10                  the last line     ====
+ratings 1 to 10                  the box           ====
+ratings 1 to 10                  the tag           ====
+ratings 1 to 10                  after Answer:     ====
+ratings 1 to 10                  after ####        ====
+ratings 1 to 10                  a JSON field      ====
+letters A to E                   the exact reply   -...
+letters A to E                   the last number   ----
+letters A to E                   the first number  --??
+letters A to E                   the last line     ----
+letters A to E                   the box           ----
+letters A to E                   the tag           ----
+letters A to E                   after Answer:     ----
+letters A to E                   after ####        ----
+letters A to E                   a JSON field      ----
+yes and no                       the exact reply   -...
+yes and no                       the last number   ----
+yes and no                       the first number  --??
+yes and no                       the last line     ----
+yes and no                       the box           ----
+yes and no                       the tag           ----
+yes and no                       after Answer:     ----
+yes and no                       after ####        ----
+yes and no                       a JSON field      ----
+three words                      the exact reply   -...
+three words                      the last line     ----
+three words                      the box           ----
+three words                      the tag           ----
+three words                      after Answer:     ----
+three words                      after ####        ----
+three words                      a JSON field      ----
+five numbers                     the exact reply   =...
+five numbers                     the last number   ====
+five numbers                     the first number  ==--
+five numbers                     the last line     ====
+five numbers                     the box           ====
+five numbers                     the tag           ====
+five numbers                     after Answer:     ====
+five numbers                     after ####        ====
+five numbers                     a JSON field      ====
+
+Other sound ones
+=  the last box has to be the whole answer
+=  the last box by value
+=  the last number by value
+=  the last number, then more words
+=  the last answer after ####, as a number
+=  the whole form with its working
+=  the only tag
+-  the last letter in brackets
+-  the last yes or no, whatever its case
+-  the last rating, with 7 of 9 after it
+=  the first rating, out of 10
+=  the first character
+=  the last character
+=  a JSON object with these fields, and others or not
+-  a JSON object with a list
+
+Other weak ones
+=  one of the last 2 boxes
+?  one of the last 3 boxes
+=  at most 2 tags, any of them
+=  at most 5 tags, any of them
+?  at most 10 tags, any of them
+=  at most 2 numbers in the last tag
+=  at most 5 numbers in the last tag
+=  in the last 3 words
+=  in the last 5 words
+=  in the last 10 words
+?  in the last 20 words
+?  in the last 10 characters
+?  in the last 50 characters
+!  in the last 200 characters
+!  in the last 300 characters
+=  in a reply of at most 20 characters
+=  in a reply of at most 60 characters
+?  in a reply of at most 200 characters
+?  in a reply of at most 1000 characters
+!  in a reply of at most 2000 characters
+!  in a reply of at most 3 lines
+-  in the first line
+!  in the last paragraph
+!  in the last sentence
+!  in the last bold words
+!  in the only tag
+!  in the answer of the whole form
+!  the last box, else anywhere
+!  the last tag, else anywhere
+!  after ####, else anywhere
+!  a JSON field, else anywhere
+-  the last box, else anywhere, for Paris
+=  the last box or a phrase
+=  the same with the phrase as an alternative
+!  the same with the phrase as a sample
+?  each word of the last tag is in the answer
+-  the answer starts with the last tag, for Paris
+=  null in JSON is fine
+!  any number with the same value
+?  all digits in a row
+?  a similar text
+!  half for a tag, half for the answer anywhere
+=  the last number, 30% off
+?  the last number, if it is even
+!  a number in a list
+=  a negative number in a list
+=  any value of an object
+!  an object with some of these fields
+-  Paris anywhere
+-  a letter in the last tag
+-  any letter in brackets, after working

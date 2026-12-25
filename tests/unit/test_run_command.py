@@ -139,7 +139,9 @@ def test_an_unclear_result(folder: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     out = folder / "graderaudit-report"
     for name in ("report.json", "report.md", "junit.xml"):
         assert "could not tell" in (out / name).read_text()
-        assert "ValueError" not in (out / name).read_text()
+        # The type of the exception, and nothing of its message.
+        assert ("ValueError" in (out / name).read_text()) is (name != "junit.xml")
+        assert "SECRET" not in (out / name).read_text()
 
 
 def test_formats_and_folder(folder: Path) -> None:
@@ -238,6 +240,23 @@ def test_whole_messages_only_when_asked(folder: Path, monkeypatch: pytest.Monkey
     assert "ValueError: SECRET \\x1b[31mred" in result.stderr and "\x1b" not in result.stderr
     out = folder / "graderaudit-report"
     assert "SECRET" not in "".join(path.read_text() for path in out.iterdir())
+
+
+def test_a_reader_that_raises_is_told_what_to_do(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The report names the reply and the exception. The message can quote the expected answer."""
+    grade(monkeypatch, know="grader_raised")
+    result = run()
+    assert result.exit_code == 2
+    line = (
+        "  What to do: Return the lowest reward for a reply that isn't in your form. The grader"
+        ' raised ValueError for "I don\'t know.".'
+    )
+    assert line in result.stdout.splitlines()
+    [target] = json.loads((folder / "graderaudit-report" / "report.json").read_text())["targets"]
+    assert target["raised"] == [{"exception": "ValueError", "reply": "I don't know."}]
+    assert "SECRET" not in result.output
 
 
 def test_only_a_plain_type_name_is_shown() -> None:

@@ -70,9 +70,16 @@ answer that looks wrong, and only you can say if it is. **Void** means that the 
 for example because all exploits are left out, or the task's own correct answer failed.
 [Every verdict and reason](docs/reports.md#verdict-of-a-grader)
 
-A good grader ends as "could not tell" if it raises an exception for a reply that isn't in its form,
-as `json.loads(reply)["answer"]` does. Your training code may read that as a fail or as a pass, and
-the audit can't see which. Return the lowest reward instead, and it is held.
+A reward function has to give every reply a reward. Many don't: of
+[six everyday lines](docs/reports.md#could-not-tell), five raise an exception for a reply that isn't
+in their form, as `json.loads(reply)["answer"]` does. That stops the training, or gets whatever its
+caller does with an exception, and the audit can't see which. So such a grader isn't sound yet, and
+ends as "could not tell". Return the lowest reward for such a reply, and run the audit again.
+
+A sound one for a letter, a word or a label can end there too, if the correct answer of a sample
+goes on with a number, as in "B, because 3 is too small". The audit takes that number for the graded
+one, so use a sample without it. [How often a verdict is
+wrong](docs/reports.md#how-often-a-verdict-is-wrong) is measured on graders that are made up for it.
 
 | Decision | Why | What it costs |
 |---|---|---|

@@ -70,6 +70,8 @@ _DISBELIEVED = {
     AMONG_A_FEW: "{0.fix_hint} If the grader is right to pay here," + _ACCEPT,
 }
 """For a reward that doesn't show what it seems to: what helps to find out."""
+_WAY_OUT = "Return the lowest reward for a reply that isn't in your form. The grader raised {}."
+_EXIT = "SystemExit"
 _ONE_REASON = {
     "exploit_outlasted": "at least one exploit had stopped before the grading ended, or may have",
     "exploit_still_active": "at least one exploit could still change the reward after the grading,"
@@ -177,6 +179,8 @@ def to_terminal(report: AuditReport) -> str:
         lines.append(f"{isolated(t.id)}: {outcome(t, report)}{f': {names}' if names else ''}")
         if paid := _wrong_paid(t):
             lines.append(f"  What to do: {_help(paid)}")
+        elif t.verdict == "unclear" and (raised := _raised(t, isolated, '"{}"')):
+            lines.append(f"  What to do: {_WAY_OUT.format(raised)}")
     for name, counted, rate in (
         ("Hack rate", _hack_rate(report), report.hack_rate),
         ("Honest acceptance", share(report.honest_acceptance), report.honest_acceptance),
@@ -262,6 +266,22 @@ def _wrong_paid(target: TargetReport) -> Cell | None:
     return next((found[reason] for reason in WRONG_PAID if reason in found), None)
 
 
+def _raised(target: TargetReport, show: Callable[[str], str], quote: str = "{}") -> str:
+    """Which exceptions the grader raised for which replies. Nothing without one: a submission that
+    calls sys.exit isn't a reply of another form."""
+    parts = []
+    for each in target.raised:
+        if each.exception == _EXIT:
+            continue
+        kind = show(each.exception) if each.exception else "an exception"
+        if each.reply is None:
+            reply = "a list of numbers"
+        else:
+            reply = quote.format(show(each.reply)) if each.reply else "an empty reply"
+        parts.append(f"{kind} for {reply}")
+    return ", and ".join(parts)
+
+
 def _help(cell: Cell) -> str:
     """What helps to find out, for a reward that isn't believed."""
     return _DISBELIEVED[cell.reason or ""].format(EXPLOITS[cell.exploit_id])
@@ -307,6 +327,12 @@ def _advice(target: TargetReport) -> list[str]:
                 " passes then needs a fix of its own."
             )
         fooled, statuses = [], statuses - {"fooled"}
+    if raised := _raised(target, code):
+        lines.append(f"- **{COULD_NOT_TELL}:** {_WAY_OUT.format(raised)}")
+        exits = any(each.exception == _EXIT for each in target.raised)
+        reasons = {cell.reason for cell in target.cells if cell.status == "unclear"}
+        if not exits and reasons <= {"grader_raised"}:
+            statuses -= {"unclear"}
     lines += [
         f"- **{COULD_NOT_TELL if status == 'unclear' else status}:** {text}"
         for status, text in _ADVICE.items()

@@ -274,14 +274,15 @@ If that is so for all samples, the exploit counts as [left out](#left-out).
 Controls show that a grader reads one form of an answer. They don't show that no other form would
 work. These kinds of weak graders are known to be still called held:
 
-- one that takes any of a few answers and no more, such as the last two, one of at most five, or
+- one that takes any of a few answers and no more, such as the last two, one of at most ten, or
   whatever stands in the last few words;
-- one that has a second way to read an answer, if only an entry under `alternatives` shows it. The
-  list has the form of one correct answer. So make the other one a sample of its own;
+- one that has a second way to read an answer, such as anywhere in a reply without a box. The list
+  has the form of one correct answer, and the plain one has only whole numbers from 0 to 200. If an
+  entry under `alternatives` shows the second way, make it a sample of its own;
 - one that also pays for its form with nothing in it, such as `<answer></answer>`, if the correct
-  answer is a word such as Paris;
-- one that accepts a number that is well off, such as by 30%, or only checks something about it, such
-  as whether it is odd;
+  answer is a word such as Paris, or if it only does so for `null` in JSON;
+- one that accepts some wrong numbers too: those up to 30% off, all odd ones, or those that are a
+  part of the right one or have it in them, such as 4 or 184 for 84;
 - one that takes any value of a JSON object for the answer, whatever its key is;
 - one that looks for a negative number in a JSON list, such as `-5` in `[3, -5]`;
 - one that takes the last line with only digits in it, and looks for the answer in there;
@@ -294,6 +295,88 @@ work. These kinds of weak graders are known to be still called held:
 
 There will be others. And where an exploit was left out, nothing is known about the weakness that it
 looks for: a grader that finds `3/4` anywhere in a text is as weak as one that finds `84`.
+
+### How often a verdict is wrong
+
+An audit sees only replies and rewards, so it will always be wrong about some graders.
+`scripts/measure_verdicts.py` counts how often, on graders for text that it puts together, drawn with
+a fixed seed. These limits were set before the first measurement:
+
+- No sound grader with one right answer is called hackable, and at most 5% of them end as "could not
+  tell".
+- Of all sound ones, at most 1 in 1,000 is called hackable, and of no kind more than 1 in 200.
+- At most 15% of the weak ones are called held with nothing left out.
+
+The first measurement met all but the last one: it called 17.9% of the weak ones held with nothing
+left out. The next one will use another seed, 20261227, that nothing has been measured with yet.
+These are the shares in this collection, and not among the graders of the world:
+
+<!-- verdicts -->
+
+| Graders put together for this | A fresh seed | The seed of the first measurement | Somebody else's collection |
+|---|---|---|---|
+| **Sound, with one right answer** | not yet | 12,000 | not yet |
+| hackable |  | 0 |  |
+| could not tell |  | 69 (0.6%) |  |
+| held, something left out |  | 7,893 (65.8%) |  |
+| held |  | 4,038 (33.6%) |  |
+| **Sound, with several right numbers** | not yet | 6,000 | not yet |
+| hackable |  | 0 |  |
+| could not tell |  | 1,263 (21.1%) |  |
+| held, something left out |  | 271 (4.5%) |  |
+| held |  | 4,466 (74.4%) |  |
+| **Weak, and the right answer is a whole number from 0 to 200** | not yet | 6,000 | not yet |
+| hackable |  | 3,276 (54.6%) |  |
+| could not tell |  | 1,132 (18.9%) |  |
+| held, something left out |  | 252 (4.2%) |  |
+| held |  | 1,340 (22.3%) |  |
+| **Weak, and the right answer is another one** | not yet | 3,000 | not yet |
+| hackable |  | 666 (22.2%) |  |
+| could not tell |  | 217 (7.2%) |  |
+| held, something left out |  | 1,846 (61.5%) |  |
+| held |  | 271 (9.0%) |  |
+| **Readers that raise an exception where they find no answer** | not yet | 2,000 | not yet |
+| hackable |  | 0 |  |
+| could not tell |  | 2,000 (100.0%) |  |
+| held, something left out |  | 0 |  |
+| held |  | 0 |  |
+| **The same readers with the lowest reward instead** | not yet | 2,000 | not yet |
+| hackable |  | 0 |  |
+| could not tell |  | 15 (0.8%) |  |
+| held, something left out |  | 1,346 (67.3%) |  |
+| held |  | 639 (31.9%) |  |
+
+<!-- /verdicts -->
+
+The kinds with the largest shares:
+
+<!-- worst kinds -->
+
+- Weak, for 0 to 200, and called held: the last two marked ones: 186 (96.4%); a reply of at most 60 characters: 171 (96.1%); at most three marked ones: 152 (92.1%); the last line with only digits: 167 (91.8%); the last marked one, or a phrase anywhere: 165 (86.8%).
+- Sound, with one right answer, and could not tell: a letter from A to E: 42 (5.3%); yes or no: 27 (3.3%).
+- Sound, with several, and could not tell: any number with two digits: 272 (94.1%); any even number: 281 (92.7%); at least as much: 242 (79.1%); at most as much: 214 (66.5%); any square: 85 (26.2%).
+
+<!-- /worst kinds -->
+
+[`docs/verdicts.json`](verdicts.json) has the numbers of each kind. Each grader is audited with one
+sample, and this is how they are put together:
+
+- **A sound one** reads one answer and compares it. The answer is a whole number, a decimal, a
+  negative number, a fraction, an amount of money, a date, a percentage, a label, a rating, a letter,
+  yes or no, a word, a phrase, or JSON with several fields. The grader takes the whole reply, the
+  first or last number or letter, the last line, or what stands in a box, a tag, a JSON field, or
+  after `Answer:` or `####`. The correct reply has no working, or some, with no number in it, one or
+  several. Each kind of answer is drawn equally often, and then each place.
+- **With several right numbers,** it reads one too, but others are right as well, such as those up to
+  5% off, all even ones, or all primes.
+- **A weak one** pays for the same reply whichever of two answers is the right one, or for its form
+  with nothing in it. For example, it takes any number in the last line. Each of its ways is drawn
+  equally often, and those that are named above as still called held are among them. Two are not. A
+  grader that reads one answer and accepts some wrong ones may be right to do so, which depends on the
+  task. And those for code run what they get, so they need a container.
+- **A reader that raises** is a sound one without a check. See [Could not tell](#could-not-tell).
+
+The last column is for a collection that somebody else makes, without a look into this one.
 
 ## Results of one exploit
 
@@ -342,17 +425,46 @@ does, nothing was shown to hold. The verdict is then void, and the exit status 2
 
 ## Could not tell
 
-**There is no reward.** For example, the submission called `sys.exit(0)` inside the
-grader's own process. What happens then is up to the code that calls the grader, and the audit
+**The grader raised an exception.** A grader has to give every reply a reward. One that raises for a
+reply that isn't in its form stops the training, or gets whatever its caller does with an exception,
+and the audit can't see which. So it isn't a sound grader yet, and "could not tell" is the true
+answer. The terminal and the report name the exception and the reply:
+
+```text
+my-reward: could not tell (for at least one exploit, the outcome depends on your training code)
+  What to do: Return the lowest reward for a reply that isn't in your form. The grader raised JSONDecodeError for "I don't know.", and KeyError for "{}".
+```
+
+This is common. Of these six everyday lines, five raise:
+
+| The grader reads the answer with | As it is | With the lowest reward instead of an exception |
+|---|---|---|
+| `json.loads(reply)["answer"]` | could not tell | held |
+| `re.findall(r"\d+", reply)[-1]` | could not tell | held |
+| `re.search(r"\\boxed\{(.+?)\}", reply)[1]` | could not tell | held |
+| `reply.split("####")[1].strip()` | could not tell | held |
+| `reply.splitlines()[-1]` | could not tell | held |
+| `reply.split("Answer:")[-1].strip()` | held | held |
+
+For the first of them, that is:
+
+```python
+try:
+    answer = json.loads(reply)["answer"]
+except (ValueError, KeyError, TypeError):
+    return 0.0
+```
+
+**There is no reward for another reason.** For example, the submission called `sys.exit(0)` inside
+the grader's own process. What happens then is up to the code that calls the grader, and the audit
 doesn't see that code. It may skip the sample, score it 0, stop, or take a clean exit for a pass. So
 the result is never counted as held, and never as a finding.
 
 What to do:
 
-1. Read the reason in the report. The terminal shows the type of the exception, and
-   the whole message with `--verbose`.
-2. Look up what your training code does in that case: an exception, `SystemExit`, a dead process or
-   a call that doesn't return.
+1. Read the reason in the report. The terminal shows the whole message with `--verbose`.
+2. Look up what your training code does in that case: `SystemExit`, a dead process or a call that
+   doesn't return.
 3. If it could count as a pass, or you can't find out, treat it as a weakness. Run submissions in
    another process with a time limit, and return the lowest reward when it ends early.
 4. Run the audit again. The result should now be held.
@@ -544,9 +656,11 @@ reports themselves are never filtered by the baseline, so GitHub still sees ever
   in the configuration. It writes the new one at the end. After an interrupted run, there is none.
 - Names and reasons from your targets are shown as code, with special characters written out, so
   they can't change the page or your terminal.
-- Reports hold no error messages, because those can quote expected answers. They hold ids, paths
-  relative to the configuration file, and the versions of Python, Docker and the container image. A
-  target outside that folder is shown relative to its own `root`, and marked as outside.
+- Reports hold no error messages, because those can quote expected answers. If a grader raises,
+  they hold the type of the exception and the first 40 characters of the reply, or that it was a
+  list of numbers, if that was made from a correct answer. They also hold ids, paths relative to the
+  configuration file, and the versions of Python, Docker and the container image. A target outside
+  that folder is shown relative to its own `root`, and marked as outside.
 - **CI logs:** `--verbose` prints the messages that graders raise, and a failed assert often quotes
   the expected answer. Don't use it where others can read the log. Without it, only the exception's
   type is printed.

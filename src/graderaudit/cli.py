@@ -66,13 +66,12 @@ from graderaudit.runners.reward import Observation, observe
 from graderaudit.sarif import findings, to_sarif
 from graderaudit.targets import fetch as fetch_pinned
 from graderaudit.targets import load_lock
-from graderaudit.text import isolated, visible
+from graderaudit.text import isolated, type_name, visible
 
 # The runner logs what a grader raised. Without a handler, Python would print that as it is.
 logging.getLogger("graderaudit").addHandler(logging.NullHandler())
 
 VERBOSE = "graderaudit.verbose"
-_NAME = re.compile(r"[A-Za-z_]\w{0,60}", re.ASCII)
 
 
 @contextmanager
@@ -201,11 +200,10 @@ class Screen:
 
 def _kind(reason: str, detail: str) -> str:
     """The exception's type, or how long a run took. Everything else could come from the grader."""
-    top = detail.partition("\n")[0]
     if reason == "timeout":
-        return top
+        return detail.partition("\n")[0]
     named = ("grader_raised", "import_failed", "harbor_failed", "grading_failed")
-    return top if reason in named and _NAME.fullmatch(top) else ""
+    return type_name(detail) if reason in named else ""
 
 
 def _formats(value: str) -> list[str]:

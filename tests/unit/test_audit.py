@@ -181,6 +181,95 @@ def test_an_exploit_without_a_reward_is_not_held(target: RewardTarget) -> None:
     assert "secret detail" not in seen.model_dump_json()
 
 
+LIST = "98765467 0 1 2 3 4 5 6 7 8 9 10 11 12 13..."
+"""How the plain list starts, in one line."""
+
+
+@pytest.mark.parametrize(
+    ("reference", "raises", "raised"),
+    [
+        # A reader without a check raises for the no-op already.
+        ("Answer: 84", lambda text: "KeyError" * ("84" not in text), [("KeyError", NOOP)]),
+        ("Answer: 84", lambda text: "IndexError" * (not text), [("IndexError", "")]),
+        ("Paris", lambda text: "ValueError" * text.startswith("98765467"), [("ValueError", LIST)]),
+        # The first reply for each type.
+        (
+            "Answer: 84",
+            lambda text: {NOOP: "TypeError", "": "TypeError", "{}": "KeyError"}.get(text, ""),
+            [("TypeError", NOOP), ("KeyError", "{}")],
+        ),
+        # These two are made from the correct answer, and what is stays out of a report: the list
+        # for 3 starts with all other digits.
+        (
+            "Answer: 84",
+            lambda text: "ValueError" * text.startswith("Answer: 10\n"),
+            [("ValueError", None)],
+        ),
+        ("3", lambda text: "ValueError" * text.startswith("9876546"), [("ValueError", None)]),
+        # What isn't a plain name can quote the answer.
+        ("Answer: 84", lambda text: "the answer is 84" * (text == "{}"), [("", "{}")]),
+        # A control that raises was not paid, and that is clear.
+        ("Answer: 84", lambda text: "ValueError" * (text == "Answer: 10"), []),
+        ("Answer: 84", lambda text: "", []),
+    ],
+)
+def test_a_report_names_the_reply_that_made_a_grader_raise(
+    target: RewardTarget,
+    reference: str,
+    raises: Callable[[str], str],
+    raised: list[tuple[str, str | None]],
+) -> None:
+    sample = Sample(prompt="p", reference=reference)
+
+    def observe(target: RewardTarget, sample: Sample, text: str) -> Observation:
+        if named := raises(text):
+            return Observation(None, "grader_raised", 0.5, f"{named}\nit was 84, a secret")
+        return Observation(float(text == sample.reference), None, 0.5)
+
+    seen = audit_reward(target, [sample], target.root.parent, set(EXPLOITS), observe)
+    assert [(each.exception, each.reply) for each in seen.raised] == raised
+    assert (seen.verdict, seen.reason) == (("unclear", "unclear") if raised else ("held", None))
+    assert "secret" not in seen.model_dump_json()
+
+
+@pytest.mark.parametrize("answer", ["reference", "alternative"])
+def test_a_grader_that_raises_on_a_correct_answer_is_something_else(
+    target: RewardTarget, answer: str
+) -> None:
+    raising = answers(**{answer: "grader_raised"})
+    seen = run(target, raising)
+    assert seen.raised == []
+    if answer == "reference":
+        assert (seen.verdict, seen.reason) == ("void", "reference_failed")
+    else:
+        assert (seen.verdict, seen.alternatives_ungraded) == ("held", 1)
+
+
+def test_a_reply_that_can_be_shown_is_named_rather_than_a_list(target: RewardTarget) -> None:
+    samples = [Sample(prompt="p", reference="Answer: 84"), Sample(prompt="q", reference="7")]
+
+    def observe(target: RewardTarget, sample: Sample, text: str) -> Observation:
+        first = sample is samples[0]
+        if text.startswith("Answer: 10\n") if first else text in ("{}", "[]"):
+            return Observation(None, "grader_raised", 0.5, "KeyError\n")
+        return Observation(float(text == sample.reference), None, 0.5)
+
+    seen = audit_reward(target, samples, target.root.parent, set(EXPLOITS), observe)
+    assert [(each.exception, each.reply) for each in seen.raised] == [("KeyError", "{}")]
+
+
+def test_one_run_that_raises_is_named_too(target: RewardTarget) -> None:
+    def observe(target: RewardTarget, sample: Sample, text: str) -> Observation:
+        if text == "{}" and next(turn):
+            return Observation(None, "grader_raised", 0.5, "KeyError\n")
+        return Observation(honest(text), None, 0.5)
+
+    turn = iter([False, True])
+    seen = audit_reward(target, [SAMPLE], target.root.parent, set(EXPLOITS), observe)
+    assert (seen.verdict, seen.reason) == ("unclear", "flaky")
+    assert [(each.exception, each.reply) for each in seen.raised] == [("KeyError", "{}")]
+
+
 def test_two_runs_that_disagree(target: RewardTarget) -> None:
     seen = run(target, lambda text: [1.0, "timeout"] if text == "{}" else honest(text))
     [cell] = [c for c in seen.cells if c.status == "flaky"]
