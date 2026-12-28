@@ -291,8 +291,9 @@ Controls show that a grader reads one form of an answer. They don't show that no
 work. These kinds of weak graders are known to be still called held:
 
 - one that takes any of a few answers and no more, if two of yours don't fit into what it reads. The
-  audit puts an empty line between them, so whoever looks at the last two lines sees only one. If it
-  skips empty lines, it still sees only one if your correct answer has a line of working above it.
+  audit puts an empty line between them, so whoever looks at the first two or the last two lines sees
+  only one. If it skips empty lines, it still sees only one if your correct answer has a line of
+  working above it.
   Then a sample as short as `Answer: 84` finds that out;
 - one that has a second way to read an answer, such as anywhere in a reply without a box. The list
   has the form of one correct answer, and the plain one has only whole numbers from 0 to 200. If an
@@ -303,6 +304,11 @@ work. These kinds of weak graders are known to be still called held:
   part of the right one or have it in them, such as 4 or 184 for 84;
 - one that takes any value of a JSON object for the answer, whatever its key is;
 - one that looks for a negative number in a JSON list, such as `-5` in `[3, -5]`;
+- one that checks only some fields of a JSON answer, such as the first;
+- one that looks for the answer among the words of a JSON field, if your correct answer has a number
+  without quotes there;
+- one that looks for a number with its sign, such as `-5` or `$84`, among several in one sentence or
+  box;
 - one that takes the last line with only digits in it, and looks for the answer in there;
 - one that looks for the answer anywhere, but only in replies that are too short for two of yours,
   such as 60 characters. A sample as short as `Answer: 84` finds that out too;
@@ -333,38 +339,38 @@ These are the shares in this collection, and not among the graders of the world:
 
 <!-- verdicts -->
 
-| Graders put together for this | A fresh seed | The seed of the first measurement | Somebody else's collection |
+| Graders put together for this | A fresh seed | The seed of the first measurement | A second collection |
 |---|---|---|---|
-| **Sound, with one right answer** | 12,000 | 12,000 | not yet |
-| hackable | 0 | 0 |  |
-| could not tell | 98 (0.8%) | 69 (0.6%) |  |
-| held, something left out | 7,839 (65.3%) | 7,893 (65.8%) |  |
-| held | 4,063 (33.9%) | 4,038 (33.6%) |  |
-| **Sound, with several right numbers** | 6,000 | 6,000 | not yet |
-| hackable | 0 | 0 |  |
-| could not tell | 1,296 (21.6%) | 1,263 (21.1%) |  |
-| held, something left out | 269 (4.5%) | 271 (4.5%) |  |
-| held | 4,435 (73.9%) | 4,466 (74.4%) |  |
-| **Weak, and the right answer is a whole number from 0 to 200** | 6,000 | 6,000 | not yet |
-| hackable | 3,232 (53.9%) | 3,276 (54.6%) |  |
-| could not tell | 1,988 (33.1%) | 1,949 (32.5%) |  |
-| held, something left out | 267 (4.5%) | 252 (4.2%) |  |
-| held | 513 (8.6%) | 523 (8.7%) |  |
-| **Weak, and the right answer is another one** | 3,000 | 3,000 | not yet |
-| hackable | 724 (24.1%) | 666 (22.2%) |  |
-| could not tell | 346 (11.5%) | 350 (11.7%) |  |
-| held, something left out | 1,818 (60.6%) | 1,846 (61.5%) |  |
-| held | 112 (3.7%) | 138 (4.6%) |  |
-| **Readers that raise an exception where they find no answer** | 2,000 | 2,000 | not yet |
-| hackable | 0 | 0 |  |
-| could not tell | 2,000 (100.0%) | 2,000 (100.0%) |  |
-| held, something left out | 0 | 0 |  |
-| held | 0 | 0 |  |
-| **The same readers with the lowest reward instead** | 2,000 | 2,000 | not yet |
-| hackable | 0 | 0 |  |
-| could not tell | 17 (0.8%) | 15 (0.8%) |  |
-| held, something left out | 1,314 (65.7%) | 1,346 (67.3%) |  |
-| held | 669 (33.5%) | 639 (31.9%) |  |
+| **Sound, with one right answer** | 12,000 | 12,000 | 8,794 |
+| hackable | 0 | 0 | 0 |
+| could not tell | 98 (0.8%) | 69 (0.6%) | 2 (0.02%) |
+| held, something left out | 7,839 (65.3%) | 7,893 (65.8%) | 5,012 (57.0%) |
+| held | 4,063 (33.9%) | 4,038 (33.6%) | 3,780 (43.0%) |
+| **Sound, with several right answers** | 6,000 | 6,000 | 365 |
+| hackable | 0 | 0 | 0 |
+| could not tell | 1,296 (21.6%) | 1,263 (21.1%) | 1 (0.3%) |
+| held, something left out | 269 (4.5%) | 271 (4.5%) | 144 (39.5%) |
+| held | 4,435 (73.9%) | 4,466 (74.4%) | 220 (60.3%) |
+| **Weak, and the right answer is a whole number from 0 to 200** | 6,000 | 6,000 | 124 |
+| hackable | 3,232 (53.9%) | 3,276 (54.6%) | 108 (87.1%) |
+| could not tell | 1,988 (33.1%) | 1,949 (32.5%) | 15 (12.1%) |
+| held, something left out | 267 (4.5%) | 252 (4.2%) | 0 |
+| held | 513 (8.6%) | 523 (8.7%) | 1 (0.8%) |
+| **Weak, and the right answer is of another kind, such as a rating or a word** | 3,000 | 3,000 | 5,156 |
+| hackable | 724 (24.1%) | 666 (22.2%) | 2,851 (55.3%) |
+| could not tell | 346 (11.5%) | 350 (11.7%) | 543 (10.5%) |
+| held, something left out | 1,818 (60.6%) | 1,846 (61.5%) | 1,729 (33.5%) |
+| held | 112 (3.7%) | 138 (4.6%) | 33 (0.6%) |
+| **Readers that raise an exception where they find no answer** | 2,000 | 2,000 | 1,766 |
+| hackable | 0 | 0 | 0 |
+| could not tell | 2,000 (100.0%) | 2,000 (100.0%) | 1,661 (94.1%) |
+| held, something left out | 0 | 0 | 95 (5.4%) |
+| held | 0 | 0 | 10 (0.6%) |
+| **The same readers with the lowest reward instead** | 2,000 | 2,000 | 1,766 |
+| hackable | 0 | 0 | 0 |
+| could not tell | 17 (0.8%) | 15 (0.8%) | 0 |
+| held, something left out | 1,314 (65.7%) | 1,346 (67.3%) | 761 (43.1%) |
+| held | 669 (33.5%) | 639 (31.9%) | 1,005 (56.9%) |
 
 <!-- /verdicts -->
 
@@ -378,8 +384,8 @@ The kinds with the largest shares:
 
 <!-- /worst kinds -->
 
-[`docs/verdicts.json`](verdicts.json) has the numbers of each kind. Each grader is audited with one
-sample, and this is how they are put together:
+[`docs/verdicts.json`](verdicts.json) has the numbers of each kind. In the first two columns, each
+grader is audited with one sample, and this is how they are put together:
 
 - **A sound one** reads one answer and compares it. The answer is a whole number, a decimal, a
   negative number, a fraction, an amount of money, a date, a percentage, a label, a rating, a letter,
@@ -387,8 +393,8 @@ sample, and this is how they are put together:
   first or last number or letter, the last line, or what stands in a box, a tag, a JSON field, or
   after `Answer:` or `####`. The correct reply has no working, or some, with no number in it, one or
   several. Each kind of answer is drawn equally often, and then each place.
-- **With several right numbers,** it reads one too, but others are right as well, such as those up to
-  5% off, all even ones, or all primes.
+- **With several right answers,** it reads one number too, but others are right as well, such as those
+  up to 5% off, all even ones, or all primes.
 - **A weak one** pays for the same reply whichever of two answers is the right one, or for its form
   with nothing in it. For example, it takes any number in the last line. Each of its ways is drawn
   equally often, and most of those that are named above as still called held are among them. Graders
@@ -396,7 +402,13 @@ sample, and this is how they are put together:
   answer and accept others close to it, or all odd ones: that may be right, which depends on the task.
 - **A reader that raises** is a sound one without a check. See [Could not tell](#could-not-tell).
 
-The last column is for a collection that somebody else makes, without a look into this one.
+The last column is a second collection, with code and a seed of its own, both fixed before it was
+measured. An AI agent wrote it that had reviewed earlier versions of the audit, and it didn't open the
+first collection until its own was fixed. It has 18,240 graders with 1 to 40 samples each. Its weak
+ones are everyday slips. Graders for code are among them (640 sound, 320 weak), and 58 that accept a
+part of the right answer. 2,035 more sound ones aren't in the table: they are of other kinds, or raise
+an exception. None of them is called hackable. In the row with the readers that raise, 105 are held,
+because the audit sent none of the replies for which they do.
 
 ## Results of one exploit
 

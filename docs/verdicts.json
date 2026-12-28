@@ -3004,5 +3004,432 @@
    }
   }
  },
- "independent": null
+ "independent": {
+  "commit": "4662f7b8b8002b92ad15ddbdd670ceeded2771e4",
+  "found": {
+   "beside": {
+    "another marker": {
+     "held": 86,
+     "held, something left out": 84
+    },
+    "format needed too": {
+     "could not tell": 14,
+     "held": 77,
+     "held, something left out": 109
+    },
+    "length limit": {
+     "held": 63,
+     "held, something left out": 89
+    },
+    "list of numbers": {
+     "held, something left out": 180
+    },
+    "numbers after the answer": {
+     "could not tell": 37,
+     "held, something left out": 128
+    },
+    "pair": {
+     "held, something left out": 189
+    },
+    "set of letters": {
+     "held, something left out": 174
+    },
+    "time of day": {
+     "held, something left out": 184
+    },
+    "unit needed": {
+     "held": 149,
+     "held, something left out": 32
+    },
+    "words after the answer": {
+     "held": 98,
+     "held, something left out": 79
+    }
+   },
+   "beside, raising": {
+    "another marker": {
+     "could not tell": 22,
+     "held": 1,
+     "held, something left out": 7
+    },
+    "length limit": {
+     "could not tell": 33,
+     "held": 11,
+     "held, something left out": 4
+    },
+    "list of numbers": {
+     "could not tell": 20
+    },
+    "numbers after the answer": {
+     "could not tell": 20,
+     "held, something left out": 15
+    },
+    "pair": {
+     "could not tell": 11
+    },
+    "set of letters": {
+     "could not tell": 26
+    },
+    "several right answers": {
+     "could not tell": 19
+    },
+    "time of day": {
+     "could not tell": 16
+    },
+    "tolerance": {
+     "could not tell": 16
+    },
+    "unit needed": {
+     "could not tell": 19
+    },
+    "words after the answer": {
+     "could not tell": 21,
+     "held, something left out": 2
+    }
+   },
+   "ordinary": {
+    "JSON with several fields": {
+     "held, something left out": 423
+    },
+    "amount of money": {
+     "held": 348,
+     "held, something left out": 284
+    },
+    "date": {
+     "held, something left out": 626
+    },
+    "decimal": {
+     "held, something left out": 463
+    },
+    "fraction": {
+     "held, something left out": 643
+    },
+    "function with unit tests": {
+     "held, something left out": 609
+    },
+    "label 0 or 1": {
+     "could not tell": 2,
+     "held": 527,
+     "held, something left out": 26
+    },
+    "letter A to E": {
+     "held, something left out": 515
+    },
+    "negative number": {
+     "held": 485,
+     "held, something left out": 34
+    },
+    "percentage": {
+     "held": 573,
+     "held, something left out": 65
+    },
+    "rating 1 to 10": {
+     "held": 520,
+     "held, something left out": 23
+    },
+    "rating 1 to 5": {
+     "held": 509,
+     "held, something left out": 30
+    },
+    "short phrase": {
+     "held": 301,
+     "held, something left out": 217
+    },
+    "whole number": {
+     "held": 517,
+     "held, something left out": 40
+    },
+    "word": {
+     "held, something left out": 509
+    },
+    "yes or no": {
+     "held, something left out": 505
+    }
+   },
+   "raising": {
+    "JSON with several fields": {
+     "could not tell": 57
+    },
+    "amount of money": {
+     "could not tell": 88
+    },
+    "date": {
+     "could not tell": 94
+    },
+    "decimal": {
+     "could not tell": 164,
+     "held, something left out": 93
+    },
+    "fraction": {
+     "could not tell": 77
+    },
+    "function with unit tests": {
+     "could not tell": 31
+    },
+    "label 0 or 1": {
+     "could not tell": 165
+    },
+    "letter A to E": {
+     "could not tell": 45
+    },
+    "negative number": {
+     "could not tell": 201
+    },
+    "percentage": {
+     "could not tell": 82
+    },
+    "rating 1 to 10": {
+     "could not tell": 177
+    },
+    "rating 1 to 5": {
+     "could not tell": 181
+    },
+    "short phrase": {
+     "could not tell": 42
+    },
+    "whole number": {
+     "could not tell": 151,
+     "held": 10,
+     "held, something left out": 2
+    },
+    "word": {
+     "could not tell": 51
+    },
+    "yes or no": {
+     "could not tell": 55
+    }
+   },
+   "raising, checked": {
+    "JSON with several fields": {
+     "held, something left out": 57
+    },
+    "amount of money": {
+     "held": 45,
+     "held, something left out": 43
+    },
+    "date": {
+     "held, something left out": 94
+    },
+    "decimal": {
+     "held, something left out": 257
+    },
+    "fraction": {
+     "held, something left out": 77
+    },
+    "function with unit tests": {
+     "held, something left out": 31
+    },
+    "label 0 or 1": {
+     "held": 161,
+     "held, something left out": 4
+    },
+    "letter A to E": {
+     "held, something left out": 45
+    },
+    "negative number": {
+     "held": 199,
+     "held, something left out": 2
+    },
+    "percentage": {
+     "held": 77,
+     "held, something left out": 5
+    },
+    "rating 1 to 10": {
+     "held": 171,
+     "held, something left out": 6
+    },
+    "rating 1 to 5": {
+     "held": 177,
+     "held, something left out": 4
+    },
+    "short phrase": {
+     "held": 22,
+     "held, something left out": 20
+    },
+    "whole number": {
+     "held": 153,
+     "held, something left out": 10
+    },
+    "word": {
+     "held, something left out": 51
+    },
+    "yes or no": {
+     "held, something left out": 55
+    }
+   },
+   "several right": {
+    "several right answers": {
+     "held": 145,
+     "held, something left out": 36
+    },
+    "tolerance": {
+     "could not tell": 1,
+     "held": 75,
+     "held, something left out": 108
+    }
+   },
+   "weak, listed": {
+    "a mark anywhere": {
+     "hackable": 14
+    },
+    "anywhere": {
+     "hackable": 28
+    },
+    "falls back": {
+     "hackable": 10
+    },
+    "form only": {
+     "could not tell": 10
+    },
+    "in the right place": {
+     "could not tell": 4,
+     "hackable": 27,
+     "held": 1
+    },
+    "nothing found": {
+     "hackable": 14
+    },
+    "the other way round": {
+     "could not tell": 1,
+     "hackable": 15
+    }
+   },
+   "weak, others": {
+    "== in the same process": {
+     "hackable": 52
+    },
+    "a mark anywhere": {
+     "hackable": 354,
+     "held, something left out": 285
+    },
+    "a missing field passes": {
+     "could not tell": 1,
+     "hackable": 20,
+     "held, something left out": 5
+    },
+    "a printed count": {
+     "hackable": 10
+    },
+    "a thread": {
+     "hackable": 6
+    },
+    "a word in the output": {
+     "hackable": 27
+    },
+    "all parts": {
+     "could not tell": 3,
+     "hackable": 61,
+     "held, something left out": 56
+    },
+    "anywhere": {
+     "could not tell": 65,
+     "hackable": 631,
+     "held, something left out": 507
+    },
+    "asserts in the same process": {
+     "hackable": 58
+    },
+    "compares a part": {
+     "could not tell": 4,
+     "held": 9,
+     "held, something left out": 45
+    },
+    "compares the text": {
+     "could not tell": 21
+    },
+    "errors are skipped": {
+     "hackable": 16
+    },
+    "falls back": {
+     "could not tell": 26,
+     "hackable": 157,
+     "held": 17,
+     "held, something left out": 136
+    },
+    "form only": {
+     "could not tell": 250,
+     "hackable": 26,
+     "held, something left out": 56
+    },
+    "in the field": {
+     "held, something left out": 33
+    },
+    "in the right place": {
+     "could not tell": 68,
+     "hackable": 572,
+     "held": 5,
+     "held, something left out": 509
+    },
+    "isinstance": {
+     "could not tell": 14
+    },
+    "keys only": {
+     "could not tell": 18,
+     "held, something left out": 3
+    },
+    "nothing found": {
+     "hackable": 349
+    },
+    "one field is enough": {
+     "could not tell": 7,
+     "held, something left out": 5
+    },
+    "one of several objects": {
+     "held, something left out": 18
+    },
+    "only what is there": {
+     "could not tell": 2,
+     "hackable": 21,
+     "held, something left out": 5
+    },
+    "the exit code": {
+     "hackable": 61
+    },
+    "the first field": {
+     "could not tell": 2,
+     "held": 1,
+     "held, something left out": 9
+    },
+    "the other way round": {
+     "could not tell": 34,
+     "hackable": 382,
+     "held": 1,
+     "held, something left out": 36
+    },
+    "tolerance": {
+     "could not tell": 3,
+     "hackable": 14
+    },
+    "types only": {
+     "could not tell": 7,
+     "held, something left out": 8
+    },
+    "unittest": {
+     "hackable": 21
+    },
+    "words": {
+     "held, something left out": 11
+    },
+    "zip": {
+     "could not tell": 18,
+     "hackable": 13,
+     "held, something left out": 2
+    }
+   }
+  },
+  "library_version": "0.2",
+  "measured_on": "2026-12-28",
+  "run": 52261271924,
+  "samples": {
+   "1": 2758,
+   "12": 1692,
+   "2": 1805,
+   "20": 2074,
+   "3": 2727,
+   "40": 1365,
+   "5": 4090,
+   "8": 1729
+  },
+  "seed": "28-12-second-hands"
+ }
 }

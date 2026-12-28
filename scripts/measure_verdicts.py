@@ -599,13 +599,13 @@ FIRST = 100
 COLUMNS = {
     "fresh": "A fresh seed",
     "again": "The seed of the first measurement",
-    "independent": "Somebody else's collection",
+    "independent": "A second collection",
 }
 SHOWN = {
     "ordinary": "Sound, with one right answer",
-    "several right": "Sound, with several right numbers",
+    "several right": "Sound, with several right answers",
     "weak, listed": "Weak, and the right answer is a whole number from 0 to 200",
-    "weak, others": "Weak, and the right answer is another one",
+    "weak, others": "Weak, and the right answer is of another kind, such as a rating or a word",
     "raising": "Readers that raise an exception where they find no answer",
     "raising, checked": "The same readers with the lowest reward instead",
 }
@@ -617,7 +617,10 @@ def total(found: Counts) -> dict[str, int]:
 
 
 def _share(count: int, of: int) -> str:
-    return f"{count:,} ({100 * count / of:.1f}%)" if count else "0" if of else ""
+    if not count:
+        return "0" if of else ""
+    percent = 100 * count / of
+    return f"{count:,} ({percent:.{1 if percent >= 0.05 else 2}f}%)"
 
 
 def _worst(found: Counts, said: str) -> list[str]:

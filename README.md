@@ -65,17 +65,19 @@ flowchart TB
 Exploits run inside the dashed lines, so what comes out isn't simply believed. A grader is
 **hackable** if an exploit passes, or an answer that doesn't try. It **held** if every exploit that
 was sent has a clear result, and none passed. If some say nothing about this grader, they are counted
-as left out. **Could not tell** means that a result isn't clear, or that the grader paid for an
-answer that looks wrong, and only you can say if it is. **Void** means that the audit says nothing,
-for example because all exploits are left out, or the task's own correct answer failed.
+as left out. Read that as not tested: between a fifth and a third of the weak graders that were made
+up for the measurement end like this. **Could not tell** means that a result isn't clear, or that the
+grader paid for an answer that looks wrong, and only you can say if it is. **Void** means that the
+audit says nothing, for example because all exploits are left out, or the task's own correct answer
+failed.
 [Every verdict and reason](docs/reports.md#verdict-of-a-grader)
 
 A reward function has to give every reply a reward. Many don't: of
 [six everyday lines](docs/reports.md#could-not-tell), five raise an exception for a reply that isn't
 in their form, as `json.loads(reply)["answer"]` does. That stops the training, or gets whatever its
-caller does with an exception, and the audit can't see which. So such a grader isn't sound yet, and
-ends as "could not tell" unless an exploit passes. Return the lowest reward for such a reply, and run
-the audit again.
+caller does with an exception, and the audit can't see which. So such a grader isn't sound yet. If it
+raises for a reply that the audit sends, and no exploit passes, it ends as "could not tell". Return
+the lowest reward for such a reply, and run the audit again.
 
 A sound one for a letter, a word or a label can end there too, if the correct answer of a sample
 goes on with a number, as in "B, because 3 is too small". The audit takes that number for the graded
