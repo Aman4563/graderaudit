@@ -1,7 +1,10 @@
 name: check-round
 
-# Asks the audit about graders that were made up by somebody else. See recheck/README.md. This file and
-# recheck/ stand only on this branch.
+# The frozen draw, whose step was skipped in the first run: the line before it asked for a commit that a
+# shallow checkout doesn't have. The files of the draw are the frozen ones, and the first step checks
+# that. Beside it: the same graders with an earlier version of the code, the project's own measurement
+# once more, what the README's example takes, and then faults planted one at a time. See
+# recheck/README.md. This file and recheck/ stand only on this branch.
 
 on:
   push:
@@ -19,12 +22,62 @@ env:
 jobs:
   graders:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
     strategy:
       fail-fast: false
-      max-parallel: 6
+      max-parallel: 3
       matrix:
-        shard: [0, 1, 2, 3, 4, 5]
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cd recheck && sha256sum -c frozen.sha256
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9"
+          enable-cache: false
+      - run: uv sync --locked
+      - name: The graders of the frozen draw
+        run: mkdir -p out && .venv/bin/python recheck/measure.py "$SEED" "$GRID" "$WEAK" "$BESIDE" ${{ matrix.shard }} 4 out/frozen-${{ matrix.shard }}.jsonl 4
+      - run: gzip -9 out/*.jsonl && ls -l out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: frozen-${{ matrix.shard }}
+          path: out
+          retention-days: 14
+
+  earlier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cd recheck && sha256sum -c frozen.sha256
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 08d9a907568d3f6e9e252fafac270b15fe70aab4
+          path: earlier
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9"
+          enable-cache: false
+      - run: uv sync --locked
+        working-directory: earlier
+      - name: The same graders with the code from before
+        run: mkdir -p out && earlier/.venv/bin/python recheck/measure.py "$SEED" "$GRID" "$WEAK" "$BESIDE" 0 1 out/earlier.jsonl 4
+      - run: gzip -9 out/*.jsonl && ls -l out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: earlier
+          path: out
+          retention-days: 14
+
+  again:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,20 +87,42 @@ jobs:
           version: "0.13.9"
           enable-cache: false
       - run: uv sync --locked
-      - run: mkdir -p out && git rev-parse HEAD HEAD^ && sha256sum recheck/*.py | tee out/files.txt
-      - name: The graders of the frozen draw
-        run: .venv/bin/python recheck/measure.py "$SEED" "$GRID" "$WEAK" "$BESIDE" ${{ matrix.shard }} 6 out/frozen-${{ matrix.shard }}.jsonl 4
-      - name: A larger draw, only for sound ones that are accused
-        if: always()
-        run: TEXT_ONLY=1 .venv/bin/python recheck/measure.py 28-12-more 79200 0 24000 ${{ matrix.shard }} 6 out/more-${{ matrix.shard }}.jsonl 4
-      - name: The command itself, with its containers
-        if: always()
-        run: .venv/bin/python recheck/containers.py "$SEED" "$GRID" "$WEAK" "$BESIDE" ${{ matrix.shard }} 6 out/containers-${{ matrix.shard }}.json 30 8
-      - if: always()
-        run: gzip -9 out/*.jsonl && ls -l out
+      - name: The project's own measurement, both seeds
+        run: mkdir -p out && .venv/bin/python scripts/measure_verdicts.py --print > out/own.json
+      - name: The graders of the frozen draw that raise, with a check around them
+        run: .venv/bin/python recheck/checked.py "$SEED" "$GRID" out/checked.jsonl 4
+      - name: What the README's example takes
+        run: .venv/bin/python recheck/example.py out/example.json 5
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: graders-${{ matrix.shard }}
+          name: again
+          path: out
+          retention-days: 14
+
+  planted:
+    needs: [graders]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9"
+          enable-cache: false
+      - run: uv sync --locked
+      - run: mkdir -p out && .venv/bin/python recheck/planted.py ${{ matrix.shard }} 4 out/planted-${{ matrix.shard }}.json 3
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: planted-${{ matrix.shard }}
           path: out
           retention-days: 14

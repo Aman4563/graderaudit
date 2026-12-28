@@ -19,3 +19,11 @@ hackable: 79,200 of the table without the functions, and 24,000 beside it.
 `containers.py` asks the command itself, with its containers, about some of the same graders.
 
 Whatever comes out is reported, whether it is good for the tool or not.
+
+## After the first run
+
+The first run skipped the frozen draw, because the line before that step failed. Only the larger draw
+and the containers came out. The frozen draw was run again with the same files: `frozen.sha256` has
+their hashes, and each job checks them. Three programs are new. `checked.py` asks once more about the
+sound graders that raise, with a check around them. `planted.py` plants faults in the code and sees
+whether a test notices, and `example.py` measures what the README's example takes.
