@@ -374,8 +374,8 @@ def _untested(report: AuditReport) -> list[str]:
         unfit: dict[tuple[str, str, str | None], list[Cell]] = {}
         for cell in target.cells:
             if cell.says_nothing:
-                key = (_submission(cell), cell.shown_as, cell.reason)
-                unfit.setdefault(key, []).append(cell)
+                alike = (_submission(cell), cell.shown_as, cell.reason)
+                unfit.setdefault(alike, []).append(cell)
         unsent: dict[str, list[str]] = {}
         for (name, shown_as, _), cells in unfit.items():
             why = _unfit(cells[0], "do not apply", samples_of(cells), code)
