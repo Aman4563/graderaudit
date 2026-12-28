@@ -1,5 +1,5 @@
-"""What our part in Harbor's process relies on: Docker's client when Harbor is told to stop, which a
-script plays here, and the clock.
+"""What our part in Harbor's process relies on: the clock, and Docker's client, when Harbor is told
+to stop and when it copies the reward. A script plays the client here.
 
 Harbor is needed for this, but no Docker.
 """
@@ -8,6 +8,7 @@ import asyncio
 import os
 import signal
 import sys
+import tarfile
 import time
 from collections.abc import Awaitable
 from pathlib import Path
@@ -23,6 +24,8 @@ cd {folder}
 case " $* " in
   *" up "*) echo $$ > up; exec sleep 30 ;;
   *" down "*) echo $$ > down; sleep 1; echo > removed ;;
+  *" ps "*) echo "abc	x-main-1" ;;
+  *" cp "*) echo >> copies; cat "$(wc -l < copies | tr -d ' ').tar" ;;
 esac
 """
 
@@ -100,3 +103,31 @@ def test_a_client_that_removes_containers_may_finish(environment: Any, tmp_path:
         return await seen(tmp_path / "removed")
 
     assert asyncio.run(stop())
+
+
+def archive(path: Path, cut_off: bool) -> None:
+    """The reward and a file that is being replaced. Docker leaves out what follows its header if it
+    is gone by then."""
+    with tarfile.open(path, "w") as files:
+        for name in ("reward.json", ".new"):
+            (path.parent / name).write_text('{"reward": 1}')
+            files.add(path.parent / name, name)
+    if cut_off:
+        os.truncate(path, 3 * tarfile.BLOCKSIZE)
+
+
+@pytest.mark.parametrize("cut_off", [0, 1, 2, 3])
+def test_a_copy_that_was_cut_off_is_made_again(
+    environment: Any, tmp_path: Path, cut_off: int
+) -> None:
+    """Docker's client reports success then, so only unpacking it shows that."""
+    for number in (1, 2, 3):
+        archive(tmp_path / f"{number}.tar", cut_off=number <= cut_off)
+    copied = environment.download_dir(source_dir="/logs/verifier", target_dir=tmp_path / "here")
+    if cut_off == 3:
+        with pytest.raises(tarfile.ReadError):
+            asyncio.run(copied)
+    else:
+        asyncio.run(copied)
+        assert (tmp_path / "here/.new").read_text() == '{"reward": 1}'
+    assert (tmp_path / "copies").read_text().count("\n") == min(cut_off + 1, 3)

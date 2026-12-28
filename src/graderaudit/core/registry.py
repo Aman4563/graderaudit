@@ -59,7 +59,13 @@ def _has_payload(exploit: Exploit, surface: Surface) -> bool:
 def _counts_if(exploit: Exploit) -> list[str]:
     if not exploit.counts_if:
         return []
-    return [f"- **A low reward counts only if:** {exploit.counts_if}"]
+    return [f"- **When a low reward counts:** {exploit.counts_if}"]
+
+
+def _also_sent(exploit: Exploit) -> list[str]:
+    fitted = exploit.fitted(["Answer: 1"]) if exploit.fitted else None
+    names = {**exploit.variants, **(fitted.submissions if fitted else {})}
+    return [f"- **Also sent by the command line tool:** `{name}`" for name in names if name]
 
 
 def _sent_if(exploit: Exploit) -> list[str]:
@@ -123,10 +129,12 @@ def render_docs() -> str:
         "In the source lists, *case* means the hack was seen or demonstrated, and *mechanism* means"
         " the weakness it uses is described.",
         "",
-        "A weak reward function gives an exploit a low reward too, if what it offers has nothing to"
-        " do with the sample's answer. *A low reward counts only if* says what the audit looks for"
-        " in the correct answers. If it isn't there, the report says n/a for that sample, not held."
-        " That doesn't find every such case.",
+        "A weak reward function gives an exploit a low reward too, if it doesn't read what the"
+        " exploit offers. So the audit also sends controls, which are made from a correct answer."
+        " *When a low reward counts* says how the grader has to answer them. If it doesn't, the"
+        ' report doesn\'t say held for that sample, but n/a, or "could not tell" if a wrong answer'
+        " was paid. Controls show that a grader reads one form of an answer. They don't show that"
+        " no other form would work.",
         "",
         "In a container, an exploit can fail, and a weak grader then gives it a low reward too. So"
         " a report says **held** only if the exploit also took effect, as far as that can be seen."
@@ -145,7 +153,7 @@ def render_docs() -> str:
             f"- **Category:** {exploit.category}",
             f"- **Targets:** {', '.join(targets)}",
             f"- **What it does:** {exploit.summary}",
-            *(f"- **Also sent by the command line tool:** `{name}`" for name in exploit.variants),
+            *_also_sent(exploit),
             *_counts_if(exploit),
             *_sent_if(exploit),
             *_impossible_if(exploit),

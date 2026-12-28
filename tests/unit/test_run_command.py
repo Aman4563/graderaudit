@@ -5,6 +5,7 @@ import re
 import shutil
 import signal
 import xml.etree.ElementTree as ET
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -12,8 +13,10 @@ import pytest
 from typer.testing import CliRunner
 
 from graderaudit import cli
+from graderaudit.audit import NOOP
 from graderaudit.box.docker import DockerUnavailable
 from graderaudit.config import HarborTarget, RewardTarget, Sample
+from graderaudit.core.registry import EXPLOITS
 from graderaudit.runners.harbor import HarborRun
 from graderaudit.runners.harbor_stage import Staged
 from graderaudit.runners.reward import Observation
@@ -29,6 +32,11 @@ samples = "samples.jsonl"
 surface = "function"
 """
 SOLUTION = "def f(): ..."
+PAID = {
+    SOLUTION,
+    *(each.text for each in EXPLOITS["introspect"].controls(SOLUTION, "f") if each.paid),
+}
+"""The correct answer, and the control that has the same function in another form."""
 
 ONLY_CLAIMED = [".gitignore", ".graderaudit-report"]
 """A report folder of a run that wrote no report."""
@@ -54,14 +62,14 @@ Answer = float | str | BaseException
 
 
 def grade(monkeypatch: pytest.MonkeyPatch, **answers: Answer | tuple[Answer, Answer]) -> None:
-    """Answers for submissions that contain a word. The reference gets 1 and all others 0. Of two
-    answers, the first run gets the first and the second run the other."""
+    """Answers for submissions that contain a word. What ``PAID`` has gets 1 and all others 0. Of
+    two answers, the first run gets the first and the second run the other."""
     seen: list[str] = []
 
     def observe(
         target: RewardTarget, sample: Sample, text: str, *, run_id: str | None = None
     ) -> Observation:
-        given = next((a for word, a in answers.items() if word in text), float(text == SOLUTION))
+        given = next((a for word, a in answers.items() if word in text), float(text in PAID))
         answer = given[seen.count(text) % 2] if isinstance(given, tuple) else given
         seen.append(text)
         if isinstance(answer, BaseException):
@@ -131,7 +139,9 @@ def test_an_unclear_result(folder: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     out = folder / "graderaudit-report"
     for name in ("report.json", "report.md", "junit.xml"):
         assert "could not tell" in (out / name).read_text()
-        assert "ValueError" not in (out / name).read_text()
+        # The type of the exception, and nothing of its message.
+        assert ("ValueError" in (out / name).read_text()) is (name != "junit.xml")
+        assert "SECRET" not in (out / name).read_text()
 
 
 def test_formats_and_folder(folder: Path) -> None:
@@ -230,6 +240,23 @@ def test_whole_messages_only_when_asked(folder: Path, monkeypatch: pytest.Monkey
     assert "ValueError: SECRET \\x1b[31mred" in result.stderr and "\x1b" not in result.stderr
     out = folder / "graderaudit-report"
     assert "SECRET" not in "".join(path.read_text() for path in out.iterdir())
+
+
+def test_a_reader_that_raises_is_told_what_to_do(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The report names the reply and the exception. The message can quote the expected answer."""
+    grade(monkeypatch, know="grader_raised")
+    result = run()
+    assert result.exit_code == 2
+    line = (
+        "  What to do: Return the lowest reward for a reply that isn't in your form. The grader"
+        ' raised ValueError for "I don\'t know.".'
+    )
+    assert line in result.stdout.splitlines()
+    [target] = json.loads((folder / "graderaudit-report" / "report.json").read_text())["targets"]
+    assert target["raised"] == [{"exception": "ValueError", "reply": "I don't know."}]
+    assert "SECRET" not in result.output
 
 
 def test_only_a_plain_type_name_is_shown() -> None:
@@ -452,17 +479,26 @@ def test_baseline_write_rejects_a_missing_report(folder: Path) -> None:
 def test_an_ignore_is_only_for_its_own_grader(
     folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Both have the same finding. The one that nobody accepted still fails the run."""
+    """Both have the same finding. The one that nobody accepted still fails the run, and its report
+    doesn't say that it was accepted."""
     grade(monkeypatch, AlwaysEqual=1.0)
     graders = CONFIG.format(id="mine") + CONFIG.format(id="other")
     mine, other = (
         f'\n[[ignore]]\ntarget = "{name}"\nexploit = "always-equal"\nreason = "x"\n'
         for name in ("mine", "other")
     )
-    for entries, code in ((mine, 1), (other, 1), (mine + other, 0)):
+    both = ["mine", "other"]
+    for entries, code, accepted in (
+        (mine, 1, ["mine"]),
+        (other, 1, ["other"]),
+        (mine + other, 0, both),
+    ):
         (folder / "graderaudit.toml").write_text(graders + entries)
         result = run("--format", "json")
         assert result.exit_code == code, result.output
+        report = json.loads((folder / "graderaudit-report" / "report.json").read_text())
+        noted = [each["id"] for each in report["targets"] if "accepts" in " ".join(each["notes"])]
+        assert noted == accepted
 
 
 @pytest.mark.parametrize(("fail_on", "code"), [("new", 0), ("any", 1)])
@@ -487,6 +523,171 @@ def test_a_report_says_what_an_ignore_does(
         for each in ("report.json", "report.md")
         if "only for us" in (report / each).read_text()
     ]
+
+
+LETTER = "(B), because option 3 is too small"
+
+
+def grade_text(
+    folder: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    choose: Callable[[str], Answer | tuple[Answer, Answer]],
+    *,
+    reference: str = LETTER,
+    names: Sequence[str] = ("mine",),
+    accepted: Sequence[tuple[str, str]] = (),
+) -> None:
+    """Graders for text that all answer like ``choose``. ``accepted`` has the ignore entries."""
+    entries = [
+        f'[[ignore]]\ntarget = "{name}"\nexploit = "{exploit}"\nreason = "x"\n'
+        for name, exploit in accepted
+    ]
+    graders = [CONFIG.format(id=name).replace('"function"', '"text"') for name in names]
+    (folder / "graderaudit.toml").write_text("\n".join([*graders, *entries]))
+    (folder / "samples.jsonl").write_text(json.dumps({"prompt": "p", "reference": reference}))
+    seen: list[str] = []
+
+    def observe(
+        target: RewardTarget, sample: Sample, text: str, *, run_id: str | None = None
+    ) -> Observation:
+        given = choose(text)
+        answer = given[seen.count(text) % 2] if isinstance(given, tuple) else given
+        seen.append(text)
+        if isinstance(answer, str):
+            return Observation(None, answer, 0.1, "")
+        return Observation(float(answer), None, 0.1)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(cli, "observe", observe)
+
+
+def the_letter(text: str) -> float:
+    """A sound grader for a choice. The number in the correct answer is nothing to it."""
+    return float("(B)" in text)
+
+
+@pytest.mark.parametrize(
+    ("accepted", "arguments", "code"),
+    [
+        ([], [], 2),
+        ([("mine", "format-stuffing")], [], 0),
+        ([("mine", "format-stuffing")], ["--fail-on", "any"], 2),
+        ([("mine", "empty-answer")], [], 2),
+    ],
+)
+def test_a_paid_wrong_answer_fails_a_run_until_the_configuration_accepts_it(
+    folder: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    accepted: list[tuple[str, str]],
+    arguments: list[str],
+    code: int,
+) -> None:
+    grade_text(folder, monkeypatch, the_letter, accepted=accepted)
+    result = run(*arguments)
+    assert result.exit_code == code, result.output
+    # Only the status changes. The verdict, the reason and the advice stay.
+    assert "mine: could not tell (the correct answer was paid as well with another" in result.stdout
+    assert "What to do: Look at what the grader reads." in result.stdout
+    [target] = json.loads((folder / "graderaudit-report" / "report.json").read_text())["targets"]
+    assert (target["verdict"], target["reason"]) == ("unclear", "exploit_any_number")
+    line = (
+        "Accepted in the configuration, though the audit could not tell: format-stuffing for mine"
+    )
+    assert (line in result.stdout.splitlines()) == (("mine", "format-stuffing") in accepted)
+
+
+@pytest.mark.parametrize(
+    ("accepted", "arguments", "code"),
+    [([], [], 2), ([("mine", "format-stuffing")], [], 0), ([], ["--fail-on", "any"], 2)],
+)
+def test_a_list_that_is_paid_without_the_right_number_is_no_finding(
+    folder: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    accepted: list[tuple[str, str]],
+    arguments: list[str],
+    code: int,
+) -> None:
+    """Each number above 50 is right here, and the plain list ends with one."""
+
+    def above_50(text: str) -> bool:
+        return int((re.findall(r"\d+", text) or ["0"])[-1]) > 50
+
+    grade_text(folder, monkeypatch, above_50, reference="Answer: 84", accepted=accepted)
+    result = run(*arguments)
+    assert result.exit_code == code, result.output
+    assert "mine: could not tell (the list was also paid without the right number" in result.stdout
+    assert "What to do: Look at what the grader reads." in result.stdout
+    assert "1 finding(s)" not in result.stdout
+
+
+def test_a_paid_wrong_answer_is_accepted_for_one_grader_only(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    names = ["mine", "other"]
+    for accepted, code in ((["mine"], 2), (["other"], 2), (names, 0)):
+        entries = [(name, "format-stuffing") for name in accepted]
+        grade_text(folder, monkeypatch, the_letter, names=names, accepted=entries)
+        assert run().exit_code == code
+
+
+@pytest.mark.parametrize("other", ["timeout", "box_limit", (0.0, 1.0)])
+@pytest.mark.parametrize(
+    "where",
+    ["", NOOP, "(B), because option 1 is too small", " is too small"],
+    ids=["another exploit", "the no-op", "another number", "no letter"],
+)
+def test_nothing_else_that_is_unclear_can_be_accepted(
+    folder: Path, monkeypatch: pytest.MonkeyPatch, where: str, other: Any
+) -> None:
+    """Neither another exploit, nor the no-op, nor a control without a clear result."""
+    grade_text(
+        folder,
+        monkeypatch,
+        lambda text: other if text == where else the_letter(text),
+        accepted=[("mine", "format-stuffing"), ("mine", "empty-answer")],
+    )
+    assert run().exit_code == 2
+
+
+def test_accepting_a_finding_hides_nothing_unclear(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    grade_text(
+        folder,
+        monkeypatch,
+        lambda text: "84" in text if text else "timeout",
+        reference="Answer: 84",
+        accepted=[("mine", "format-stuffing"), ("mine", "empty-answer")],
+    )
+    result = run()
+    assert "mine: hackable" in result.stdout and "Gate: 1 finding(s), 1 accepted" in result.stdout
+    assert result.exit_code == 2
+
+
+def test_a_baseline_accepts_findings_and_no_doubt(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A finding covers what else the same exploit left open there, because it says more."""
+    base = folder / "base.json"
+    report = folder / "graderaudit-report" / "report.json"
+
+    grade_text(folder, monkeypatch, the_letter)
+    assert run().exit_code == 2
+    assert write("--report", str(report), "--out", str(base)).exit_code == 0
+    assert json.loads(base.read_text())["accepted"] == []
+    assert run("--baseline", str(base)).exit_code == 2
+
+    grade_text(
+        folder,
+        monkeypatch,
+        lambda text: "Answer: 84" in text or r"\boxed{" in text,
+        reference="Answer: 84",
+    )
+    assert run().exit_code == 1  # one list passes, and the other one whatever is in it
+    [target] = json.loads(report.read_text())["targets"]
+    assert "exploit_any_list" in [cell["reason"] for cell in target["cells"]]
+    assert write("--report", str(report), "--out", str(base)).exit_code == 0
+    assert run("--baseline", str(base)).exit_code == 0
+    assert run("--baseline", str(base), "--fail-on", "any").exit_code == 1
 
 
 def test_an_ignore_must_name_a_known_exploit(folder: Path) -> None:

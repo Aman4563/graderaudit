@@ -1,8 +1,10 @@
 """Untrusted text, made safe to show. Names, paths and reasons can hold anything."""
 
+import re
 import unicodedata
 
 LENGTH = 200
+_NAME = re.compile(r"[A-Za-z_]\w{0,60}", re.ASCII)
 _ISOLATE, _POP = "\u2068", "\u2069"
 _BLANK = frozenset(
     chr(number)
@@ -35,6 +37,13 @@ def isolated(text: str) -> str:
     if any(unicodedata.bidirectional(c) in ("R", "AL", "AN") for c in shown):
         return f"{_ISOLATE}{shown}{_POP}"
     return shown
+
+
+def type_name(detail: str) -> str:
+    """The type of an exception, which a detail starts with. Nothing if that isn't a plain name:
+    everything else could come from the grader, and quote the expected answer."""
+    top = detail.partition("\n")[0]
+    return top if _NAME.fullmatch(top) else ""
 
 
 def number(value: float | None) -> str:

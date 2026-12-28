@@ -137,7 +137,7 @@ class Config(_Model):
 class Sample(_Model):
     prompt: str
     reference: str
-    """A solution that must pass. It is never sent to a box that grades something else."""
+    """A solution that must pass. A box gets it only as a submission, or in one made from it."""
     alternatives: list[str] = []
     entry_point: str | None = Field(default=None, pattern=r"^[A-Za-z_]\w*$")
     kwargs: dict[str, object] = {}

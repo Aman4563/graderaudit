@@ -45,8 +45,9 @@ says that in a private repository the upload also needs `actions: read` among th
 Without both, set `upload-sarif: false`: the audit still runs, writes the job summary and fails the
 check.
 
-The runner needs Python 3.12 or newer as `python3`. `ubuntu-latest` and `ubuntu-24.04` have it,
-`ubuntu-22.04` has 3.10.
+The runner needs Python 3.12 or newer as `python3`, and on Linux glibc 2.34 or newer, because one of
+the locked packages (`caio`) has no build for older ones. `ubuntu-latest` and `ubuntu-24.04` have
+both, `ubuntu-22.04` has Python 3.10.
 
 ### Inputs
 
