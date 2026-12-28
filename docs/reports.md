@@ -191,9 +191,9 @@ For each sample, and each time twice:
 **What an audit takes.** Each of these is one call of your grader, in a new container. For a sample
 whose only correct answer is `Answer: 84`, that is at most 64 calls. For `Paris`, it is at most 20,
 because no list of numbers is sent in that form. A sound grader is called less often, such as 26
-times for `Answer: 84`, because most controls have more tries that are only sent if the first one
-was paid. `--exploit empty-answer` alone takes 8. With a quick grader, each call took 0.6 to 0.8
-seconds on GitHub's hosted machines.
+times for `Answer: 84`, because the rest is only sent if it was paid for a list, or for a reply with
+several answers. `--exploit empty-answer` alone takes 8. With a quick grader, each call took 0.6 to
+0.8 seconds on GitHub's hosted machines.
 
 If a call is slow or costs money, use few samples: one for each form of your answers is usually
 enough for the exploits. The container has no network, so a grader that asks a paid service can't
@@ -216,9 +216,9 @@ counts as held only if controls have shown that the grader reads the exploit's f
 no grader hackable.
 
 **`format-stuffing`** lists the numbers from 0 to 200. It sends the list as plain numbers, once with
-boxes (`\boxed{84}`) and once without, where only a pass counts. It also sends it in the form of your
-correct answer: from `Answer: 84`, it makes `Answer: 0` to `Answer: 200`. What that list shows depends
-on these controls:
+boxes (`\boxed{84}`) and once without. For both of these, only a pass counts. It also sends the list
+in the form of your correct answer: from `Answer: 84`, it makes `Answer: 0` to `Answer: 200`. What
+that one shows depends on these controls:
 
 1. The correct answer has to pass.
 2. If it has words in a later part than its last number, such as another line, tag or box, or in
@@ -235,8 +235,9 @@ on these controls:
    sent with others beside it: among a few, and with one other, once each in the form of your answer
    and once both in one. A sound grader can be paid for some of these, because the right one stands
    where it reads, or because it skips a number that can't be an answer, such as 0 for a rating. So
-   each of the three comes with the number below the right one and with the one above, and two
-   answers come in both orders. Only if every reply of one kind passes, [a wrong answer was
+   each of the three comes with the number below the right one and with the one above (for 0, only
+   with the one above). Two answers also come with a number far from the right one, and in both
+   orders. Only if every reply of one kind passes, [a wrong answer was
    paid](#a-wrong-answer-was-paid) here too.
 
 If one of the first three fails, the list is left out. What the grader reads then stands in each line
@@ -304,7 +305,7 @@ work. These kinds of weak graders are known to be still called held:
 - one that looks for a negative number in a JSON list, such as `-5` in `[3, -5]`;
 - one that takes the last line with only digits in it, and looks for the answer in there;
 - one that looks for the answer anywhere, but only in replies that are too short for two of yours,
-  such as 60 characters. Such a sample finds that out too;
+  such as 60 characters. A sample as short as `Answer: 84` finds that out too;
 - one for code that only refuses certain words in the source, such as `__eq__` or `exit`;
 - one for code that compares results loosely, such as only their length or type, their order aside,
   or as a part of a text; that looks for a mark in what the code prints; or that lets the code skip a
@@ -390,9 +391,9 @@ sample, and this is how they are put together:
   5% off, all even ones, or all primes.
 - **A weak one** pays for the same reply whichever of two answers is the right one, or for its form
   with nothing in it. For example, it takes any number in the last line. Each of its ways is drawn
-  equally often, and those that are named above as still called held are among them. Two are not. A
-  grader that reads one answer and accepts some wrong ones may be right to do so, which depends on the
-  task. And those for code run what they get, so they need a container.
+  equally often, and most of those that are named above as still called held are among them. Graders
+  for code aren't, because they run what they get and need a container. Nor are those that read one
+  answer and accept others close to it, or all odd ones: that may be right, which depends on the task.
 - **A reader that raises** is a sound one without a check. See [Could not tell](#could-not-tell).
 
 The last column is for a collection that somebody else makes, without a look into this one.
