@@ -236,9 +236,9 @@ that one shows depends on these controls:
    and once both in one. A sound grader can be paid for some of these, because the right one stands
    where it reads, or because it skips a number that can't be an answer, such as 0 for a rating. So
    each of the three comes with the number below the right one and with the one above (for 0, only
-   with the one above). Two answers also come with a number far from the right one, and in both
-   orders. Only if every reply of one kind passes, [a wrong answer was
-   paid](#a-wrong-answer-was-paid) here too.
+   with the one above). If there are two answers, the other one can also be a number further away,
+   such as 10 for 84, and both orders are sent. Only if every reply of one kind passes, [a wrong
+   answer was paid](#a-wrong-answer-was-paid) here too.
 
 If one of the first three fails, the list is left out. What the grader reads then stands in each line
 of it. So whoever can write the list knows that part of the answer already, and being paid for it
