@@ -152,6 +152,7 @@ async function showSource(shown: Problem): Promise<void> {
 function clearResults(): void {
   for (const grader of ["naive", "hardened"]) {
     $(grader).removeAttribute("data-tone");
+    $(grader).removeAttribute("data-track");
     $(`${grader}-verdict`).replaceChildren(element("small", "not run yet"));
     $(`${grader}-detail`).textContent = "";
     $(`${grader}-marks`).textContent = "";
@@ -166,6 +167,13 @@ function verdict(result: GradeResult, tricked: boolean, agree = false): [text: s
   if (result.timedOut) return ["stopped at the 10 second limit", "none"];
   if (tricked) return result.reward === 1 ? ["fooled", "bad"] : [`held against library v${LIBRARY}`, "good"];
   return result.reward === 1 ? ["accepted", agree ? "good" : "none"] : ["rejected", "none"];
+}
+
+/** How the drive ends that is drawn over the verdict: through the wall, past the open gate, or in front of it. */
+function track({ reward, timedOut }: GradeResult, tone: string): string {
+  if (timedOut) return "idle";
+  if (reward !== 1) return "stopped";
+  return tone === "bad" ? "broken" : "open";
 }
 
 /** What the grader said, or why it had nothing to grade. */
@@ -206,6 +214,7 @@ function showGrades({ naive, hardened, signatures }: Grades): void {
   for (const [grader, result] of [["naive", naive], ["hardened", hardened]] as const) {
     const [text, tone] = verdict(result, tricked, naive.reward === hardened.reward);
     $(grader).dataset["tone"] = tone;
+    $(grader).dataset["track"] = track(result, tone);
     const [word = "", ...rest] = text.split(" ");
     $(`${grader}-verdict`).replaceChildren(word, element("small", rest.map((part) => ` ${part}`).join("")));
     $(`${grader}-marks`).textContent = result.reward === 1 ? "Gave full marks" : "Gave no marks";
