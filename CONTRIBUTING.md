@@ -40,7 +40,7 @@ npx playwright install
 npm test
 ```
 
-The CI runs all of these on each pull request. It also follows the commands of the README word for
+The CI runs all of these on each pull request. It also follows the commands of the README and of [docs/use-it.md](docs/use-it.md) word for
 word, and compares what they print with what it shows (`scripts/quick_start.py`).
 
 A change to the code comes with a test that failed before it.
@@ -94,4 +94,4 @@ these numbers is judged with a new seed, which is committed before anything is m
 
 - A grader *held against library v…*. It is never called safe or secure.
 - No number of the results or the library is typed into the README. Its tables come from files,
-  through `graderaudit report --write`.
+  through `graderaudit report --write` and `scripts/measure_verdicts.py`.

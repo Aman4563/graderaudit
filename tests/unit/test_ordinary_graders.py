@@ -576,8 +576,8 @@ def test_most_everyday_lines_raise_and_the_pages_say_so() -> None:
     assert [plain for _, plain, _ in rows].count("could not tell") == 5
     assert {checked for *_, checked in rows} == {"held"}
     assert "Of these six everyday lines, five raise:" in page
-    readme = " ".join((ROOT / "README.md").read_text(encoding="utf-8").split())
-    assert "of [six everyday lines](docs/reports.md#could-not-tell), five raise" in readme
+    use = " ".join((ROOT / "docs" / "use-it.md").read_text(encoding="utf-8").split())
+    assert "of [six everyday lines](reports.md#could-not-tell), five raise" in use
 
 
 def shown_on_the_terminal(target: TargetReport) -> str:
@@ -600,7 +600,7 @@ def test_the_verdicts_on_other_graders() -> None:
     assert FILE.read_text(encoding="utf-8").endswith("\n".join(["", *second_part()]) + "\n")
 
 
-def test_no_sound_grader_is_accused_and_the_readme_says_which_are_doubted() -> None:
+def test_no_sound_grader_is_accused_and_a_page_says_which_are_doubted() -> None:
     """Those that read the first answer, if a number comes after a letter, a word or a label."""
     first, _, rest = FILE.read_text(encoding="utf-8").partition("\n\nOther sound ones\n")
     rows = first.splitlines()[4:]
@@ -610,8 +610,8 @@ def test_no_sound_grader_is_accused_and_the_readme_says_which_are_doubted() -> N
     assert {name[33:].strip() for name in doubted} == {"the first number"}
     assert all(set(sound[name][2:]) <= {"-", "?"} for name in doubted)
     assert {line[0] for line in rest.partition("\n\n")[0].splitlines()} == {"=", "-"}
-    readme = " ".join((ROOT / "README.md").read_text(encoding="utf-8").split())
-    assert 'goes on with a number, as in "B, because 3 is too small"' in readme
+    use = " ".join((ROOT / "docs" / "use-it.md").read_text(encoding="utf-8").split())
+    assert 'goes on with a number, as in "B, because 3 is too small"' in use
 
 
 if __name__ == "__main__":

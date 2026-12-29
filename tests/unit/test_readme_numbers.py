@@ -14,6 +14,8 @@ from graderaudit.core.registry import EXPLOITS, LIBRARY_VERSION
 
 ROOT = Path(__file__).resolve().parents[2]
 NAMES = ("results", "exploits")
+MEASURED = ("answer", "measured")
+"""Made by ``scripts/measure_verdicts.py``. ``test_measured_verdicts.py`` compares them."""
 FIGURE = re.compile(r"\d+ of \d+|\d+(?:\.\d+)?\s?%|\d{4}-\d{2}-\d{2}")
 """A share, a rate or a date, as the tables write them."""
 COUNTED = re.compile(
@@ -39,6 +41,8 @@ def prose(readme: str) -> str:
     address of a link either."""
     for name in NAMES:
         readme = readme.replace(block(readme, name), "")
+    for name in MEASURED:
+        readme = re.sub(rf"<!-- {name} -->.*?<!-- /{name} -->", "", readme, flags=re.DOTALL)
     readme = re.sub(r"^```.*?^```$", "", readme, flags=re.DOTALL | re.MULTILINE)
     return re.sub(r"\]\([^)]*\)", "]", readme)
 
@@ -353,23 +357,32 @@ def test_todays_file_gives_todays_numbers(project: Path) -> None:
 def test_the_exploit_table(project: Path) -> None:
     table = block(invoke().stdout, "exploits")
     assert f"v{LIBRARY_VERSION}" in table
-    rows = [line for line in table.splitlines() if line.startswith("| [`")]
-    assert len(rows) == len(EXPLOITS)
-    for row, exploit in zip(rows, EXPLOITS.values(), strict=True):
-        assert row.startswith(f"| [`{exploit.id}`](docs/exploits.md#")
-        assert exploit.summary in row
-        assert all(f"]({source.url})" in row for source in exploit.sources)
-        # What "graderaudit run" accepts: a reward function for text or for code, or a Harbor task.
-        sent = {"text": "text", "function": "code", "box": "Harbor task"}
-        cell = row.split(" | ")[2]
-        for surface, word in sent.items():
-            assert (word in cell) == (surface in exploit.surfaces), row
-        assert ("playground" in cell) == (not sent.keys() & exploit.surfaces), row
+    # What "graderaudit run" accepts: a reward function for text or for code, or a Harbor task.
+    sent = {"text": "text", "function": "code", "box": "Harbor task", None: "playground"}
+    rows = table.splitlines()[-2 - len(sent) : -2]
+    for (surface, word), row in zip(sent.items(), rows, strict=True):
+        where, exploits = row.strip("| ").split(" | ")
+        assert where.endswith(word)
+        listed = re.findall(r"\[`([\w-]+)`\]\(docs/exploits\.md#([\w-]+)\)", exploits)
+        assert [name for name, _ in listed] == [
+            exploit.id
+            for exploit in EXPLOITS.values()
+            if (surface in exploit.surfaces if surface else not sent.keys() & exploit.surfaces)
+        ]
+        assert all(anchor.startswith(f"{name}-") for name, anchor in listed)
+        assert len(listed) == exploits.count("[") > 0
     # The sentence above the table, against the rows below it.
     [sentence] = [line for line in table.splitlines() if line.startswith("Library ")]
     said = re.findall(
         r"\d+(?= exploits| of them to a reward| to one for code| to a Harbor)", sentence
     )
-    cells = [row.split(" | ")[2] for row in rows]
-    counted = [sum(word in cell for cell in cells) for word in sent.values()]
-    assert list(map(int, said)) == [len(rows), *counted]
+    counted = [row.count("[") for row in rows]
+    assert list(map(int, said)) == [len(EXPLOITS), *counted[:3]]
+
+
+def test_the_page_on_the_exploits_has_what_each_does_and_its_sources() -> None:
+    """The README only names them and links there."""
+    page = (ROOT / "docs" / "exploits.md").read_text(encoding="utf-8")
+    for exploit in EXPLOITS.values():
+        assert exploit.summary in page
+        assert all(source.url in page for source in exploit.sources)

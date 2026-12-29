@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Follow the README's commands word for word, and compare what they print with what it shows.
+"""Follow the commands of the README and of docs/use-it.md word for word, one page after the other,
+and compare what they print with what the pages show.
 
 Usage: python3 scripts/quick_start.py
 
@@ -15,7 +16,7 @@ because a machine that has it already doesn't print that. Folders and files are 
 folder. The one difference to a reader's machine: this repository's address leads to this checkout,
 so that its last commit is tried and not that of the default branch.
 
-Exit status 1 if anything is not as the README says. Then what Harbor wrote down about failed runs
+Exit status 1 if anything is not as the pages say. Then what Harbor wrote down about failed runs
 is printed too. It needs what the README needs, and Python's standard library.
 """
 
@@ -34,6 +35,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+PAGES = (ROOT / "README.md", ROOT / "docs" / "use-it.md")
 ADDRESS = "https://github.com/Aman4563/graderaudit"
 LIMIT_S = 600.0
 """For one block of commands."""
@@ -112,10 +114,10 @@ def follow(todo: Sequence[Step], root: Path, env: Mapping[str, str]) -> bool:
         print(f"{printed}(exit status {status}, {time.monotonic() - started:.0f} s)", flush=True)
         right = True
         if status != step.status:
-            print(f"WRONG: the README says exit status {step.status}", flush=True)
+            print(f"WRONG: the page says exit status {step.status}", flush=True)
             right = False
         if step.prints is not None and not _as_shown(printed, step.prints):
-            print(f"WRONG: the README says that this is printed:\n{step.prints}", flush=True)
+            print(f"WRONG: the page says that this is printed:\n{step.prints}", flush=True)
             right = False
         if not right:
             for file in sorted(folder.rglob("exception.txt")):
@@ -183,15 +185,18 @@ def _head(repository: Path) -> str:
 
 
 def main() -> int:
-    todo = steps((ROOT / "README.md").read_text(encoding="utf-8"))
+    todo = [(page, steps(page.read_text(encoding="utf-8"))) for page in PAGES]
     with tempfile.TemporaryDirectory(prefix="quick-start-", ignore_cleanup_errors=True) as folder:
         root, env = Path(folder) / "reader", environment(Path(folder))
-        good = follow(todo, root, env)
+        good = True
+        for page, each in todo:
+            print(f"\n{page.relative_to(ROOT)}", flush=True)
+            good &= follow(each, root, env)
         tried = commits(root, Path(env["UV_TOOL_DIR"]))
     if tried != {_head(ROOT)}:
         print(f"WRONG: this commit was not cloned and installed, but {tried or 'nothing'}")
         good = False
-    print("\nAll as the README says." if good else "\nNot as the README says.")
+    print("\nAll as the pages say." if good else "\nNot as the pages say.")
     return 0 if good else 1
 
 

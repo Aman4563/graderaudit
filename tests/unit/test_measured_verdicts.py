@@ -14,6 +14,7 @@ from measure_verdicts import (  # noqa: E402
     COLUMNS,
     FILE,
     FIRST,
+    FRONT,
     GROUPS,
     PAGE,
     SEEDS,
@@ -21,6 +22,7 @@ from measure_verdicts import (  # noqa: E402
     UNSURE,
     WEAK,
     Counts,
+    front,
     measured,
     tables,
     total,
@@ -116,6 +118,31 @@ def test_the_page_tells_what_the_second_collection_is_made_of() -> None:
     raising = total(data["found"]["raising"])
     assert raising["held"] + raising["held, something left out"] == 105
     assert "In the row with the readers that raise, 105 are held" in told
+
+
+def test_the_readme_shows_what_was_measured() -> None:
+    page = FRONT.read_text(encoding="utf-8")
+    assert page == filled(page, front(DATA))
+    # Counted here without the code that makes the table, so that both would have to be wrong.
+    weak, wrongly_held, sound = {}, {}, 0
+    for name in ("fresh", "independent"):
+        found = DATA[name]["found"]
+        kinds = [each for group in POOR for each in found[group].values()]
+        weak[name] = sum(sum(each.values()) for each in kinds)
+        wrongly_held[name] = sum(each.get("held", 0) for each in kinds)
+        kinds = [each for group in SOUND for each in found[group].values()]
+        sound += sum(sum(each.values()) for each in kinds)
+        assert not any(each.get("hackable") for each in kinds)
+    assert f"Of {sound:,} sound ones, none was called hackable." in page
+    cells = [f"{wrongly_held[name]} ({wrongly_held[name] / weak[name]:.1%})" for name in weak]
+    assert f"| held | 15% | {' | '.join(cells)} |" in page
+
+
+def test_a_sound_grader_that_is_accused_is_told_on_the_first_page() -> None:
+    changed = json.loads(FILE.read_text(encoding="utf-8"))
+    changed["fresh"]["found"]["ordinary"]["a word"]["hackable"] = 3
+    answer = front(changed)["answer"]
+    assert " sound ones, 3 were called hackable." in answer and "none" not in answer
 
 
 def test_the_readme_says_how_many_weak_graders_end_with_something_left_out() -> None:
