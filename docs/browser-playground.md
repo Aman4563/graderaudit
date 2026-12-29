@@ -19,7 +19,9 @@ The tests are in `web/tests/` and run in CI.
 
 ## Run it
 
-It isn't hosted yet. In a clone of this repository, with Node 26 or newer:
+Online: [graderaudit.vercel.app](https://graderaudit.vercel.app). Your code runs in your own browser
+there too, and isn't sent anywhere. On your own computer, in a clone of this repository, with Node 26
+or newer:
 
 ```sh
 cd web && npm ci
