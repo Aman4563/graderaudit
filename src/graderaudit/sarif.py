@@ -13,12 +13,12 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
-from .audit import where
 from .config import Config, HarborTarget, RewardTarget
 from .core.model import Source
 from .core.registry import EXPLOITS
 from .render import outcome
 from .report import NOOP_FIX, AuditReport, TargetReport
+from .reward_audit import where
 from .text import visible
 
 NOOP_RULE = "no-op-passes"

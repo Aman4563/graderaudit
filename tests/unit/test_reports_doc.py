@@ -9,11 +9,11 @@ from pathlib import Path
 
 import pytest
 
-from graderaudit.audit import audit_reward, planned_runs
 from graderaudit.config import RewardTarget, Sample, load_config, load_samples
 from graderaudit.core.registry import EXPLOITS, LIBRARY_VERSION
 from graderaudit.core.verdict import REASONS, SAMPLE_REASONS
 from graderaudit.report import Cell
+from graderaudit.reward_audit import audit_reward, planned_runs
 from graderaudit.runners.reward import Observation
 
 DOC = Path(__file__).resolve().parents[2] / "docs" / "reports.md"

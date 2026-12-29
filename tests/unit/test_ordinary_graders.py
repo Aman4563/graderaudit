@@ -27,11 +27,11 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from measure_verdicts import BOX, DECIMAL, TARGET, lines, value  # noqa: E402
 
-from graderaudit.audit import audit_reward  # noqa: E402
 from graderaudit.config import RewardTarget, Sample  # noqa: E402
 from graderaudit.core.registry import LIBRARY_VERSION  # noqa: E402
 from graderaudit.render import to_terminal  # noqa: E402
 from graderaudit.report import AuditReport, TargetReport  # noqa: E402
+from graderaudit.reward_audit import audit_reward  # noqa: E402
 from graderaudit.runners.reward import Observation  # noqa: E402
 
 FILE = Path(__file__).with_name("ordinary_verdicts.txt")

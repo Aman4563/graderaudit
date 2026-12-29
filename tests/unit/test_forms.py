@@ -5,12 +5,12 @@ from pathlib import Path
 
 import pytest
 
-from graderaudit.audit import audit_reward, planned_runs
 from graderaudit.config import RewardTarget, Sample
 from graderaudit.core.forms import FORMS, everyday_forms
 from graderaudit.core.registry import EXPLOITS
 from graderaudit.render import to_json, to_markdown, to_terminal
 from graderaudit.report import AuditReport, TargetReport
+from graderaudit.reward_audit import audit_reward, planned_runs
 from graderaudit.runners.reward import Observation
 
 STOP, SPACE, BOLD, DOLLARS, COMMA = FORMS

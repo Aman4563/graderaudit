@@ -16,13 +16,14 @@ from pathlib import Path
 
 import pytest
 
-from graderaudit.audit import planned_runs, run_audit
+from graderaudit.audit import run_audit
 from graderaudit.config import Config, RewardTarget, load_samples
 from graderaudit.core.model import Context
 from graderaudit.core.registry import EXPLOITS, for_surface
 from graderaudit.core.verdict import AMONG_A_FEW, OTHER_NUMBERS, OTHER_WORDS
 from graderaudit.render import to_terminal
 from graderaudit.report import AuditReport
+from graderaudit.reward_audit import planned_runs
 from graderaudit.runners.reward import Observation
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "docker"))

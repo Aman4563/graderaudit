@@ -24,10 +24,10 @@ from pathlib import Path
 from random import Random
 from typing import Any
 
-from graderaudit.audit import NOOP, audit_reward
 from graderaudit.config import RewardTarget, Sample
 from graderaudit.core.registry import LIBRARY_VERSION
 from graderaudit.readme import filled
+from graderaudit.reward_audit import NOOP, audit_reward
 from graderaudit.runners.reward import Observation
 
 ROOT = Path(__file__).resolve().parents[1]

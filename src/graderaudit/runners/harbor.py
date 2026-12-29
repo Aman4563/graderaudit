@@ -38,8 +38,8 @@ from ..box.docker import (
 )
 from ..config import ConfigError, HarborTarget
 from ..core.model import IMPOSSIBLE_FILE, PROOF_FILE, Exploit
+from ..observation import Observation
 from .harbor_stage import PASSED_ON, TEMPLATE, Staged, stage
-from .reward import Observation
 
 RUNS = 2
 """How often each submission is graded."""

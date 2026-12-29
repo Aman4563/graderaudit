@@ -15,7 +15,7 @@ import pytest
 from typer.testing import CliRunner
 
 from graderaudit import audit, cli, disclosure
-from graderaudit.audit import NOOP, audit_harbor, audit_reward
+from graderaudit.audit import audit_harbor
 from graderaudit.config import HarborTarget, RewardTarget, Sample
 from graderaudit.core.model import Submission
 from graderaudit.core.registry import EXPLOITS
@@ -32,6 +32,7 @@ from graderaudit.disclosure import (
 from graderaudit.output import MARKER
 from graderaudit.render import to_json
 from graderaudit.report import NOOP_FIX, AuditReport, Cell, Origin, TargetReport
+from graderaudit.reward_audit import NOOP, audit_reward
 from graderaudit.runners.reward import Observation
 from graderaudit.sarif import NOOP_RULE, fingerprint
 from graderaudit.targets import GroupAudit, load_lock

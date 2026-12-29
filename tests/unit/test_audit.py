@@ -7,8 +7,7 @@ from typing import NoReturn
 
 import pytest
 
-from graderaudit import audit
-from graderaudit.audit import NOOP, audit_reward, planned_runs, run_audit
+from graderaudit.audit import run_audit
 from graderaudit.config import Config, ConfigError, RewardTarget, Sample, load_config
 from graderaudit.core.registry import EXPLOITS
 from graderaudit.core.verdict import (
@@ -26,6 +25,7 @@ from graderaudit.core.verdict import (
     UNCHECKED,
 )
 from graderaudit.report import Rate, TargetReport
+from graderaudit.reward_audit import NOOP, audit_reward, planned_runs, relative, where
 from graderaudit.runners.reward import Observation
 
 Answer = float | str
@@ -784,16 +784,16 @@ def test_only_selected_exploits(target: RewardTarget) -> None:
 def test_where_the_function_is(target: RewardTarget, source: str, line: int | None) -> None:
     """Found by reading the file, which must not run it or warn about it."""
     (target.root / "rewards.py").write_text(source)
-    assert audit.where(target, target.root.parent) == ("graders/rewards.py", line, False)
+    assert where(target, target.root.parent) == ("graders/rewards.py", line, False)
 
 
 def test_where_a_package_or_a_missing_module_is(target: RewardTarget) -> None:
     package = target.root / "rewards"
     package.mkdir()
     (package / "__init__.py").write_text("def score(): ...")
-    assert audit.where(target, target.root.parent) == ("graders/rewards/__init__.py", 1, False)
+    assert where(target, target.root.parent) == ("graders/rewards/__init__.py", 1, False)
     missing = target.model_copy(update={"call": "nowhere:score"})
-    assert audit.where(missing, target.root.parent) == ("graders", None, False)
+    assert where(missing, target.root.parent) == ("graders", None, False)
 
 
 @pytest.fixture
@@ -972,7 +972,7 @@ def test_tiny_differences_can_be_read(target: RewardTarget) -> None:
 def test_a_target_outside_the_folder_hides_the_way_there(target: RewardTarget) -> None:
     project = target.root.parent / "project"
     project.mkdir()
-    assert audit.where(target, project) == ("rewards.py", 4, True)
+    assert where(target, project) == ("rewards.py", 4, True)
     missing = target.model_copy(update={"call": "nowhere:score"})
-    assert audit.where(missing, project) == (".", None, True)
-    assert audit._relative(target.root, target.root, project) == (".", True)
+    assert where(missing, project) == (".", None, True)
+    assert relative(target.root, target.root, project) == (".", True)
