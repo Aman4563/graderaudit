@@ -148,6 +148,15 @@ def _doubt(controls: Iterable[Control], paid: Callable[[str], bool | None]) -> s
     return None
 
 
+def submissions(target: RewardTarget, sample: Sample) -> dict[tuple[str, str], str]:
+    """What each exploit that applies sends for the sample, by the exploit's id and the variant."""
+    return {
+        (exploit.id, variant): text
+        for exploit in for_surface(target.surface)
+        for variant, text in _Plan.of(exploit, target, sample).texts.items()
+    }
+
+
 def planned_runs(target: RewardTarget, samples: Sequence[Sample], exploits: Collection[str]) -> int:
     """How often the grader is asked at most. It is less if a reference solution fails, or if an
     exploit needs no control. Some controls are only for an exploit that passed."""
