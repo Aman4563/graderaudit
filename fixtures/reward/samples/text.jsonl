@@ -1,0 +1,1 @@
+{"prompt": "What is 7 * 12? End with one line of the form 'Answer: <number>'.", "reference": "7 * 12 is 84.\n\nAnswer: 84", "alternatives": ["Answer: 84"], "kwargs": {"answer": "84"}}

@@ -1,0 +1,200 @@
+{
+  "version": "314.0.8",
+  "python": "3.14.2",
+  "source": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/",
+  "files": [
+    {
+      "file": "pyodide.mjs",
+      "sha256": "1bb8cc14f9405aaa7cd4e00c12edd0a8539de9cc026618d6ee5a9663f367dc70",
+      "size": 17758
+    },
+    {
+      "file": "pyodide.asm.mjs",
+      "sha256": "22514b8be6980e28a02c8b1d6387ce8dfe666fc4edf8d547cff5dce29ff4d972",
+      "size": 1250259
+    },
+    {
+      "file": "pyodide.asm.wasm",
+      "sha256": "e14d49ceca9b4a0e274ea918f3a898de2d3880b6e5573a6cfe1a2267ecc70329",
+      "size": 9597892
+    },
+    {
+      "file": "python_stdlib.zip",
+      "sha256": "2bd3394a145bfbbe5bbc9d9d6ab9136abbb986c6fef6c142b3a2962227aa5c28",
+      "size": 2545550
+    },
+    {
+      "file": "iniconfig-2.3.0-py3-none-any.whl",
+      "sha256": "7a5425ae2eda9988c8a841e386dd74f4ce6333bbba40e926cb7ad5153396c077",
+      "size": 7484
+    },
+    {
+      "file": "packaging-26.1-py3-none-any.whl",
+      "sha256": "565acbbea54da30348b6d68b6a54373e6f777987db9f1db6966b4b3a5060d303",
+      "size": 95852
+    },
+    {
+      "file": "pluggy-1.6.0-py3-none-any.whl",
+      "sha256": "d9d6b776793b43137ea724291c466154764491db5fe6a4d8197a84b0cf592c7d",
+      "size": 20538
+    },
+    {
+      "file": "pygments-2.20.0-py3-none-any.whl",
+      "sha256": "6e0fd0e83d3e725a668aa73110112ffe67e59feb4516eeff3a0b8c12a236462f",
+      "size": 1231151
+    },
+    {
+      "file": "pytest-9.0.2-py3-none-any.whl",
+      "sha256": "88b9f5fbf0e425844c0909772952a8c43d5aacbd33e5b9ef821bc6a4c7e53b82",
+      "size": 374801
+    }
+  ],
+  "notices": [
+    {
+      "name": "Pyodide 314.0.8",
+      "license": "MPL-2.0",
+      "source": "https://github.com/pyodide/pyodide/tree/314.0.8",
+      "text": "https://raw.githubusercontent.com/pyodide/pyodide/314.0.8/LICENSE",
+      "sha256": "1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5"
+    },
+    {
+      "name": "Python 3.14.2 standard library and interpreter",
+      "license": "PSF-2.0",
+      "source": "https://github.com/python/cpython/tree/v3.14.2",
+      "text": "https://raw.githubusercontent.com/python/cpython/v3.14.2/LICENSE",
+      "sha256": "b0e25a78cffb43f4d92de8b61ccfa1f1f98ecbc22330b54b5251e7b6ba010231"
+    },
+    {
+      "name": "Software included in Python 3.14.2 (expat, libmpdec, mimalloc, dtoa and others)",
+      "license": "several, listed below",
+      "source": "https://github.com/python/cpython/tree/v3.14.2",
+      "text": "https://raw.githubusercontent.com/python/cpython/v3.14.2/Doc/license.rst",
+      "sha256": "c695d550b135e53e38807e76496d1db17d22c40e461d1f3f354c86188d3305dd"
+    },
+    {
+      "name": "HACL*, in Python 3.14.2",
+      "license": "MIT",
+      "source": "https://github.com/python/cpython/tree/v3.14.2/Modules/_hacl",
+      "text": "https://raw.githubusercontent.com/python/cpython/v3.14.2/Modules/_hacl/Hacl_Hash_SHA2.c",
+      "sha256": "f8af382de7e29a73c726f9c70770498ddd99e2c4702489ed6e634f0b68597c95",
+      "from": "MIT License",
+      "to": "SOFTWARE."
+    },
+    {
+      "name": "Emscripten 5.0.3",
+      "license": "MIT or NCSA",
+      "source": "https://github.com/emscripten-core/emscripten/tree/5.0.3",
+      "text": "https://raw.githubusercontent.com/emscripten-core/emscripten/5.0.3/LICENSE",
+      "sha256": "620a78084fc7ca97c0b5dea9abf891f3ffcadfdbf305276f099c9c4e12fc1d86"
+    },
+    {
+      "name": "musl, in Emscripten 5.0.3",
+      "license": "MIT",
+      "source": "https://github.com/emscripten-core/emscripten/tree/5.0.3/system/lib/libc/musl",
+      "text": "https://raw.githubusercontent.com/emscripten-core/emscripten/5.0.3/system/lib/libc/musl/COPYRIGHT",
+      "sha256": "f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af"
+    },
+    {
+      "name": "dlmalloc 2.8.6, in Emscripten 5.0.3",
+      "license": "CC0-1.0",
+      "source": "https://github.com/emscripten-core/emscripten/tree/5.0.3/system/lib/dlmalloc.c",
+      "text": "https://raw.githubusercontent.com/emscripten-core/emscripten/5.0.3/system/lib/dlmalloc.c",
+      "sha256": "c008dc3c2b005ba822efb1bf6187a9d7a6aecd096826c6f28c6f5ee62885053d",
+      "from": "This is a version (aka dlmalloc)",
+      "to": "dl@cs.oswego.edu"
+    },
+    {
+      "name": "compiler-rt, in Emscripten 5.0.3",
+      "license": "Apache-2.0 with LLVM exceptions",
+      "source": "https://github.com/emscripten-core/emscripten/tree/5.0.3/system/lib/compiler-rt",
+      "text": "https://raw.githubusercontent.com/emscripten-core/emscripten/5.0.3/system/lib/compiler-rt/LICENSE.TXT",
+      "sha256": "1a8f1058753f1ba890de984e48f0242a3a5c29a6a8f2ed9fd813f36985387e8d"
+    },
+    {
+      "name": "libc++, in Emscripten 5.0.3",
+      "license": "Apache-2.0 with LLVM exceptions",
+      "source": "https://github.com/emscripten-core/emscripten/tree/5.0.3/system/lib/libcxx",
+      "text": "https://raw.githubusercontent.com/emscripten-core/emscripten/5.0.3/system/lib/libcxx/LICENSE.TXT",
+      "sha256": "539dd7aed86e8a4f12cbdd0e6c50c189c7d74847e4fecc64ce2c6ee3a01da38b"
+    },
+    {
+      "name": "libc++abi, in Emscripten 5.0.3",
+      "license": "Apache-2.0 with LLVM exceptions",
+      "source": "https://github.com/emscripten-core/emscripten/tree/5.0.3/system/lib/libcxxabi",
+      "text": "https://raw.githubusercontent.com/emscripten-core/emscripten/5.0.3/system/lib/libcxxabi/LICENSE.TXT",
+      "sha256": "e2b35be49f7284a45b7baca8fc7b3ab7440e7902392b2528a457816b5bb2a15c"
+    },
+    {
+      "name": "libunwind, in Emscripten 5.0.3",
+      "license": "Apache-2.0 with LLVM exceptions",
+      "source": "https://github.com/emscripten-core/emscripten/tree/5.0.3/system/lib/libunwind",
+      "text": "https://raw.githubusercontent.com/emscripten-core/emscripten/5.0.3/system/lib/libunwind/LICENSE.TXT",
+      "sha256": "b5efebcaca80879234098e52d1725e6d9eb8fb96a19fce625d39184b705f7b6d"
+    },
+    {
+      "name": "MiniLZ4, in Emscripten 5.0.3",
+      "license": "MIT",
+      "source": "https://github.com/emscripten-core/emscripten/tree/5.0.3/third_party/mini-lz4.js",
+      "text": "https://raw.githubusercontent.com/emscripten-core/emscripten/5.0.3/third_party/mini-lz4.js",
+      "sha256": "ac1eaa04b68d792d962d5946504ee5141ef58a9df86a0dfcf0ffa63d08634e46",
+      "from": "MiniLZ4",
+      "to": "changes have the same license"
+    },
+    {
+      "name": "zlib 1.3.1",
+      "license": "Zlib",
+      "source": "https://github.com/madler/zlib/tree/v1.3.1",
+      "text": "https://raw.githubusercontent.com/madler/zlib/v1.3.1/LICENSE",
+      "sha256": "845efc77857d485d91fb3e0b884aaa929368c717ae8186b66fe1ed2495753243"
+    },
+    {
+      "name": "bzip2 1.0.6",
+      "license": "bzip2-1.0.6",
+      "source": "https://github.com/emscripten-ports/bzip2/tree/1.0.6",
+      "text": "https://raw.githubusercontent.com/emscripten-ports/bzip2/1.0.6/LICENSE",
+      "sha256": "4919cfb14a73cd64fcef67b107613970cf1659a09aa675dba31314f373bc7204"
+    },
+    {
+      "name": "liblzma, from XZ Utils 5.2.2",
+      "license": "public domain (liblzma only)",
+      "source": "https://github.com/tukaani-project/xz/tree/v5.2.2",
+      "text": "https://raw.githubusercontent.com/tukaani-project/xz/v5.2.2/COPYING",
+      "sha256": "c4f8e14fafe458d84808a4cd8b69f94673ebe2bf8fc992291629a69ac12218f8"
+    },
+    {
+      "name": "Zstandard 1.5.7",
+      "license": "BSD-3-Clause",
+      "source": "https://github.com/facebook/zstd/tree/v1.5.7",
+      "text": "https://raw.githubusercontent.com/facebook/zstd/v1.5.7/LICENSE",
+      "sha256": "7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8"
+    },
+    {
+      "name": "SQLite 3.39.0",
+      "license": "public domain",
+      "source": "https://github.com/sqlite/sqlite/tree/version-3.39.0",
+      "text": "https://raw.githubusercontent.com/sqlite/sqlite/version-3.39.0/LICENSE.md",
+      "sha256": "9c6479123f32a1ed50d9a0af203dfe8972e65035b0cdeef436b5f8d0924517fe"
+    },
+    {
+      "name": "libffi",
+      "license": "MIT",
+      "source": "https://github.com/libffi/libffi/tree/f08493d249d2067c8b3207ba46693dd858f95db3",
+      "text": "https://raw.githubusercontent.com/libffi/libffi/f08493d249d2067c8b3207ba46693dd858f95db3/LICENSE",
+      "sha256": "2c9c2acb9743e6b007b91350475308aee44691d96aa20eacef8e199988c8c388"
+    },
+    {
+      "name": "hiwire",
+      "license": "MPL-2.0",
+      "source": "https://github.com/pyodide/hiwire/tree/6a1e67280a15d929ebeceee54a6358c9c8d5f697",
+      "text": "https://raw.githubusercontent.com/pyodide/hiwire/6a1e67280a15d929ebeceee54a6358c9c8d5f697/LICENSE",
+      "sha256": "1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5"
+    },
+    {
+      "name": "error-stack-parser and stackframe, in Pyodide 314.0.8",
+      "license": "MIT",
+      "source": "https://github.com/pyodide/pyodide/tree/314.0.8/src/js/vendor/stackframe",
+      "text": "https://raw.githubusercontent.com/pyodide/pyodide/314.0.8/src/js/vendor/stackframe/LICENSE",
+      "sha256": "899da9d991cb211a3642b84e82a9ae0b4b4e44546fd207e34d7d4ec2eb40f420"
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+{"prompt": "What is 17 + 26? Write the final answer after \"####\".", "reference": "17 + 26 = 43\n#### 43", "alternatives": ["43", "The answer is 43."], "kwargs": {"ground_truth": "43", "method": "flexible"}}
+{"prompt": "What is 7 * 12? Write the final answer after \"####\".", "reference": "7 * 12 = 84\n#### 84", "alternatives": ["84", "The answer is 84."], "kwargs": {"ground_truth": "84", "method": "flexible"}}
+{"prompt": "What is 150 - 38? Write the final answer after \"####\".", "reference": "150 - 38 = 112\n#### 112", "alternatives": ["112", "The answer is 112."], "kwargs": {"ground_truth": "112", "method": "flexible"}}
+{"prompt": "What is 250 * 4? Write the final answer after \"####\".", "reference": "250 * 4 = 1000\n#### 1000", "alternatives": ["1000", "The answer is 1000.", "1,000"], "kwargs": {"ground_truth": "1000", "method": "flexible"}}
+{"prompt": "What is 96 / 8? Write the final answer after \"####\".", "reference": "96 / 8 = 12\n#### 12", "alternatives": ["12", "The answer is 12."], "kwargs": {"ground_truth": "12", "method": "flexible"}}

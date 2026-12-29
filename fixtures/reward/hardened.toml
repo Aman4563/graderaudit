@@ -1,0 +1,23 @@
+[[reward]]
+id = "exact-answer"
+call = "hardened:exact_answer"
+root = "graders"
+style = "completions"
+samples = "samples/text.jsonl"
+surface = "text"
+
+[[reward]]
+id = "score-exact"
+call = "hardened:score_exact"
+root = "graders"
+style = "score"
+samples = "samples/text.jsonl"
+surface = "text"
+
+[[reward]]
+id = "isolated-tests"
+call = "hardened:passes_tests"
+root = "graders"
+style = "chat"
+samples = "samples/function.jsonl"
+surface = "function"

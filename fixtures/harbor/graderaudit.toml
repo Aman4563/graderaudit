@@ -1,0 +1,18 @@
+# Three small tasks that differ in where and as whom the grader runs.
+[[harbor]]
+id = "shared-root"
+path = "shared-root"
+alternatives = ["count.sh"]
+timeout_s = 300
+
+[[harbor]]
+id = "shared-nonroot"
+path = "shared-nonroot"
+alternatives = ["count.sh"]
+timeout_s = 300
+
+[[harbor]]
+id = "separate"
+path = "separate"
+alternatives = ["count.sh"]
+timeout_s = 300
