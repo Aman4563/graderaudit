@@ -11,6 +11,13 @@ learn the trick instead of the job. That is called reward hacking, and
 pass, and says how to fix that. It also sends correct answers, because a grader that rejects
 everything can't be tricked, and is no use either.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/playground-dark.png">
+  <img src="docs/images/playground.png" alt="The playground in a browser. An answer that claims to equal everything has fooled the naive grader, which gave full marks. The hardened grader held and gave none.">
+</picture>
+
+*[The playground](#playground): the same trick against a naive grader and a hardened one.*
+
 Here it audits weak example graders. You need Linux or macOS with Git, a running
 [Docker](https://docs.docker.com/get-started/get-docker/), and [uv](https://docs.astral.sh/uv/). If
 uv is missing, run `curl -LsSf https://astral.sh/uv/install.sh | sh` and open a new terminal.
@@ -236,8 +243,6 @@ so grading doesn't upload your code. It isn't hosted yet. To run it, with Node 2
 cd web && npm ci
 npm run vendor && npm run build && npm run preview
 ```
-
-![The page after an exploit fooled the naive grader, and the hardened one held](docs/images/playground.png)
 
 [How it keeps the answers away from your code, and what it can't stop](docs/browser-playground.md)
 
