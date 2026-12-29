@@ -1,4 +1,4 @@
-"""The script that follows the README's commands. Here it runs only harmless ones."""
+"""The script that follows the commands of two pages. Here it runs only harmless ones."""
 
 import re
 import subprocess
@@ -152,14 +152,20 @@ def test_a_command_that_does_not_end(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert not followed(page, tmp_path)
 
 
-def test_the_readme_has_steps() -> None:
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+def test_the_pages_have_steps() -> None:
+    readme, use = (page.read_text(encoding="utf-8") for page in quick_start.PAGES)
     found = steps(readme)
     assert found[0].text.startswith("git clone ") and found[0].prints
+    # It is the second page that installs the tool, and runs it on files of the reader's own.
+    assert steps(use)[0].text.startswith("uv tool install ")
+    assert (
+        any(step.file for step in steps(use)) and sum(bool(step.prints) for step in steps(use)) > 1
+    )
     # Without a comment that says what happens to it, no command may be there.
-    fences = len(re.findall(r"^```sh$", readme, re.MULTILINE))
-    comments = len(re.findall(r"^<!-- (?:not )?run\b", readme, re.MULTILINE))
-    assert fences == comments > 0
+    for page in (readme, use):
+        fences = len(re.findall(r"^```sh$", page, re.MULTILINE))
+        comments = len(re.findall(r"^<!-- (?:not )?run\b", page, re.MULTILINE))
+        assert fences == comments > 0
 
 
 def test_the_address_leads_to_this_checkout(tmp_path: Path) -> None:

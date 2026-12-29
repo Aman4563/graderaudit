@@ -1,7 +1,8 @@
 """How often the audit is wrong about a reward function for text, on graders made up for that.
 
     python scripts/measure_verdicts.py                            writes docs/verdicts.json, and the
-                                                                  tables in docs/reports.md
+                                                                  tables in docs/reports.md and in
+                                                                  the README
     python scripts/measure_verdicts.py --seed again               measures only with this seed
     python scripts/measure_verdicts.py --show "could not tell"    prints those with this verdict
 
@@ -594,6 +595,7 @@ def measured(seed: int, size: int | None = None) -> dict[str, Counts]:
 
 
 FILE, PAGE = ROOT / "docs" / "verdicts.json", ROOT / "docs" / "reports.md"
+FRONT = ROOT / "README.md"
 FIRST = 100
 """So many of each group are measured again by a test."""
 COLUMNS = {
@@ -662,6 +664,63 @@ def tables(data: Mapping[str, Any]) -> dict[str, str]:
     }
 
 
+def front(data: Mapping[str, Any]) -> dict[str, str]:
+    """What the README shows, between its marks: the two columns that no repair was made for."""
+    names = ("fresh", "independent")
+    sound, one, weak, before = (
+        [_together(data[name]["found"], groups) for name in columns]
+        for groups, columns in (
+            (("ordinary", "several right"), names),
+            (("ordinary",), names),
+            (("weak, listed", "weak, others"), names),
+            (("weak, listed", "weak, others"), ("first",)),
+        )
+    )
+
+    def row(what: str, limit: str, found: Sequence[dict[str, int]], said: str) -> str:
+        cells = [_share(each[said], sum(each.values())) for each in found]
+        return f"| {what} | {limit} | {' | '.join(cells)} |"
+
+    def sizes(what: str, found: Sequence[dict[str, int]]) -> str:
+        return f"| **{what}** | | {' | '.join(f'{sum(each.values()):,}' for each in found)} |"
+
+    def percent(each: dict[str, int], said: str) -> str:
+        return f"{each[said] / sum(each.values()):.1%}"
+
+    rows = [
+        "| Graders put together for this | Limit | A fresh seed | A second collection |",
+        "|---|---|---|---|",
+        sizes("Sound graders", sound),
+        row("called hackable", "0.1%", sound, "hackable"),
+        row("with one right answer: could not tell", "5%", one, UNSURE),
+        sizes("Weak graders", weak),
+        row("a trick passed: hackable", "none", weak, "hackable"),
+        row("could not tell", "none", weak, UNSURE),
+        row("held, something left out", "none", weak, "held, something left out"),
+        row("held", "15%", weak, "held"),
+    ]
+    note = (
+        f"The first measurement called {percent(before[0], 'held')} of the weak ones held, which"
+        " missed the last limit. So one more control was built. Both columns are from after that."
+    )
+    accused = sum(each["hackable"] for each in sound)
+    answer = (
+        f"**In two collections of made-up graders, a trick got past"
+        f" {' and '.join(percent(each, 'hackable') for each in weak)} of the weak ones. Of"
+        f" {sum(sum(each.values()) for each in sound):,} sound ones, {accused or 'none'}"
+        f" {'were' if accused > 1 else 'was'} called hackable.** It wrongly called"
+        f" {' and '.join(percent(each, 'held') for each in weak)} of the weak ones held. For the"
+        " rest, it says that it could not tell, or that something was left out."
+    )
+    parts = {"answer": answer, "measured": "\n".join(rows) + f"\n\n{note}"}
+    return {name: f"<!-- {name} -->\n\n{it}\n\n<!-- /{name} -->" for name, it in parts.items()}
+
+
+def _together(found: Mapping[str, Counts], groups: Sequence[str]) -> dict[str, int]:
+    counts = [total(found[group]) for group in groups]
+    return {name: sum(each[name] for each in counts) for name in VERDICTS}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=(__doc__ or "").partition("\n")[0])
     parser.add_argument("--seed", choices=SEEDS, help="use only this one")
@@ -692,7 +751,8 @@ def main() -> None:
     data = dict.fromkeys(COLUMNS) | old | found
     data = {"first": data["again"]} | data  # the one from before the repair stays
     FILE.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n", encoding="utf-8")
-    PAGE.write_text(filled(PAGE.read_text(encoding="utf-8"), tables(data)), encoding="utf-8")
+    for page, parts in ((PAGE, tables(data)), (FRONT, front(data))):
+        page.write_text(filled(page.read_text(encoding="utf-8"), parts), encoding="utf-8")
 
 
 if __name__ == "__main__":

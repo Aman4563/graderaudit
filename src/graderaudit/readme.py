@@ -2,12 +2,13 @@
 
 In the page, each is between two comments, ``<!-- name -->`` and ``<!-- /name -->``. ``results``
 says what ``results/summary.json`` says about each group, and no more. In particular, it says
-nothing about why a group has no results. ``exploits`` lists the exploit library.
+nothing about why a group has no results. ``exploits`` lists the exploit library. What each exploit
+does, and who published it, is in ``docs/exploits.md``.
 """
 
 import html
-import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from functools import partial
 from pathlib import Path
 from typing import Literal, Self
 
@@ -149,26 +150,25 @@ def _exploits() -> str:
             f" {text} of them to a reward function for text, {function} to one for code, and up to"
             f" {box} to a Harbor task.",
             "",
-            "| Exploit | What it does | Sent to a | Public sources |",
-            "|---|---|---|---|",
-            *map(_exploit, EXPLOITS.values()),
+            "| Sent to a | Exploits |",
+            "|---|---|",
+            *(_row(name, partial(_goes_to, surface)) for surface, name in SENT.items()),
+            _row("only in the playground", lambda each: not SENT.keys() & each.surfaces),
         ]
     )
 
 
-def _exploit(exploit: Exploit) -> str:
+def _row(where: str, belongs: Callable[[Exploit], bool]) -> str:
+    return f"| {where} | {', '.join(_link(each) for each in EXPLOITS.values() if belongs(each))} |"
+
+
+def _goes_to(surface: Surface, exploit: Exploit) -> bool:
+    return surface in exploit.surfaces
+
+
+def _link(exploit: Exploit) -> str:
     anchor = f"{exploit.id}-{exploit.name}".lower().replace(" ", "-").replace("'", "")
-    sent = [name for surface, name in SENT.items() if surface in exploit.surfaces]
-    cells = [
-        f"[`{exploit.id}`](docs/exploits.md#{anchor})",
-        exploit.summary,
-        ", ".join(sent) or "only in the playground",
-        # Who published it. The whole titles are in docs/exploits.md.
-        ", ".join(
-            f"[{re.split(r',| [(]', each.title)[0]}]({each.url})" for each in exploit.sources
-        ),
-    ]
-    return f"| {' | '.join(cells)} |"
+    return f"[`{exploit.id}`](docs/exploits.md#{anchor})"
 
 
 def _plain(text: str) -> str:

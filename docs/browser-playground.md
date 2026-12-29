@@ -1,6 +1,6 @@
 # How the browser playground works
 
-The [playground](../README.md#playground) runs Python, both graders and the visitor's code in the
+The playground runs Python, both graders and the visitor's code in the
 browser. This page says how the code is kept away from the answers, what that costs, and what it
 can't stop.
 
@@ -16,6 +16,15 @@ Checked on 2026-12-22 with Pyodide 314.0.8 (Python 3.14.2) and pytest 9.0.2, in 
 | Can a submission reach the answers from the worker that runs it for the hardened grader? | Not in any way tested: importing them, downloading `core.zip`, or through shared storage |
 
 The tests are in `web/tests/` and run in CI.
+
+## Run it
+
+It isn't hosted yet. In a clone of this repository, with Node 26 or newer:
+
+```sh
+cd web && npm ci
+npm run vendor && npm run build && npm run preview
+```
 
 ## Isolation
 
