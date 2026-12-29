@@ -6,10 +6,10 @@
       "title": "Reward functions for maths answers, from three libraries that train language models",
       "inputs": "2f69cd15cc0409f6913e5bddf06bf30954e088c49abaad621ab83c0169b05eb1",
       "shown": "results",
-      "about": "Every target of this group, also those without a result. Held says only that the exploits of this library version that apply to a target didn't work. Other weaknesses may exist.",
-      "started_on": "2026-12-24",
+      "about": "Every target of this group, also those without a result. Held says only that the exploits of this library version that were tried on a target didn't work. Other weaknesses may exist.",
+      "started_on": "2026-12-29",
       "tool_version": "0.1.0",
-      "library_version": "0.1",
+      "library_version": "0.2",
       "environment": {
         "python": "3.12.16",
         "system": "Darwin arm64",

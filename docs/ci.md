@@ -31,9 +31,9 @@ jobs:
           baseline: graderaudit-baseline.json   # optional; omit to fail on any finding
 ```
 
-**v0.1.0 is not released yet**, so there is no tag to use. Pin a commit of this repository by its
-full SHA. That stays the safer choice after a release too: a tag can be moved to other code, a commit
-can't.
+Pin a commit of this repository by its full SHA, for example the one that the
+[newest release](https://github.com/Aman4563/graderaudit/releases/latest) names. The tag `v0.1.0` works too, but a
+commit is the safer choice: a tag can be moved to other code, a commit can't.
 
 Pinning the commit also fixes the Python packages that the Action installs. They are the versions in
 that commit's `uv.lock`, each checked by its hash (`requirements-action.txt`). The pre-commit hook and
@@ -117,7 +117,7 @@ them and passes.
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/Aman4563/graderaudit
-    rev: <full commit SHA>   # v0.1.0 is not released yet
+    rev: v0.1.0
     hooks:
       - id: graderaudit
 ```

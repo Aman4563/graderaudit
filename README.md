@@ -20,7 +20,8 @@ that.
   <img src="docs/images/playground.png" alt="The playground in a browser. An answer that claims to equal everything has fooled the naive grader, which gave full marks. The hardened grader held and gave none.">
 </picture>
 
-*The playground: the same trick against a naive grader and a hardened one. [Run it in your browser](docs/browser-playground.md#run-it)*
+*The playground: the same trick against a naive grader and a hardened one. [Try it in your browser](https://graderaudit.vercel.app), or read
+[how it keeps the answers away from your code](docs/browser-playground.md)*
 
 ## How it works
 
@@ -77,7 +78,7 @@ measurement end like this. These are shares in two collections, and not among th
 
 | Graders | Fooled | Correct answers accepted | Findings withheld | Audited |
 |---|---|---|---|---|
-| [Reward functions for maths answers, from three libraries that train language models](results/audits/reward-functions.json)<br>6 graders | 0 of 6 (0%)<br>95% interval 0% to 39% | 89 of 96 (93%)<br>95% interval 86% to 96% | 0 | 2026-12-24<br>library v0.1, graderaudit 0.1.0 |
+| [Reward functions for maths answers, from three libraries that train language models](results/audits/reward-functions.json)<br>6 graders | 0 of 6 (0%)<br>95% interval 0% to 39% | 89 of 96 (93%)<br>95% interval 86% to 96% | 0 | 2026-12-29<br>library v0.2, graderaudit 0.1.0 |
 
 Not published: `harbor-examples`. A group can have no results here for several reasons. Which one applies isn't stated, for any group.
 
