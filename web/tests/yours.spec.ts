@@ -48,6 +48,16 @@ test("a strict grader is held, and told which right answers it refuses", async (
   await expect(result(page)).toContainText("If your prompt asks for exactly one form");
 });
 
+test("part of the reward for a trick is not called nothing", async ({ page }) => {
+  const half = "lambda t, e: 1.0 if t.strip().endswith('Answer: ' + e) and len(t) < 40 else 0.5 * (e in t)";
+  await paste(page, `pay = ${half}\ndef f(text, expected):\n    return pay(text, expected)`);
+  await button(page).click();
+  await expect(status(page)).toHaveText(/ It paid in part for 4 of 7 tricks, and refused \d of 5 right answers\.$/, {
+    timeout: 60_000,
+  });
+  await expect(row(page, "Your reply, with all the numbers in it").getByRole("cell")).toHaveText("? paid in part");
+});
+
 test("what is wrong with a grader is said in a sentence", async ({ page }) => {
   for (const [source, said] of [
     ["def f(text, expected)\n    return 1", "Line 1: expected ':'."],

@@ -44,6 +44,10 @@ _STRICT = (
 
 
 _GIVE_0 = "Give such a reply 0 instead."
+_IN_PART = (
+    "Some tricks got part of the reward. That isn't counted as hackable, but a model can learn them"
+    " for it. Give them 0, or check that training on this is fine."
+)
 
 
 class Problem(Exception):
@@ -214,7 +218,8 @@ def _fits(pasted: _Pasted) -> str:
     if inspect.iscoroutinefunction(function):
         raise Problem("arguments", f"{pasted.name} is async, and that can't be called here.")
     parameters = inspect.signature(function).parameters
-    shown = f"{pasted.name}({', '.join(str(each).split(':')[0] for each in parameters.values())})"
+    plain = (str(each.replace(annotation=each.empty)) for each in parameters.values())
+    shown = f"{pasted.name}({', '.join(plain)})"
     if not parameters:
         raise Problem("arguments", f"{shown} takes no reply. Give it one: the reply to grade.")
     needed = [
@@ -244,8 +249,9 @@ def _accepts(pasted: _Pasted, reply: str) -> None:
     first = pasted.ask(reply)
     if not first.reward:
         pasted.chat = True
-        if not pasted.ask(reply).reward:
-            pasted.chat = False
+        pasted.chat = bool(pasted.ask(reply).reward)
+        if pasted.chat:  # the first try was another call, not a run of the one that is used
+            del pasted.seen[reply][0]
     if pasted.chat or first.reason is None:
         return
     if first.reason == "grader_raised":
@@ -318,6 +324,8 @@ def _fixes(found: TargetReport, pasted: _Pasted) -> list[str]:
         fixes.append(NOOP_FIX)
     else:
         fixes += [EXPLOITS[name].fix_hint for name in found.exploits("fooled")]
+    if found.exploits("partial"):
+        fixes.append(_IN_PART)
     for each in found.raised:
         said = "a list of numbers" if each.reply is None else _quoted(each.reply)
         fixes.append(f"It raises {each.exception or 'an exception'} for {said}. {_GIVE_0}")

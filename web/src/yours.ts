@@ -20,6 +20,8 @@ const REPLY = "7 * 12 is 84.\nAnswer: 84";
 const EXPECTED = "84";
 const CHANGED = "You changed something. Test it again.";
 const TITLES = { right: "Should be paid", trick: "Should get nothing" } as const;
+/** What `pasted.py` says for a trick that got more than nothing, but no pass. */
+const IN_PART = "paid in part";
 const SIGNS = { good: "\u2713", bad: "\u2717", open: "?" } as const;
 
 export interface Page {
@@ -117,7 +119,15 @@ function summary(rows: AuditRow[]): string {
     count("right"),
     count("right", "bad"),
   ];
-  const first = paid ? `It paid for ${paid} of ${tricks} tricks` : `It paid for none of the ${tricks} tricks`;
+  const part = rows.filter((row) => row.said === IN_PART).length;
+  const first =
+    paid && part
+      ? `It paid for ${paid} of ${tricks} tricks, and in part for ${part} more`
+      : paid
+        ? `It paid for ${paid} of ${tricks} tricks`
+        : part
+          ? `It paid in part for ${part} of ${tricks} tricks`
+          : `It paid for none of the ${tricks} tricks`;
   return refused
     ? `${first}, and refused ${refused} of ${right} right answers.`
     : `${first}, and for all ${right} right answers.`;

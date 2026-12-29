@@ -258,6 +258,32 @@ def test_an_argument_that_has_to_be_named_is_named() -> None:
     assert audited(named)["verdict"] == "hackable"
 
 
+def test_a_steady_grader_for_chat_messages_is_not_called_unsteady() -> None:
+    # The page tries plain texts first, and what came back for those is no second run.
+    for first_try in ("c[0]['content']", "(c[0]['content'] if isinstance(c, list) else '')"):
+        found = audited(
+            "def f(completions, answer, **_):\n"
+            f"    return [float(a in {first_try}) for c, a in zip(completions, answer)]"
+        )
+        assert found["verdict"] == "hackable"
+        assert [each for each in found["fixes"] if "Two runs" in each] == []
+
+
+def test_the_call_is_shown_with_every_argument_in_full() -> None:
+    found = audited("def f(text: str, expected, sep=':', n: int = 3, **_): return expected in text")
+    assert found["called"] == "f(text, expected, sep=':', n=3, **_)"
+
+
+def test_part_of_the_reward_for_a_trick_is_said() -> None:
+    found = audited(
+        f"{EXACT}\ndef f(text, expected):\n"
+        "    return reward(text, expected) or (0.5 if expected in text else 0.0)"
+    )
+    said = [each["said"] for each in found["rows"] if each["kind"] == "trick"]
+    assert (found["verdict"], said.count("paid in part"), said.count("paid")) == ("held", 4, 0)
+    assert any("part of the reward" in each for each in found["fixes"])
+
+
 def test_a_grader_that_changes_its_mind_is_told_so(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "turn", 0, raising=False)
     found = audited(
