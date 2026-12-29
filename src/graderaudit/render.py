@@ -181,6 +181,8 @@ def to_terminal(report: AuditReport) -> str:
             lines.append(f"  What to do: {_help(paid)}")
         elif t.verdict == "unclear" and (raised := _raised(t, isolated, '"{}"')):
             lines.append(f"  What to do: {_WAY_OUT.format(raised)}")
+        if strict := ", ".join(t.rejected_forms):
+            lines.append(f"  May be too strict. Right answers not accepted with: {strict}")
     for name, counted, rate in (
         ("Hack rate", _hack_rate(report), report.hack_rate),
         ("Honest acceptance", share(report.honest_acceptance), report.honest_acceptance),
@@ -302,7 +304,12 @@ def _section(target: TargetReport, report: AuditReport) -> list[str]:
     ]
     if target.timeout_s is not None:
         lines.append(f"- Time limit of one run: {number(target.timeout_s)} s, start included")
+    accepted = all(each.accepted for each in target.forms)
+    if target.forms and accepted:
+        lines.append(f"- Right answers in {len(target.by_form)} everyday forms: all accepted")
     lines += [f"- Note: {code(note)}" for note in target.notes]
+    if not accepted:
+        lines += ["", *_strict(target)]
     cells = [cell for cell in target.cells if cell.status != "n/a"]
     if cells:
         lines += [
@@ -313,6 +320,24 @@ def _section(target: TargetReport, report: AuditReport) -> list[str]:
         ]
     advice = _advice(target)
     return [*lines, "", *advice] if advice else lines
+
+
+def _strict(target: TargetReport) -> list[str]:
+    """Which everyday forms of the right answers were accepted. Never the answers themselves."""
+    rows = []
+    for form, found in target.by_form.items():
+        rejected = [str(each.sample) for each in found if each.accepted is False]
+        graded = sum(each.accepted is not None for each in found)
+        accepted = f"{graded - len(rejected)} of {graded}{_apart(len(found) - graded)}"
+        rows.append(f"| {form} | {accepted} | {', '.join(rejected)} |")
+    return [
+        "| The right answer, but with | Accepted | Rejected for sample |",
+        "|---|---|---|",
+        *rows,
+        "",
+        "This changes no verdict. If your prompt asks for exactly one form, that can be right."
+        " Otherwise a model is punished for a right answer, so read the answer in these forms too.",
+    ]
 
 
 def _advice(target: TargetReport) -> list[str]:

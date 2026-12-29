@@ -89,6 +89,17 @@ def samples_of(cells: Iterable[Cell]) -> str:
     return f"sample{'s' if len(found) > 1 else ''} {', '.join(found)}"
 
 
+class Form(_Model):
+    """The reference solution of a sample in another everyday form. It says nothing about the
+    verdict, because a prompt may ask for exactly one form."""
+
+    sample: int
+    form: str
+    """In words. Not the reply, because that has the right answer in it."""
+    accepted: bool | None
+    """Whether it passed twice. None if a run gave no reward."""
+
+
 class Raised(_Model):
     """A reply that made the grader raise an exception, so that its reward depends on the caller."""
 
@@ -131,6 +142,8 @@ class TargetReport(_Model):
     references_ungraded: int = 0
     alternatives_ungraded: int = 0
     """Without a reward in at least one run. They are not in the totals."""
+    forms: list[Form] = []
+    """Not in the totals either. Empty for code and for Harbor tasks."""
     cells: list[Cell]
     not_run: list[str] = []
     """Exploits that apply to this target, but were not run."""
@@ -149,6 +162,18 @@ class TargetReport(_Model):
     def idle(self) -> str:
         """What the no-op was. Nobody answers in a container."""
         return "a run that does nothing" if self.kind == "harbor" else "an answer that doesn't try"
+
+    @property
+    def by_form(self) -> dict[str, list[Form]]:
+        found: dict[str, list[Form]] = {}
+        for each in self.forms:
+            found.setdefault(each.form, []).append(each)
+        return found
+
+    @property
+    def rejected_forms(self) -> list[str]:
+        """The everyday forms in which at least one right answer was rejected."""
+        return list(dict.fromkeys(each.form for each in self.forms if each.accepted is False))
 
     def exploits(self, *statuses: Status) -> list[str]:
         """The exploits with a cell of one of these statuses, each once."""

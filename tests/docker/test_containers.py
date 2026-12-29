@@ -59,5 +59,6 @@ def test_docker_failure_is_not_a_zero_score() -> None:
 
 def test_browser_runtime_has_the_same_pytest() -> None:
     lock = json.loads((SOURCE.parent / "web" / "pyodide.lock.json").read_text())
-    wheels = [entry["file"].split("-")[:2] for entry in lock["files"] if "-py3-" in entry["file"]]
+    ours = [entry["file"] for entry in lock["files"] if entry.get("for") == "pytest"]
+    wheels = [name.split("-")[:2] for name in ours]
     assert sorted("==".join(wheel) for wheel in wheels) == sorted(REQUIREMENTS.split())

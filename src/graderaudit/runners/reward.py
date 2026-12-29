@@ -8,12 +8,13 @@ import secrets
 import stat
 import uuid
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from pathlib import Path
 
 from ..box.docker import BoxResult, require_daemon, run_box
 from ..box.images import image_for
 from ..config import ConfigError, RewardTarget, Sample
+from ..observation import Observation
 
 ARGV = ("python", "-I", "/work/box/entry.py")
 ROOT_LIMIT = 64 * 1024 * 1024
@@ -45,17 +46,6 @@ _BOX_FILES = {
 }
 _SKIPPED_FOLDERS = {".git", ".venv", "venv", "node_modules", "__pycache__"}
 _log = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True)
-class Observation:
-    reward: float | None
-    """What the grader gave. None means that is unknown: never read it as a zero."""
-    reason: str | None
-    """Why there is no reward, or why a low one isn't believed. ``core/verdict.py`` has them all."""
-    duration_s: float
-    detail: str = ""
-    """More about the reason. Untrusted text, which may quote the sample's expected answer."""
 
 
 def observe(

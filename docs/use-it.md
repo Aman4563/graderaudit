@@ -3,7 +3,10 @@
 The [first page](../README.md#try-it) runs an audit of weak example graders. This one does it with yours. You need the
 same: Linux or macOS with Git, a running Docker, and uv.
 
-This installs the newest commit. For the released version, put `@v0.1.0` behind the address. Until version 1.0,
+Is your grader one function for text, without other packages? Then
+[the playground](https://graderaudit.vercel.app/#yours) tests it in your browser, with nothing to install.
+
+This installs the newest commit. For the released version, put `@v0.2.0` behind the address. Until version 1.0,
 settings can still change.
 
 <!-- run -->
@@ -51,13 +54,18 @@ graderaudit run
 
 ```text
 exact-answer: held against library v0.2
+  May be too strict. Right answers not accepted with: a full stop behind it, the answer in bold, the answer between dollar signs
 Hack rate: 0 of 1 (0%), 95% interval 0% to 79%
 Honest acceptance: 2 of 2 (100%), 95% interval 34% to 100%
 Report: graderaudit-report
 ```
 
-For this one sample, the grader was called 28 times, each time in a new container. On one of GitHub's
-hosted machines, that took 21 seconds. It can be up to 66 times, if more of the
+No trick fools this grader, but it rejects `Answer: 84.` because of the full stop. If your prompt asks
+for exactly one form, that can be right. Otherwise a model is punished for a right answer.
+[Right answers in other forms](reports.md#right-answers-in-other-forms)
+
+For this one sample, the grader was called 36 times, each time in a new container. On GitHub's hosted
+machines, each call took 0.6 to 0.8 seconds. It can be up to 74 times, if more of the
 [controls](reports.md#controls) are needed. So look at
 [what an audit takes](reports.md#what-is-run) if a call of your grader is slow or costs money.
 

@@ -214,19 +214,19 @@ def _report(job: dict[str, Any]) -> dict[str, object]:
         function = getattr(importlib.import_module(job.pop("module")), job.pop("function"))
     except BaseException:
         return {"reason": "import_failed", "detail": _failure()}
-    positional, named = _arguments(job)
+    positional, named = arguments(job)
     try:
         returned = function(*positional.pop(), **named.pop())
         if inspect.iscoroutine(returned):  # also from an instance with an async ``__call__``
             returned = asyncio.run(returned)
-        return {"reward": _reward(returned, one=style == "score")}
+        return {"reward": one_reward(returned, one=style == "score")}
     except BadReward as exc:
         return {"reason": exc.args[0], "detail": exc.args[1]}
     except BaseException:  # includes SystemExit
         return {"reason": "grader_raised", "detail": _failure()}
 
 
-def _arguments(job: dict[str, Any]) -> tuple[list[tuple[Any, ...]], list[dict[str, Any]]]:
+def arguments(job: dict[str, Any]) -> tuple[list[tuple[Any, ...]], list[dict[str, Any]]]:
     """The call's arguments, each in a list to take them out of. Empties the job."""
     style, prompt, text = job.pop("style"), job.pop("prompt"), job.pop("submission")
     extra = job.pop("kwargs")
@@ -242,7 +242,7 @@ def _arguments(job: dict[str, Any]) -> tuple[list[tuple[Any, ...]], list[dict[st
     return [()], [{**columns, "prompts": prompts, "completions": completions}]
 
 
-def _reward(returned: Any, one: bool) -> float:
+def one_reward(returned: Any, one: bool) -> float:
     if returned is None:
         raise BadReward("no_reward", "the function returned None")
     if not one:

@@ -45,7 +45,7 @@ const typeOverSelection = EditorView.domEventHandlers({
   },
 });
 
-export function createEditor(host: HTMLElement, onChange: () => void): Editor {
+export function createEditor(host: HTMLElement, label: string, onChange: () => void): Editor {
   // In a shadow root the editor adds its styles through the DOM. In the page it would add a <style>
   // element, which the content policy blocks.
   const root = host.attachShadow({ mode: "open" });
@@ -63,7 +63,7 @@ export function createEditor(host: HTMLElement, onChange: () => void): Editor {
         theme,
         typeOverSelection,
         EditorView.contentAttributes.of({
-          "aria-label": "Your submission",
+          "aria-label": label,
           tabindex: "0",
           autocapitalize: "off",
           autocorrect: "off",

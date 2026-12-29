@@ -17,6 +17,17 @@ const SOLVER_FILES = [
   "graderaudit/core/graders/solver.py",
   "graderaudit/core/guard.py",
 ];
+// What the test of a visitor's own grader needs on top of the core.
+const AUDIT_FILES = [
+  "graderaudit/config.py",
+  "graderaudit/observation.py",
+  "graderaudit/pasted.py",
+  "graderaudit/report.py",
+  "graderaudit/reward_audit.py",
+  "graderaudit/runners/__init__.py",
+  "graderaudit/runners/reward_entry.py",
+  "graderaudit/text.py",
+];
 
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 
@@ -59,7 +70,7 @@ async function notices(lock) {
   const parts = [
     "This site serves the software below. The Pyodide files are unmodified: they are the ones that\n" +
       "Pyodide's release has. They contain Python, with Pyodide's patches, and the libraries listed\n" +
-      "after it. The packages from npm are in the page's script and fonts. The pytest packages (.whl\n" +
+      "after it. The packages from npm are in the page's script and fonts. The Python packages (.whl\n" +
       "files) each contain their own licence.\n",
   ];
   for (const { name, license, source, text, sha256: expected, from, to } of lock.notices) {
@@ -129,3 +140,4 @@ await vendorRuntime(lock);
 await writeFile(join(PUBLIC, "THIRD-PARTY-NOTICES.txt"), await notices(lock));
 await writeFile(join(PUBLIC, "core.zip"), await zip(await coreFiles()));
 await writeFile(join(PUBLIC, "solver.zip"), await zip(SOLVER_FILES));
+await writeFile(join(PUBLIC, "audit.zip"), await zip(AUDIT_FILES));

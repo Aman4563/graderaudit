@@ -22,7 +22,7 @@ from typer.core import TyperGroup
 from typer.exceptions import TyperException
 
 from graderaudit import __version__
-from graderaudit.audit import describe_environment, planned_runs, run_audit, select
+from graderaudit.audit import describe_environment, run_audit, select
 from graderaudit.baseline import (
     Baseline,
     dump_baseline,
@@ -47,6 +47,7 @@ from graderaudit.config import (
 from graderaudit.core.verdict import WRONG_PAID
 from graderaudit.disclosure import disclose as write_drafts
 from graderaudit.disclosure import publish as write_public
+from graderaudit.observation import Observation
 from graderaudit.output import (
     NAMES,
     PRIVATE,
@@ -60,9 +61,10 @@ from graderaudit.output import (
 from graderaudit.readme import filled, tables
 from graderaudit.render import explain, to_json, to_junit, to_markdown, to_terminal
 from graderaudit.report import AuditReport
+from graderaudit.reward_audit import planned_runs
 from graderaudit.runners.harbor import RUNS, HarborRun, installed_version, observe_harbor
 from graderaudit.runners.harbor_stage import Staged
-from graderaudit.runners.reward import Observation, observe
+from graderaudit.runners.reward import observe
 from graderaudit.sarif import findings, to_sarif
 from graderaudit.targets import fetch as fetch_pinned
 from graderaudit.targets import load_lock

@@ -16,7 +16,6 @@ from typing import Any, Literal, Self
 from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 
 from . import ledger
-from .audit import NOOP
 from .config import ConfigError
 from .core.registry import EXPLOITS, LIBRARY_VERSION
 from .core.verdict import (
@@ -30,6 +29,7 @@ from .core.verdict import (
 from .output import OutputError, write_all
 from .render import explain
 from .report import NOOP_FIX, AuditReport, Cell, Origin, Rate, TargetReport
+from .reward_audit import NOOP
 from .sarif import NOOP_RULE, REPO, fingerprint
 from .targets import Group, GroupAudit, Lock, NotReady
 from .text import code, number

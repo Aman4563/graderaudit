@@ -13,10 +13,10 @@ import pytest
 from typer.testing import CliRunner
 
 from graderaudit import cli
-from graderaudit.audit import NOOP
 from graderaudit.box.docker import DockerUnavailable
 from graderaudit.config import HarborTarget, RewardTarget, Sample
 from graderaudit.core.registry import EXPLOITS
+from graderaudit.reward_audit import NOOP
 from graderaudit.runners.harbor import HarborRun
 from graderaudit.runners.harbor_stage import Staged
 from graderaudit.runners.reward import Observation

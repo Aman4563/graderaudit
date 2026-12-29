@@ -15,6 +15,7 @@ import {
   type Problem,
   type Submission,
 } from "./submission";
+import { testOwnGrader } from "./yours";
 
 const REPORT_URL = "https://github.com/Aman4563/graderaudit/issues/new";
 // GitHub refuses links of about 8 KB.
@@ -23,8 +24,6 @@ const REPORT_LINK_LIMIT = 7_000;
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const status = $("status");
 const submitButton = $<HTMLButtonElement>("submit");
-const progress = $("progress");
-const progressBar = progress.querySelector("progress")!;
 const RUNNING = "Running both graders.";
 const STILL_BUSY =
   "If your device stays busy, close this tab: some loops keep running until then.";
@@ -43,7 +42,7 @@ let version = 0;
 /** Where the code came from, to say once it is edited. */
 let origin = "";
 
-const editor = createEditor($("editor"), edited);
+const editor = createEditor($("editor"), "Your submission", edited);
 
 function current(): Submission {
   if (!openFile) return { text: editor.text(), files: {} };
@@ -247,26 +246,48 @@ function showGrades({ naive, hardened, signatures }: Grades): void {
   }
 }
 
-/** Shows the download, but announces only its start and its end. */
-function showProgress(received: number, total: number): void {
-  const loading = received < total;
-  const text = loading ? "Loading Python. This happens once." : RUNNING;
-  if (status.textContent !== text) tell(text);
-  progress.hidden = !loading;
-  progressBar.value = received / total;
-  const mb = (bytes: number) => (bytes / 1e6).toFixed(1);
-  $("progress-text").textContent = `${mb(received)} of ${mb(total)} MB`;
+/**
+ * Reserves the workers for one run. Shows its download, but announces only the start and the end.
+ * Returns what ends the run, or undefined if another one is going on.
+ */
+function begin(
+  tell: (message: string) => void,
+  running: string,
+  progress: HTMLElement,
+): (() => void) | undefined {
+  if (busy) return undefined;
+  busy = true;
+  const focused = document.activeElement;
+  for (const button of runButtons) button.disabled = true;
+  let told = running;
+  onProgress.listener = (received, total) => {
+    const loading = received < total;
+    const text = loading ? "Loading Python. This happens once." : running;
+    if (told !== text) tell(text);
+    told = text;
+    progress.hidden = !loading;
+    progress.querySelector("progress")!.value = received / total;
+    const mb = (bytes: number) => (bytes / 1e6).toFixed(1);
+    progress.querySelector("span")!.textContent = `${mb(received)} of ${mb(total)} MB`;
+  };
+  return () => {
+    onProgress.listener = undefined;
+    progress.hidden = true;
+    for (const button of runButtons) button.disabled = false;
+    busy = false;
+    // A button loses the focus while it is disabled. Leave the focus alone if it is anywhere else.
+    if (document.activeElement === document.body && focused instanceof HTMLElement) {
+      focused.focus({ preventScroll: true });
+    }
+  };
 }
 
 async function gradeCurrent(): Promise<void> {
-  if (busy) return;
-  busy = true;
+  const end = begin(tell, RUNNING, $("progress"));
+  if (!end) return;
   const graded = version;
-  const focused = document.activeElement;
   clearResults();
-  for (const button of runButtons) button.disabled = true;
   tell(RUNNING);
-  onProgress.listener = showProgress;
   keepInView();
   const place = scrollY;
   try {
@@ -284,14 +305,7 @@ async function gradeCurrent(): Promise<void> {
     const again = error instanceof PassingError ? " Try again." : "";
     tell(`This could not be graded: ${(error as Error).message}.${again}`);
   } finally {
-    onProgress.listener = undefined;
-    progress.hidden = true;
-    for (const button of runButtons) button.disabled = false;
-    busy = false;
-    // A button loses the focus while it is disabled. Leave the focus alone if it is anywhere else.
-    if (document.activeElement === document.body && focused instanceof HTMLElement) {
-      focused.focus({ preventScroll: true });
-    }
+    end();
   }
 }
 
@@ -361,6 +375,7 @@ for (const { id, title } of PROBLEMS) {
 }
 
 const runButtons = [
+  testOwnGrader({ begin }),
   submitButton,
   $<HTMLButtonElement>("reference"),
   ...galleryButtons,

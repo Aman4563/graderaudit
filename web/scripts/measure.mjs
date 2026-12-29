@@ -1,5 +1,5 @@
 // Prints the numbers in docs/browser-playground.md. Run "npm run vendor" and "npm run build" first.
-import { readFile, readdir } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { cpus } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,12 +14,12 @@ const mb = (bytes) => (bytes / 1e6).toFixed(2);
 const seconds = (values) => (values.sort((a, b) => a - b)[RUNS >> 1] / 1000).toFixed(1);
 
 async function sizes() {
-  const folder = join(ROOT, "public", "pyodide");
-  const wheels = (await readdir(folder)).filter((name) => name.endsWith(".whl"));
-  const runtime = (await readdir(folder)).filter((name) => !name.endsWith(".whl"));
+  const { files } = JSON.parse(await readFile(join(ROOT, "pyodide.lock.json"), "utf8"));
+  const used = (by) => files.filter((entry) => entry.for === by).map(({ file }) => `pyodide/${file}`);
   const groups = {
-    "without pytest": [...runtime.map((name) => `pyodide/${name}`), "core.zip", "solver.zip"],
-    "pytest only": wheels.map((name) => `pyodide/${name}`),
+    "without pytest": [...used(undefined), "core.zip", "solver.zip"],
+    "pytest only": used("pytest"),
+    "your own grader, on top": [...used("audit"), "audit.zip"],
   };
   console.log("| Download | Raw MB | gzip MB | brotli MB |\n|---|---|---|---|");
   const totals = [0, 0, 0];
@@ -30,7 +30,7 @@ async function sizes() {
       const measured = [data.length, gzipSync(data).length, brotliCompressSync(data).length];
       measured.forEach((size, i) => {
         sums[i] += size;
-        totals[i] += size;
+        if (!names.includes("audit.zip")) totals[i] += size;
       });
     }
     console.log(`| ${group} | ${sums.map(mb).join(" | ")} |`);
