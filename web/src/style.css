@@ -614,7 +614,6 @@ input[type="radio"] {
 .bench label,
 .label {
   display: block;
-  min-height: 0;
   margin-bottom: 0.25rem;
   font-size: 0.9375rem;
   font-weight: 700;
@@ -625,11 +624,11 @@ input[type="radio"] {
   display: block;
   width: 100%;
   min-height: 2.75rem;
-  margin-bottom: 0.875rem;
+  margin: 0.25rem 0 0.875rem;
   padding: 0.5rem 0.75rem;
   border: 1px solid var(--line);
   border-radius: 4px;
-  background: var(--page);
+  background: var(--panel);
   color: var(--ink);
   font: 0.9375rem/1.5 var(--mono);
   font-variant-ligatures: none;
@@ -638,10 +637,6 @@ input[type="radio"] {
 
 .bench .primary {
   width: 100%;
-}
-
-#yours .editor {
-  background: var(--page);
 }
 
 .hint {
@@ -701,8 +696,17 @@ td {
   vertical-align: top;
 }
 
-tbody td {
+.said {
   width: 8.5rem;
+}
+
+/* The captions say it to those who see them. */
+thead th {
+  padding: 0;
+  border: 0;
+}
+
+tbody td {
   font-weight: 700;
 }
 
@@ -713,11 +717,16 @@ tbody th small {
   font-size: 0.8125rem;
 }
 
-/* A sent reply is one long line: its start is enough. */
 tbody th code {
+  overflow-wrap: anywhere;
+}
+
+/* Two lines of a trick are enough. In a right answer, the end is what was changed. */
+[data-kind="trick"] code {
+  display: -webkit-box;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 tr[data-tone="good"] td {

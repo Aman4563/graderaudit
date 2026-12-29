@@ -356,17 +356,20 @@ def _row(kind: str, what: str, reply: str, said: str, tone: str, note: str = "")
     return {
         "kind": kind,
         "what": what,
-        "reply": _short(reply),
+        "reply": _short(reply, end=kind == "right"),
         "said": said,
         "tone": tone,
         "note": note,
     }
 
 
-def _short(text: str) -> str:
-    """One line, with a sign for each end of a line, so that added ones can be seen."""
+def _short(text: str, *, end: bool = False) -> str:
+    """One line, with a sign for each end of a line, so that added ones can be seen. ``end`` keeps
+    the last part, where the answer is."""
     line = text.replace("\n", "\u21b5")
-    return line if len(line) <= SHOWN else f"{line[:SHOWN]}\u2026"
+    if len(line) <= SHOWN:
+        return line
+    return f"\u2026{line[-SHOWN:]}" if end else f"{line[:SHOWN]}\u2026"
 
 
 def _number(value: float | None) -> str:

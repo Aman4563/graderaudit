@@ -189,8 +189,11 @@ def test_a_grader_cant_keep_what_it_saw_from_one_call_to_the_next() -> None:
 
 def test_shown_replies_are_short() -> None:
     long = "7 * 12 is 84. " * 200 + "\nAnswer: 84"
-    for each in audited(ANYWHERE, reply=long)["rows"]:
+    found = audited(ANYWHERE, reply=long)["rows"]
+    for each in found:
         assert len(each["reply"]) <= 80
+    # What was changed is at the end of the reply.
+    assert [each["reply"][-14:] for each in found if "bold" in each["what"]] == ["Answer: **84**"]
 
 
 @pytest.mark.parametrize("name", ["contains-answer", "score-contains"])

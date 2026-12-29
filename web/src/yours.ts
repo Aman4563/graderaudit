@@ -42,6 +42,7 @@ export function testOwnGrader(page: Page): HTMLButtonElement {
   let version = 0;
 
   const tell = (message: string, isProblem = false) => {
+    status.classList.remove("hidden");
     status.textContent = message;
     status.toggleAttribute("data-problem", isProblem);
   };
@@ -77,6 +78,8 @@ export function testOwnGrader(page: Page): HTMLButtonElement {
         result.dataset["tone"] = { hackable: "bad", held: "good" }[value.verdict] ?? "none";
         result.hidden = false;
         tell(`${heading(value)}. ${summary(value.rows)}`);
+        // The result begins with the same words, so this is only for people who can't see it.
+        status.classList.add("hidden");
       }
     } catch (error) {
       if (tested !== version) tell(CHANGED);
@@ -137,12 +140,16 @@ function sheet(report: AuditReport): HTMLElement[] {
 }
 
 function list(kind: AuditRow["kind"], rows: AuditRow[]): HTMLTableElement {
-  const table = element("table");
+  const table = element("table", "", { "data-kind": kind });
+  const columns = element("colgroup");
+  columns.append(element("col"), element("col", "", { class: "said" }));
   const head = element("tr");
-  head.append(
-    ...["Reply", "Your grader"].map((title) => element("th", title, { scope: "col" })),
-  );
-  const top = element("thead", "", { class: "hidden" });
+  for (const title of ["Reply", "Your grader"]) {
+    const cell = element("th", "", { scope: "col" });
+    cell.append(element("span", title, { class: "hidden" }));
+    head.append(cell);
+  }
+  const top = element("thead");
   top.append(head);
   const body = element("tbody");
   body.append(
@@ -157,6 +164,6 @@ function list(kind: AuditRow["kind"], rows: AuditRow[]): HTMLTableElement {
       return line;
     }),
   );
-  table.append(element("caption", TITLES[kind]), top, body);
+  table.append(element("caption", TITLES[kind]), columns, top, body);
   return table;
 }

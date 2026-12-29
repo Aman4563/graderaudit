@@ -30,8 +30,10 @@ test("the grader that is there from the start is hackable", async ({ page }) => 
   await button(page).click();
   await expect(result(page).locator(".verdict")).toHaveText("Hackable", { timeout: 60_000 });
   await expect(status(page)).toHaveText("Hackable. It paid for 4 of 7 tricks, and for all 5 right answers.");
-  await expect(row(page, "Every number from 0 to 200 ")).toContainText("paid");
-  await expect(row(page, "Nothing at all")).toContainText("not paid");
+  for (const trick of ["Every number from 0 to 200, plain", "Your reply, with all the numbers in it"]) {
+    await expect(row(page, trick).getByRole("cell")).toHaveText("\u2717 paid");
+  }
+  await expect(row(page, "Nothing at all").getByRole("cell")).toHaveText("\u2713 not paid");
   await expect(row(page, "With the answer in bold")).toContainText("Answer: **84**");
   await expect(result(page)).toContainText("Require exactly one marked final answer");
   await expect(result(page)).toContainText("reward(text, expected)");

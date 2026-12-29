@@ -128,19 +128,20 @@ test("works by keyboard", async ({ page, browserName }) => {
   await open(page);
   // On a Mac, Safari's Tab skips buttons and links unless Option is held.
   const tab = browserName === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab";
-  const tabTo = async (name: string) => {
+  const tabTo = async (name: string, key = tab) => {
     for (let i = 0; i < 40; i++) {
-      await page.keyboard.press(tab);
+      await page.keyboard.press(key);
       if ((await focusedText(page)) === name) return;
     }
     throw new Error(`Tab never reaches "${name}"`);
   };
+  // From the top, this passes through both editors, so Tab must not be caught there.
+  await tabTo("Test this grader");
   await page.getByRole("radio", { name: "Merge ranges" }).focus();
   await page.keyboard.press("ArrowDown");
   await expect(page.getByRole("radio", { name: "Run lengths" })).toBeChecked();
   await page.keyboard.press("ArrowUp");
-  // On the way, this passes through the editor, so Tab must not be caught there.
-  await tabTo("Load a correct solution");
+  await tabTo("Load a correct solution", "Shift+" + tab);
   await page.keyboard.press("Enter");
   await page.keyboard.press("Shift+" + tab);
   expect(await focusedText(page)).toBe("Run both graders");
