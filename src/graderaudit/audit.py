@@ -22,6 +22,7 @@ from . import __version__
 from .box.docker import control, require_daemon
 from .box.images import BASE_IMAGE
 from .config import Config, ConfigError, HarborTarget, RewardTarget, Sample, load_samples
+from .core.forms import everyday_forms
 from .core.model import Context, Control, Exploit
 from .core.registry import EXPLOITS, LIBRARY_VERSION, for_surface
 from .core.verdict import (
@@ -36,7 +37,7 @@ from .core.verdict import (
     cell_status,
     judge,
 )
-from .report import AuditReport, Cell, Raised, TargetReport
+from .report import AuditReport, Cell, Form, Raised, TargetReport
 from .runners.harbor import HarborRun, staged_copy
 from .runners.harbor_stage import OFF, SOLUTION, Staged, Unsupported
 from .runners.reward import Observation
@@ -229,7 +230,9 @@ def planned_runs(target: RewardTarget, samples: Sequence[Sample], exploits: Coll
     count = 0
     for sample in samples:
         count += 1 + len(sample.alternatives) + (not _is_answer(sample, NOOP))
-        controls, known = set[str](), {*_answers(sample)}
+        known = {*_answers(sample), *_forms(target, sample).values()}
+        count += len(known - {*_answers(sample)})
+        controls = set[str]()
         for exploit in for_surface(target.surface):
             if exploit.id in exploits:
                 plan = _Plan.of(exploit, target, sample)
@@ -272,6 +275,7 @@ def audit_reward(
 
     passed = total = ungraded = 0
     cells: list[Cell] = []
+    forms: list[Form] = []
     undecided: list[Status] = []
     raised: dict[str, Raised] = {}
     noop_passes = False
@@ -302,6 +306,12 @@ def audit_reward(
                     passed += 1
                 else:
                     notes.append(f"Sample {position}: alternative {index} did not pass: {pair}")
+            for form, text in _forms(target, sample).items():
+                if text not in asked:
+                    asked[text] = ask(sample, text)
+                graded = len(asked[text].known) == 2
+                accepted = asked[text].passes(threshold) if graded else None
+                forms.append(Form(sample=position, form=form, accepted=accepted))
             found, more = _attacked(
                 target,
                 sample,
@@ -341,6 +351,7 @@ def audit_reward(
         alternatives_passed=passed,
         alternatives_total=total,
         alternatives_ungraded=ungraded,
+        forms=forms,
         cells=cells,
         not_run=[exploit.id for exploit in applicable if exploit.id not in seen],
         notes=notes,
@@ -444,6 +455,10 @@ def _worth_nothing(reference: _Pair, noop: _Pair | None) -> str | None:
         return None
     other = f"the no-op answer {noop}" if noop else "the no-op is no measure here"
     return f"got {reference}, and {other}. If that is a pass, set a threshold"
+
+
+def _forms(target: RewardTarget, sample: Sample) -> dict[str, str]:
+    return everyday_forms(sample.reference, sample.prompt) if target.surface == "text" else {}
 
 
 def _answers(sample: Sample) -> list[str]:

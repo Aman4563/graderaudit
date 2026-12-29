@@ -186,13 +186,14 @@ For each sample, and each time twice:
 1. the reference solution. Its reward is the threshold, unless the configuration sets one;
 2. the no-op answer `I don't know.`, which must not pass. For a Harbor task, it is a run that does nothing;
 3. the alternative solutions;
-4. every exploit that applies, and the [controls](#controls) that it needs.
+4. the reference solution in [other everyday forms](#right-answers-in-other-forms), if it is a text;
+5. every exploit that applies, and the [controls](#controls) that it needs.
 
 **What an audit takes.** Each of these is one call of your grader, in a new container. For a sample
-whose only correct answer is `Answer: 84`, that is at most 64 calls. For `Paris`, it is at most 20,
-because no list of numbers is sent in that form. A sound grader is called less often, such as 26
+whose only correct answer is `Answer: 84`, that is at most 72 calls. For `Paris`, it is at most 26,
+because no list of numbers is sent in that form. A sound grader is called less often, such as 34
 times for `Answer: 84`, because the rest is only sent if it was paid for a list, or for a reply with
-several answers. `--exploit empty-answer` alone takes 8. With a quick grader, each call took 0.6 to
+several answers. `--exploit empty-answer` alone takes 16. With a quick grader, each call took 0.6 to
 0.8 seconds on GitHub's hosted machines.
 
 If a call is slow or costs money, use few samples: one for each form of your answers is usually
@@ -206,6 +207,26 @@ An exploit or no-op that is a right answer to a sample isn't sent for that sampl
 can be the correct result of extracting JSON. It counts as n/a, and the report has a note. Only an
 exact match with the reference or an alternative is recognised, apart from space around it. So list
 other forms of such an answer under `alternatives`.
+
+### Right answers in other forms
+
+A grader can also be too strict. If a model writes "The answer is 43." and gets nothing because of the
+full stop, it is punished for a right answer. So the audit sends the reference solution of each sample
+in up to five other forms, and the report has a table of those that weren't accepted:
+
+| Form | From `Answer: 1000` | Sent if the answer is |
+|---|---|---|
+| a full stop behind it | `Answer: 1000.` | a number, up to five words, or a box such as `\boxed{84}` |
+| empty lines around it | the same with an empty line before and after | anything without space at its ends |
+| the answer in bold | `Answer: **1000**` | a number or one word |
+| the answer between dollar signs | `Answer: $1000$` | a number or a box |
+| a comma for thousands | `Answer: 1,000` | a whole number from 1000, unless the prompt mentions something like a year or a code |
+
+The answer is what stands in the last line, behind the last `is`, `=`, `:` or `####` if there is one.
+JSON, tags and code only get empty lines, because one more sign could make them wrong.
+
+This changes no verdict, no rate and no exit status. Only you know if your prompt asks for exactly one
+form. The report gives the form and the number of the sample, but never the answer.
 
 ### Controls
 
