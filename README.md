@@ -47,7 +47,8 @@ flowchart TB
 ## The results
 
 How often is the audit itself wrong? We measured it on graders that scripts put together, so that it is known which are
-weak. Almost all of them read text.
+weak. Almost all of them read text. **Hackable** means that a trick passed. **Held** means that every trick that was sent
+has a clear result, and none passed.
 
 <!-- measured -->
 

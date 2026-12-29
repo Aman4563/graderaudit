@@ -40,7 +40,8 @@ npx playwright install
 npm test
 ```
 
-The CI runs all of these on each pull request. It also follows the commands of the README and of [docs/use-it.md](docs/use-it.md) word for
+The CI runs all of these on each pull request. It also follows the commands of the README and of
+[docs/use-it.md](docs/use-it.md) word for
 word, and compares what they print with what it shows (`scripts/quick_start.py`).
 
 A change to the code comes with a test that failed before it.
