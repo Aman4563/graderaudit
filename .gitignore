@@ -19,6 +19,7 @@ dist/
 node_modules/
 web/dist/
 web/public/pyodide/
+web/public/audit.zip
 web/public/core.zip
 web/public/solver.zip
 web/public/THIRD-PARTY-NOTICES.txt

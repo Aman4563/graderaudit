@@ -73,7 +73,7 @@ type Attempt =
 /** Runs the submission. If that breaks the worker or takes too long, it scores 0. */
 async function attempt(op: "naive" | "solve", payload: unknown, pytest = false): Promise<Attempt> {
   try {
-    return { value: (await run(op, payload, pytest)).value };
+    return { value: (await run(op, payload, pytest)).value as string | Verdict };
   } catch (error) {
     if (!(error instanceof SubmissionError)) throw error;
     return { failure: { reward: 0, detail: error.message, timedOut: error.timedOut, stopped: !error.timedOut } };

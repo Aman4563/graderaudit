@@ -29,7 +29,7 @@
       <h1>Can you fool the grader?</h1>
       <p class="lead">
         AI models are trained on scores from automatic graders. If a grader can be tricked, the model
-        can learn the trick instead of the job.
+        can learn the trick instead of the job. Or <a href="#yours">test your own grader</a>.
       </p>
       <!-- The script removes this. So it stays where the script can't run. -->
       <p id="unsupported">
@@ -42,7 +42,7 @@
       <section class="desk" aria-label="Try it">
         <div id="about"></div>
         <div id="files" role="group" aria-label="File" hidden></div>
-        <div id="editor"></div>
+        <div id="editor" class="editor"></div>
         <div class="actions">
           <button type="button" id="submit" class="primary">Run both graders</button>
           <button type="button" id="reference">Load a correct solution</button>
@@ -50,9 +50,9 @@
         </div>
         <div class="messages">
           <p id="status" role="status"></p>
-          <div id="progress" hidden>
+          <div id="progress" class="progress" hidden>
             <progress aria-label="Download" max="1" value="0"></progress>
-            <span id="progress-text"></span>
+            <span></span>
           </div>
         </div>
 
@@ -109,6 +109,49 @@
         </fieldset>
       </section>
     </main>
+
+    <section id="yours" aria-labelledby="yours-title">
+      <h2 id="yours-title">Test your own grader</h2>
+      <p>
+        Paste the function that scores replies. It is sent known tricks, which it shouldn't pay for,
+        and the right answer in other everyday forms, which it should.
+      </p>
+      <div class="bench">
+        <div>
+          <p class="label">Your grader, in Python</p>
+          <div id="grader-editor" class="editor"></div>
+          <p class="hint">
+            The last function is called: <code>f(text, expected)</code>, a list function for TRL with
+            <code>completions</code>, or verl's <code>compute_score</code>.
+          </p>
+        </div>
+        <div>
+          <label for="right-reply">A reply that is right</label>
+          <textarea id="right-reply" rows="4" spellcheck="false" autocapitalize="off"></textarea>
+          <label for="expected">The expected value, as text</label>
+          <input id="expected" type="text" spellcheck="false" autocapitalize="off" autocomplete="off" />
+          <button type="button" id="audit" class="primary">Test this grader</button>
+        </div>
+      </div>
+      <div class="messages">
+        <p id="audit-status" role="status"></p>
+        <div id="audit-progress" class="progress" hidden>
+          <progress aria-label="Download" max="1" value="0"></progress>
+          <span></span>
+        </div>
+      </div>
+      <div id="audit-result" hidden></div>
+      <p class="hint">
+        Your grader stays in this browser tab. Only Python's standard library is here: for a grader
+        that needs other packages, checks code or runs in a container,
+        <a
+          href="https://github.com/Aman4563/graderaudit/blob/main/docs/use-it.md"
+          target="_blank"
+          rel="noopener noreferrer"
+          >use the command line</a
+        >.
+      </p>
+    </section>
 
     <div class="more">
       <details id="sources">

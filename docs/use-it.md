@@ -3,6 +3,9 @@
 The [first page](../README.md#try-it) runs an audit of weak example graders. This one does it with yours. You need the
 same: Linux or macOS with Git, a running Docker, and uv.
 
+Is your grader one function for text, without other packages? Then
+[the playground](https://graderaudit.vercel.app/#yours) tests it in your browser, with nothing to install.
+
 This installs the newest commit. For the released version, put `@v0.1.0` behind the address. Until version 1.0,
 settings can still change.
 

@@ -2,7 +2,7 @@
 
 The playground runs Python, both graders and the visitor's code in the
 browser. This page says how the code is kept away from the answers, what that costs, and what it
-can't stop.
+can't stop. It also tests [a grader of your own](#your-own-grader).
 
 Checked on 2026-12-22 with Pyodide 314.0.8 (Python 3.14.2) and pytest 9.0.2, in Chromium
 161.0.8219.4, Firefox 162.0.1 and WebKit 27.2, as shipped with Playwright 1.66.1.
@@ -62,17 +62,34 @@ default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'none'; con
 - Any host of these files has to send both policies. Without the header on the worker script, the
   worker has no policy.
 
+## Your own grader
+
+"Test your own grader" sends a pasted function the same replies as `graderaudit run` sends to a
+reward function for text, and the same code decides on the verdict. A test runs two example graders
+both ways and compares the verdicts. A second list shows which right answers in
+[other everyday forms](reports.md#right-answers-in-other-forms) the function refuses.
+
+It is one more kind of request, `audit`, in a worker of its own. That worker gets the core, the audit
+of reward functions and pydantic, which is downloaded when someone first presses the button. The pasted
+code is loaded anew for each call, and the 10 s limit is for all calls together. There is no container,
+so the function runs in the same Python as the audit and could forge its own result. On this page
+that would deceive only the person who pasted it. Don't test a grader here that you wouldn't run.
+
+The page has one right reply and one expected value, which is a text. For several samples, further
+arguments, packages, graders of code or Harbor tasks, [use the command line](use-it.md).
+
 ## Download size
 
 `npm run measure` prints this table and the next one. What a visitor downloads depends on the
-compression the host uses. The page's own script, styles and fonts add 0.19 MB
+compression the host uses. The page's own scripts, styles and fonts add 0.29 MB
 with gzip.
 
 | Download | Raw MB | gzip MB | brotli MB |
 |---|---|---|---|
-| without pytest | 13.47 | 6.33 | 5.45 |
+| without pytest | 13.53 | 6.35 | 5.47 |
 | pytest only | 1.73 | 1.70 | 1.68 |
-| with pytest | 15.20 | 8.03 | 7.14 |
+| your own grader, on top | 1.91 | 1.85 | 1.83 |
+| with pytest | 15.26 | 8.05 | 7.15 |
 
 ## Time
 

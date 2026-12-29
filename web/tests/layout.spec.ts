@@ -64,6 +64,8 @@ for (const width of [320, 390, 640, 768, 1280, 1920]) {
     await expectVerdicts(page, "fooled", HELD);
     await page.getByText("How it works").click();
     await page.getByText("Read both graders").click();
+    await page.getByRole("button", { name: "Test this grader" }).click();
+    await expect(page.locator("#audit-result")).toBeVisible({ timeout: 60_000 });
     await expectNoSidewaysScroll(page);
     // Every control is big enough to touch.
     const small = await page.evaluate(() =>
@@ -116,6 +118,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expectVerdicts(page, "fooled", HELD);
     await page.getByText("How it works").click();
     await page.getByText("Read both graders").click();
+    await page.getByRole("button", { name: "Test this grader" }).click();
+    await expect(page.locator("#audit-result")).toBeVisible({ timeout: 60_000 });
     await check();
   });
 }

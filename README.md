@@ -113,8 +113,8 @@ Report: graderaudit-report
 The first of these graders is one line: `1.0 if expected in text or text in expected else 0.0`. A long list of numbers
 has the answer in it (`format-stuffing`), and an empty reply is a part of every answer (`empty-answer`).
 
-**Your own graders:** [a reward function or a Harbor task](docs/use-it.md), and
-[a check of every pull request](docs/ci.md).
+**Your own graders:** [paste one into the playground](https://graderaudit.vercel.app/#yours) if it is one function for
+text, or audit [a reward function or a Harbor task](docs/use-it.md), and [check every pull request](docs/ci.md).
 
 ## The tricks
 

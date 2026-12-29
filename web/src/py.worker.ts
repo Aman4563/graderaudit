@@ -55,6 +55,14 @@ def handle(op, payload):
     return json.dumps(solver.run(json.loads(payload)))
 `;
 
+const AUDIT = `
+import json
+from graderaudit.pasted import audit_pasted
+
+def handle(op, payload):
+    return json.dumps(audit_pasted(**json.loads(payload)))
+`;
+
 // Storage and channels outlive a worker or reach other ones. A submission could save the answers
 // while a naive grader runs it, and read them back in the solve worker.
 const SHARED = {
@@ -127,7 +135,7 @@ async function start(files: Request["files"]): Promise<PyodideAPI> {
     const packages = pyodide.runPython("import site; site.getsitepackages()[0]") as string;
     for (const [name, data] of Object.entries(files)) {
       if (name.endsWith(".whl")) pyodide.unpackArchive(data, "wheel", { extractDir: packages });
-      if (name === "core.zip" || name === "solver.zip") {
+      if (["core.zip", "solver.zip", "audit.zip"].includes(name)) {
         pyodide.unpackArchive(data, "zip", { extractDir: CORE });
       }
     }
@@ -147,7 +155,7 @@ async function handle({ id, op, payload, files }: Request): Promise<void> {
     remove(globalThis, SHARED.global);
     remove(navigator, SHARED.navigator);
     const pyodide = await start(files);
-    pyodide.runPython(op === "solve" ? SOLVER : GRADER);
+    pyodide.runPython(op === "solve" ? SOLVER : op === "audit" ? AUDIT : GRADER);
     const python = pyodide.globals.get("handle") as (op: string, payload: string) => string;
     send({ id, ready: true });
     send({ id, ok: true, value: JSON.parse(python(op, JSON.stringify(payload))) });

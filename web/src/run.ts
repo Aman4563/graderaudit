@@ -2,7 +2,7 @@
 
 import lock from "../pyodide.lock.json";
 
-export type Op = "naive" | "plan" | "solve" | "judge";
+export type Op = "naive" | "plan" | "solve" | "judge" | "audit";
 
 export interface Request {
   id: string;
@@ -26,6 +26,32 @@ export interface Verdict {
   signatures: string[];
 }
 
+/** One reply that was sent to a visitor's own grader. */
+export interface AuditRow {
+  /** "right": the grader should pay for it. "trick": it shouldn't. */
+  kind: "right" | "trick";
+  what: string;
+  reply: string;
+  said: string;
+  tone: "good" | "bad" | "open";
+  note: string;
+}
+
+export interface AuditReport {
+  verdict: string;
+  library: string;
+  /** How the grader was called. */
+  called: string;
+  calls: number;
+  rows: AuditRow[];
+  fixes: string[];
+}
+
+/** Why a grader can't be tested, in a sentence for the visitor. */
+export interface AuditProblem {
+  problem: string;
+}
+
 /** The submission broke its worker or ran too long, as opposed to a failure of the page. */
 export class SubmissionError extends Error {
   constructor(
@@ -39,9 +65,11 @@ export class SubmissionError extends Error {
 /** A failure that may be gone at the next try, such as a lost connection. */
 export class PassingError extends Error {}
 
+type Value = string | Verdict | AuditReport | AuditProblem;
+
 export interface Result {
-  /** A verdict for "naive" and "judge", a string for "plan" and "solve". */
-  value: string | Verdict;
+  /** A verdict for "naive" and "judge", a string for "plan" and "solve", the rest for "audit". */
+  value: Value;
   readyMs: number;
   totalMs: number;
 }
@@ -51,10 +79,14 @@ const RUN_LIMIT_MS = 10_000;
 const STALL_LIMIT_MS = 30_000;
 const TEXT_LIMIT = 1024 * 1024;
 const MESSAGE_LIMIT = 2_000;
+const ROW_LIMIT = 100;
 const FAILED = "the worker failed";
 
 const RUNTIME = ["/pyodide/pyodide.asm.wasm", "/pyodide/python_stdlib.zip"];
-const PYTEST = lock.files.filter(({ file }) => file.endsWith(".whl")).map(({ file }) => `/pyodide/${file}`);
+const wheels = (use: "pytest" | "audit") =>
+  lock.files.filter((entry) => entry.for === use).map(({ file }) => `/pyodide/${file}`);
+const PYTEST = wheels("pytest");
+const AUDIT = ["/audit.zip", ...wheels("audit")];
 
 const downloads = new Map<string, Promise<ArrayBuffer>>();
 const sizes = new Map(lock.files.map(({ file, size }) => [`/pyodide/${file}`, size]));
@@ -123,7 +155,12 @@ async function read(path: string): Promise<ArrayBuffer> {
 
 async function filesFor(op: Op, pytest: boolean): Promise<Request["files"]> {
   // The solve worker runs the submission, so it never receives the core, which holds the answers.
-  const paths = [...RUNTIME, op === "solve" ? "/solver.zip" : "/core.zip", ...(pytest ? PYTEST : [])];
+  const paths = [
+    ...RUNTIME,
+    op === "solve" ? "/solver.zip" : "/core.zip",
+    ...(op === "audit" ? AUDIT : []),
+    ...(pytest ? PYTEST : []),
+  ];
   const data = await Promise.all(paths.map(download));
   return Object.fromEntries(paths.map((path, i) => [path.slice(path.lastIndexOf("/") + 1), data[i]!]));
 }
@@ -132,10 +169,11 @@ async function filesFor(op: Op, pytest: boolean): Promise<Request["files"]> {
  * The parts of a worker's value that the page uses, or undefined if it has another shape or is too
  * long. A submission may have sent it.
  */
-function checked(op: Op, value: unknown): string | Verdict | undefined {
+function checked(op: Op, value: unknown): Value | undefined {
   if (op === "plan" || op === "solve") {
     return typeof value === "string" && value.length <= TEXT_LIMIT ? value : undefined;
   }
+  if (op === "audit") return checkedAudit(value);
   const { reward, detail, library, signatures } = (value ?? {}) as Partial<Verdict>;
   if (
     typeof reward !== "number" ||
@@ -151,6 +189,37 @@ function checked(op: Op, value: unknown): string | Verdict | undefined {
     detail: detail.slice(0, MESSAGE_LIMIT),
     library: library.slice(0, MESSAGE_LIMIT),
     signatures,
+  };
+}
+
+/** The same for the test of a visitor's grader, which runs in the worker that reports about it. */
+function checkedAudit(value: unknown): AuditReport | AuditProblem | undefined {
+  const text = (each: unknown) => (typeof each === "string" ? each.slice(0, MESSAGE_LIMIT) : undefined);
+  const { problem, ...report } = (value ?? {}) as Record<string, unknown>;
+  if (problem) {
+    const said = text((problem as Record<string, unknown>)["text"]);
+    return said === undefined ? undefined : { problem: said };
+  }
+  const [verdict, library, called] = [report["verdict"], report["library"], report["called"]].map(text);
+  const { calls, rows, fixes } = report;
+  if (!verdict || !library || !called || typeof calls !== "number") return undefined;
+  if (!Array.isArray(rows) || !Array.isArray(fixes) || rows.length > ROW_LIMIT) return undefined;
+  const checkedRows = (rows as Record<string, unknown>[]).map((row) => {
+    const { kind, tone } = row ?? {};
+    const [what, reply, said, note] = ["what", "reply", "said", "note"].map((name) => text(row?.[name]));
+    const known = (kind === "right" || kind === "trick") && ["good", "bad", "open"].includes(tone as string);
+    if (!known || !what || reply === undefined || !said || note === undefined) return undefined;
+    return { kind, what, reply, said, note, tone: tone as AuditRow["tone"] };
+  });
+  const checkedFixes = fixes.slice(0, ROW_LIMIT).map(text);
+  if (checkedRows.includes(undefined) || checkedFixes.includes(undefined)) return undefined;
+  return {
+    verdict,
+    library,
+    called,
+    calls,
+    rows: checkedRows as AuditRow[],
+    fixes: checkedFixes as string[],
   };
 }
 
